@@ -27,7 +27,7 @@ Item {
         width: (plane.safeWidth > 0 ? plane.safeWidth : plane.width) - 80
         Text { text: "Android Auto+: this page does not work"; color: "#e3e3e3"; font.pixelSize: 36 }
         Text { width: parent.width; wrapMode: Text.WordWrap; color: "#c4c7c5"; font.pixelSize: 26; textFormat: Text.PlainText
-               text: "Something in it does not fit this unit. What went wrong is in view.log in the folder homebrew/logs/AAProdigy; a USB stick gets a copy too." }
+               text: "Something in it does not fit this unit. What went wrong is in view.log in the folder homebrew/logs/AAProdigy." }
         Text { width: parent.width; wrapMode: Text.WordWrap; color: "#a8c7fa"; font.pixelSize: 26; textFormat: Text.PlainText; text: plane.head + "\n" + plane.detail }
     }
 }

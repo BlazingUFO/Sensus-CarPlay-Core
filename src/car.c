@@ -68,6 +68,28 @@ static void modules(void)                              /* where our own DLLs lie
   if (snapshot_close) snapshot_close(h);
 }
 
+/* how busy each processor was since the last time */
+static void processors(void)
+{
+  static BOOL (*idle)(DWORD, DWORD *);
+  static u32 was[4], at;
+  static int looked;
+  if (!looked) { looked = 1; idle = dll_function(dll_load("coredll.dll"), "CeGetIdleTimeEx"); if (!idle) LOG("[car] the unit does not tell how busy it is"); }
+  if (!idle) return;
+  u32 now = GetTickCount(), ms = now - at;
+  char t[120];
+  int o = 0;
+  for (u32 i = 0; i < 4; i++) {
+    DWORD v = 0;
+    if (!idle(i + 1, &v)) break;
+    u32 free_ms = v - was[i];
+    was[i] = v;
+    if (at && ms) o += fmt(t + o, (int)sizeof t - o, "%s%u%%", o ? ", " : "", free_ms >= ms ? 0 : 100 - free_ms * 100 / ms);
+  }
+  at = now;
+  if (o) LOGD("[car] processors busy: %s", t);
+}
+
 /* ---- */
 static DWORD car_thread(void *unused)
 {
@@ -97,6 +119,7 @@ static DWORD car_thread(void *unused)
     int n = g_set.night == 2;
     if (!g_set.night && map_mode) { settings_make(user_settings); n = (map_mode(user_settings) & 0xFF) == 1; settings_drop(user_settings); }
     if (n != night) { night = n; LOG("[car] %s%s", n ? "night" : "day", g_set.night ? " (as set by hand)" : ""); session_night(n); }
+    if (i % 3 == 2) processors();
     if (i % 15 == 14) {
       DWORD m[8] = { 32 }, room[2] = { 0, 0 };
       GlobalMemoryStatus(m);

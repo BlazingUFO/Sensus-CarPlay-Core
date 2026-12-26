@@ -68,6 +68,7 @@ extern "C" int ihu_main(void)
     view->setSource(QUrl::fromLocalFile(qs(path)));
   }
   shell_qml_loaded(shell);
+  plane_repair();
   car_start();
   dim_start();
   sound_start();

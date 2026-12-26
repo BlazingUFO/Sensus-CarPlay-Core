@@ -1,46 +1,33 @@
 import QtQuick 2.0
 
-// a line of settings: its name, and the values side by side in one frame, the one that is used filled; or a switch for on and off
-Card {
+// a line in a card of settings: its name, and the values side by side, the one that is used filled
+Item {
     id: me
     property string name: ""
-    property string hint: ""
-    property string note: ""                       // a line of its own under the rest
     property variant values: []
     property variant texts: []
-    property bool flip: false
     property int now: 0
-    property int what: 0
-    property bool own: false                       // true: the page itself sees to what is chosen
+    property int at: 0
     signal picked(int value)
-    height: note === "" ? 62 : 90
-    Text { x: 24; height: 62 - (me.hint === "" ? 0 : 24); verticalAlignment: Text.AlignVCenter; text: me.name; color: plane.ink; font.pixelSize: 26 }
-    Text { x: 24; y: 35; text: me.hint; color: plane.soft; font.pixelSize: 19 }
-    Text { objectName: "note" + me.what; visible: me.note !== ""; x: 24; y: 62; width: parent.width - 48; elide: Text.ElideRight; text: me.note; color: plane.soft; font.pixelSize: 19 }
+    function look() { for (var i = 0; i < values.length; i++) if (values[i] === now) at = i; }
+    onNowChanged: look()
+    onValuesChanged: look()
+    height: 80
+    Text { x: 24; height: parent.height; verticalAlignment: Text.AlignVCenter; text: me.name; color: plane.ink; font.pixelSize: 27 }
     Rectangle {
-        visible: !me.flip
-        y: 4; anchors { right: parent.right; rightMargin: 14 }
-        width: 420; height: 54; radius: 27; color: "transparent"; border.color: plane.line; border.width: 2
+        id: frame
+        property real part: (width - 8) / Math.max(1, me.values.length)
+        anchors { right: parent.right; rightMargin: 16; verticalCenter: parent.verticalCenter }
+        width: 480; height: 64; radius: 32; color: plane.back
+        Rectangle { x: 4 + me.at * frame.part; y: 4; width: frame.part; height: 56; radius: 28; color: plane.chosen; Behavior on x { NumberAnimation { duration: 140; easing.type: Easing.OutCubic } } }
         Repeater {
             model: me.values.length
-            Rectangle {
-                property bool used: me.values[index] === me.now
-                x: index * 420 / me.values.length; width: 420 / me.values.length; height: 54; radius: 27
-                color: used ? plane.chosen : area.pressed ? plane.raised : "transparent"
-                Text { anchors.centerIn: parent; text: me.texts[index]; color: parent.used ? plane.overChosen : plane.soft; font.pixelSize: 22 }
-                MouseArea { id: area; anchors.fill: parent; onClicked: { if (me.own) me.picked(me.values[index]); else plane.command(me.what, me.values[index]); } }
+            Item {
+                x: 4 + index * frame.part; y: 4; width: frame.part; height: 56
+                Rectangle { anchors.fill: parent; radius: 28; color: plane.overTonal; opacity: area.pressed ? 0.12 : 0 }
+                Text { anchors.centerIn: parent; text: me.texts[index]; color: index === me.at ? plane.overChosen : plane.soft; font.pixelSize: 24 }
+                MouseArea { id: area; anchors.fill: parent; anchors.topMargin: -12; anchors.bottomMargin: -12; onClicked: me.picked(me.values[index]) }
             }
         }
     }
-    Rectangle {
-        visible: me.flip
-        anchors { right: parent.right; rightMargin: 24; verticalCenter: parent.verticalCenter }
-        width: 88; height: 50; radius: 25; color: me.now ? plane.primary : plane.raised; border.color: plane.soft; border.width: me.now ? 0 : 2
-        Rectangle {
-            x: me.now ? parent.width - width - 6 : 10; anchors.verticalCenter: parent.verticalCenter
-            width: me.now ? 38 : 28; height: width; radius: width / 2; color: me.now ? plane.overPrimary : plane.soft
-            Behavior on x { NumberAnimation { duration: 120 } }
-        }
-    }
-    MouseArea { objectName: "flip" + me.what; visible: me.flip; anchors.fill: parent; onClicked: plane.command(me.what, me.now ? 0 : 1) }
 }

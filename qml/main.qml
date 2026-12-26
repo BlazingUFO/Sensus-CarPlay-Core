@@ -29,7 +29,6 @@ Item {
     property int videoBad: 0                       // 1: the decoder does not work, 2: it is left alone until the user wants it, 3: an IHU 3.0's did not start, twice
     property int planeRows: 0                      // an IHU 3.0: the unit itself draws the picture under this window, so many rows from the top of the place
     property int stockApp: 0
-    property int stick: 0
     property int identity: 0                       // 1: the certificate is good, 2: it cannot be used, 3: there is none, 0: not looked yet
     property bool lacking: identity > 1
     property int guiding: 0
@@ -51,13 +50,15 @@ Item {
     property int dpi: 0                            // a size of the user's own, 0: as "size" says
     property int dpiNormal: 134                    // what size 100 is in dpi
     property int dpiNew: 0
-    property int asking: 0                         // a question over the settings, 1: how many dpi, 2: connect the phone anew?
+    property int asking: 0                         // a question over the settings, 1: how many dpi, 2: connect the phone anew?, 3: maps on a weak unit?
     function pickSize(v) {
         if (v === 0) { dpiNew = dpi > 0 ? dpi : Math.round(dpiNormal * size / 100); asking = 1; }
         else if (dpi > 0 || v !== size) { command(5, v); askAnew(); }
     }
     function pickDpi() { if (dpiNew !== dpi) { command(15, dpiNew); askAnew(); } else asking = 0; }
-    function askAnew() { asking = connected ? 2 : 0; }      // the phone is told the size once, at the start
+    function pickMaps(on) { if (!on) command(12, 0); else if (oldUnit) asking = 3; else mapsOn(); }
+    function mapsOn() { command(12, 3); askAnew(); }     // the phone is told of the map at the start as well
+    function askAnew() { asking = connected ? 2 : 0; }      // the phone is told these things once, at the start
     function connectAnew() { asking = 0; leaf = 0; command(1, 0); if (pages) command(13, 0); }
     function step(n) { dpiNew = Math.max(60, Math.min(400, dpiNew + n)); }
     property int night0: 0                         // the colours of Android Auto itself, not of these pages
@@ -65,6 +66,8 @@ Item {
     property int wireless: 1
     property int display: 2
     property int fullScreen: 1                     // by itself, when it is opened and when the car starts
+    property int oldUnit: 0                        // 1: an IHU 3.0
+    property int mapHeld: 0                        // the live map is left alone, as a run ended while it was starting
     property int map: 0                            // a small map on the driver display, 1: when no route runs, 2: always, 3: a live one
     property int pages: 0                          // 1: these pages although the phone's picture could be shown, from the small view's gear
 
@@ -245,8 +248,6 @@ Item {
                     Text { width: parent.width; wrapMode: Text.WordWrap; color: plane.soft; font.pixelSize: 26; lineHeight: 1.25; textFormat: Text.PlainText
                            text: plane.identity === 2 ? "Take those two files off the stick to fall back to the built-in certificate, or replace them with a matching headunit.crt and headunit.key."
                                                       : "Android Auto+ ships with a certificate, so normally you need bring nothing. To use your own instead, put a matching headunit.crt and headunit.key in a folder named AAProdigy on a USB stick." }
-                    Text { width: parent.width; wrapMode: Text.WordWrap; color: plane.soft; font.pixelSize: 24
-                           text: plane.stick ? "A stick is in, and the logs have been copied to it." : "No stick is in at the moment." }
                 }
             }
             Card {
@@ -272,26 +273,37 @@ Item {
             }
         }
 
-        // -- settings: they count from the next connection on --
+        // -- settings --
         Column {
             objectName: "settings"; visible: plane.leaf === 1
-            width: parent.width; spacing: 3
+            property int lineHeight: plane.mic ? 88 : 80       // room for one more card
+            property int cardHeight: plane.mic ? 116 : 96
+            id: rows
+            width: parent.width; spacing: plane.mic ? 16 : 12
             Item {
-                width: parent.width; height: 56
+                width: parent.width; height: 60
                 Text { anchors.verticalCenter: parent.verticalCenter; text: "Settings"; color: plane.ink; font.pixelSize: 38 }
-                Press { visible: plane.stage === 6 && plane.videoBad === 0; anchors.right: parent.right; width: 330; height: 56; strong: true; label: "Open Android Auto"; onHit: plane.openPhone() }
+                Press { visible: plane.stage === 6 && plane.videoBad === 0; anchors.right: parent.right; width: 330; height: 60; strong: true; label: "Open Android Auto"; onHit: plane.openPhone() }
             }
-            Choice { width: parent.width; name: "Connect by"; values: [0, 1]; texts: ["Cable only", "Cable or Wi-Fi"]; now: plane.wireless; what: 8 }
-            Choice { width: parent.width; name: "Picture"; hint: "Lower is lighter"; values: [480, 720, 1080]; texts: ["480p", "720p", "1080p"]; now: plane.resolution; what: 3 }
-            Choice { width: parent.width; name: "Per second"; values: [30, 60]; texts: ["30", "60"]; now: plane.fps; what: 4 }
-            Choice { width: parent.width; name: "Size"; values: [80, 100, 125, 0]; texts: ["Small", "Normal", "Large", plane.dpi > 0 ? plane.dpi + " dpi" : "DPI ..."]; now: plane.dpi > 0 ? 0 : plane.size; own: true; onPicked: plane.pickSize(value) }
-            Choice { width: parent.width; name: "Colours"; hint: "Of Android Auto itself"; values: [0, 1, 2]; texts: ["As the car", "Light", "Dark"]; now: plane.night0; what: 6 }
-            Choice { width: parent.width; name: "Microphone"; flip: true; now: plane.mic; what: 7 }
-            Choice { width: parent.width; name: "Full screen by itself"; hint: "Also when the car starts"; flip: true; now: plane.fullScreen; what: 14 }
-            Choice { width: parent.width; name: "Driver display"; hint: "Turns replace the cover"; values: [0, 1, 2]; texts: ["Off", "Music", "+ Turns"]; now: plane.display; what: 11 }
-            Choice { width: parent.width; name: "Map on it"; hint: "Live: a test"; values: [0, 1, 2, 3]; texts: ["Off", "No route", "Always", "Live"]; now: plane.map; what: 12
-                     note: "Live only shows if you change the driver display application to Map." }
-            Text { width: parent.width; wrapMode: Text.WordWrap; color: plane.soft; font.pixelSize: 22; text: "Colours, full screen and the driver display change at once, the rest with the next connection: Home, then Try again." }
+            Card {                                 // how Android Auto looks
+                width: parent.width; height: looks.height + 8
+                Column {
+                    id: looks
+                    y: 4; width: parent.width
+                    Choice { width: parent.width; height: rows.lineHeight; name: "Theme"; values: [0, 1, 2]; texts: ["Auto", "Light", "Dark"]; now: plane.night0; onPicked: plane.command(6, value) }
+                    Choice { width: parent.width; height: rows.lineHeight; name: "Size"; values: [80, 100, 125, 0]; texts: ["Small", "Normal", "Large", plane.dpi > 0 ? plane.dpi + " dpi" : "DPI"]; now: plane.dpi > 0 ? 0 : plane.size; onPicked: plane.pickSize(value) }
+                    Choice { width: parent.width; height: rows.lineHeight; name: "Resolution"; values: [480, 720, 1080]; texts: ["480p", "720p", "1080p"]; now: plane.resolution; onPicked: { if (value !== now) { plane.command(3, value); plane.askAnew(); } } }
+                    Choice { width: parent.width; height: rows.lineHeight; name: "FPS"; values: [30, 60]; texts: ["30", "60"]; now: plane.fps; onPicked: { if (value !== now) { plane.command(4, value); plane.askAnew(); } } }
+                }
+            }
+            Flip { objectName: "maps"; width: parent.width; height: rows.cardHeight; name: "Maps on the driver display"; now: plane.display > 0 && plane.map > 0 ? 1 : 0; onPicked: plane.pickMaps(value)
+                   hint: now && plane.mapHeld ? "Stopped after a restart. Turn off and on to retry." : "Set the driver display application to Map" }
+            Row {
+                width: parent.width; spacing: rows.spacing
+                Flip { objectName: "wifi"; visible: !plane.wireless; width: (parent.width - parent.spacing) / 2; height: rows.cardHeight; name: "Wi-Fi"; hint: "Cable only"; now: plane.wireless; onPicked: plane.command(8, value) }      // as the microphone below
+                Flip { objectName: "fullScreen"; width: plane.wireless ? parent.width : (parent.width - parent.spacing) / 2; height: rows.cardHeight; name: "Full screen"; hint: "At start"; now: plane.fullScreen; onPicked: plane.command(14, value) }
+            }
+            Flip { objectName: "microphone"; visible: !plane.mic; width: parent.width; height: rows.cardHeight; name: "Microphone"; now: plane.mic; onPicked: plane.command(7, value) }      // only for who had it off: else there is no way back
         }
 
         // -- the last lines of the log --
@@ -300,7 +312,7 @@ Item {
             anchors.fill: parent
             Text { id: logs; text: "Log"; color: plane.ink; font.pixelSize: 38 }
             Text { anchors { right: parent.right; baseline: logs.baseline }
-                   text: "Android Auto+ " + plane.version + (plane.stick ? ", logs on the USB stick" : ""); color: plane.soft; font.pixelSize: 22 }
+                   text: "Android Auto+ " + plane.version; color: plane.soft; font.pixelSize: 22 }
             Card {
                 anchors { top: logs.bottom; topMargin: 12; bottom: parent.bottom }
                 width: parent.width; clip: true
@@ -343,10 +355,11 @@ Item {
             Column {
                 id: words
                 x: 28; y: 28; width: parent.width - 56; spacing: 24
-                Text { width: parent.width; color: plane.ink; font.pixelSize: 34; text: plane.asking === 1 ? "Size in dpi" : "Reconnect the phone now?" }
+                Text { width: parent.width; color: plane.ink; font.pixelSize: 34; text: plane.asking === 1 ? "Size in dpi" : plane.asking === 3 ? "This head unit lacks power" : "Reconnect the phone?" }
                 Text { width: parent.width; wrapMode: Text.WordWrap; color: plane.soft; font.pixelSize: 25
-                       text: plane.asking === 1 ? "A higher number makes everything larger. Normal is " + plane.dpiNormal + " with the picture you have set."
-                           : "The new size is saved, but you will not see it until the phone has disconnected and connected again. That takes a few seconds, and its music stops meanwhile." }
+                       text: plane.asking === 1 ? "Higher is larger. Normal is " + plane.dpiNormal + "."
+                           : plane.asking === 3 ? "Don't expect good performance with maps on the driver display."
+                           : "The change shows after that. Music stops for a few seconds." }
                 Row {
                     visible: plane.asking === 1; spacing: 12
                     Press { width: 104; label: "-10"; onHit: plane.step(-10) }
@@ -357,8 +370,9 @@ Item {
                 }
                 Row {
                     spacing: 16
-                    Press { width: 294; label: plane.asking === 1 ? "Cancel" : "Later"; onHit: plane.asking = 0 }
-                    Press { width: 294; strong: true; label: plane.asking === 1 ? "Use this size" : "Reconnect now"; onHit: { if (plane.asking === 1) plane.pickDpi(); else plane.connectAnew(); } }
+                    Press { width: 294; label: plane.asking === 2 ? "Later" : "Cancel"; onHit: plane.asking = 0 }
+                    Press { width: 294; strong: true; label: plane.asking === 1 ? "Use this size" : plane.asking === 3 ? "Turn on anyway" : "Reconnect"
+                            onHit: { if (plane.asking === 1) plane.pickDpi(); else if (plane.asking === 3) plane.mapsOn(); else plane.connectAnew(); } }
                 }
             }
         }

@@ -10,7 +10,7 @@ static ui_state ui;
 static int restricted = 1, at_night, on_screen, crop_x, crop_y, used_w, used_h, by_air;
 static int part = 10000, part_h, look;                 /* session_part; the lines shown; look: tell the log whether the phone took the new layout */
 static u32 stats_at, started_at, part_at;
-static int map_ours, map_over;                         /* an IHU 3.0: this session's map goes to cluster.c; over: not in this session any more */
+static int map_ours, map_over;                         /* an IHU 3.0 with the live map: this session's map goes to cluster.c; over: not in this session any more */
 static u32 map_quiet;                                  /* since when the phone has stopped it, 0: it has not */
 static aa_counts before;
 
@@ -32,7 +32,6 @@ void session_ui(ui_state *u)
 {
   lock_in(&ui_lk);
   ui.stock_app = car_stock_app;
-  ui.stick = log_stick;
   memcpy(u, &ui, sizeof ui);
   lock_out(&ui_lk);
 }
@@ -247,9 +246,11 @@ void session_open(int wireless)
   c.map_dpi = g_set.map && g_set.display ? g_set.map_dpi : 0;
   map_wide = g_set.map == MAP_LIVE;
   c.map_w = map_wide ? AA_MAP_LIVE_W : AA_MAP_H;
-  map_ours = c.map_dpi && map_wide && old_unit();
+  map_wide = map_wide && c.map_dpi;
+  map_ours = map_wide && old_unit();                   /* a 3.2 has the same map, and shows it with map.c and plane.c */
+  c.map_ahead = map_ours ? 2 : map_wide ? 3 : 1;       /* the faster units take one more, and pass over what is late */
   map_over = 0; map_quiet = 0; turn_ours = 0;
-  if (map_ours) {                                      /* seen in a car */
+  if (map_wide) {                                      /* seen in a car with a 3.0 */
     c.map_beside = 1;
     c.map_dpi = 140;
     c.map_edge_x = 80; c.map_edge_top = c.map_edge_y = 44;     /* the gauges lie over both sides, and the car cuts some rows off above and below: measured on photographs */
@@ -262,6 +263,8 @@ void session_open(int wireless)
   put(c.version, sizeof c.version, APP_VERSION);
   random_bytes(c.seed, 32);
   LOG("[session] a new one, %s: %dx%d at %d, of which %dx%d from %d,%d is shown on %dx%d, %d dpi", wireless ? "over Wi-Fi" : "on the cable", w, h, c.fps, used_w, used_h, crop_x, crop_y, g_set.full_w, g_set.full_h, c.dpi);
+  LOG("[session] with: driver display %d, its map %d (%s), protocol %d, small layout %d, microphone %d, wireless %d, take over %d, %d pictures ahead, IHU 3.0 %d, OpenMAX %s", g_set.display, g_set.map,
+      !c.map_dpi ? "not offered" : map_ours ? "in the car's own way" : map_wide ? "live" : "still", c.protocol, g_set.small_layout, g_set.mic, g_set.wireless, g_set.take_over, c.unacked, ihu30(), old_unit() ? "no" : "yes");
   lock_in(&ui_lk); ui.phone[0] = ui.turn[0] = ui.distance[0] = ui.title[0] = ui.artist[0] = 0; ui.projecting = ui.guiding = ui.playing = ui.sign = 0; lock_out(&ui_lk);
   video_start(w, h, crop_x, crop_y, used_w, used_h);
   lock_in(&lk);

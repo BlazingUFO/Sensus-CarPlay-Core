@@ -41,13 +41,22 @@ int settings_text(const char *t, u32 n)
 
 static void path_of(wchar_t *w) { wsprintfW(w, L"%ssettings.txt", g_data); }
 
+/* 1: an IHU 3.0, by the display driver, as the Store tells them apart. old_unit() asks for the decoder instead: what a 3.1 has there is not known */
+int ihu30(void)
+{
+  if (ihu_file_exists(L"\\Windows\\DDI_SGX.dll")) return 1;
+  return ihu_file_exists(L"\\Windows\\DDI_RGX.dll") ? 0 : old_unit();
+}
+
 void settings_load(void)
 {
   wchar_t w[320];
   DWORD n = 0;
+  g_set.map = -1;                                      /* not chosen yet */
   path_of(w);
   char *t = ihu_file_exists(w) ? ihu_read_file(w, &n) : 0;
   if (t) { settings_text(t, n); ihu_free(t); }
+  if (g_set.map < 0) g_set.map = g_set.display == 2 && !ihu30() ? MAP_LIVE : 0;
 }
 
 void settings_save(void)

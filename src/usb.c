@@ -263,6 +263,52 @@ static int put_into_accessory_mode(const plugged *p)
   return 0;
 }
 
+/* ---- the black box: the last transfers stay in memory, and are written down when a connection ends ----
+ * Sizes, times and the first bytes, which are the head of a frame or encrypted: nothing of what the phone says can be read from it. */
+#define BOX 96
+static struct { u32 at, took, n; char what; u8 head[6]; } box[BOX];
+static u32 box_n;
+static lock box_lk;
+static struct { u32 reads, most, gap, empty, failed, feed, writes, wrote, slowest, refused; } tally;      /* of the last five seconds */
+static volatile u32 write_at;                          /* since when the driver has had a write of ours, 0: it has none */
+static volatile u32 wrote_at;                          /* when the last one went through */
+
+static void box_put(char what, u32 at, u32 took, u32 n, const u8 *p)
+{
+  lock_in(&box_lk);
+  u32 i = box_n++ % BOX;
+  box[i].at = at; box[i].took = took; box[i].n = n; box[i].what = what;
+  for (u32 k = 0; k < 6; k++) box[i].head[k] = p && k < n ? p[k] : 0;
+  if (what == '>') { tally.writes++; tally.wrote += n; if (took > tally.slowest) tally.slowest = took; }
+  if (what == '!') tally.refused++;
+  lock_out(&box_lk);
+}
+static void box_tell(void)
+{
+  char t[600];
+  int o = 0;
+  lock_in(&box_lk);
+  u32 now = GetTickCount(), n = box_n < BOX ? box_n : BOX;
+  LOGD("[box] the last %u transfers, ms before now: < from the phone, > to it, ! refused; bytes, how long it took, how it begins", n);
+  for (u32 k = box_n - n; k != box_n; k++) {
+    u32 i = k % BOX;
+    const u8 *h = box[i].head;
+    o += fmt(t + o, (int)sizeof t - o, "%s-%u %c%u %ums %02x%02x%02x%02x%02x%02x", o ? " | " : "", now - box[i].at, box[i].what, box[i].n, box[i].took, h[0], h[1], h[2], h[3], h[4], h[5]);
+    if (o > 200) { LOGD("[box] %s", t); o = 0; }
+  }
+  if (o) LOGD("[box] %s", t);
+  box_n = 0;
+  lock_out(&box_lk);
+}
+static void tally_tell(u32 ms)
+{
+  lock_in(&box_lk);
+  LOGD("[link] last %u ms: %u reads, the largest %u bytes, the longest wait between two %u ms, %u empty, %u failed; the longest work on one %u ms; %u writes, %u bytes, the slowest %u ms, %u refused", ms,
+       tally.reads, tally.most, tally.gap, tally.empty, tally.failed, tally.feed, tally.writes, tally.wrote, tally.slowest, tally.refused);
+  memset(&tally, 0, sizeof tally);
+  lock_out(&box_lk);
+}
+
 /* ---- sending ---- */
 static DWORD writer(void *unused)
 {
@@ -280,8 +326,11 @@ static DWORD writer(void *unused)
         DWORD put = 0, t = GetTickCount();
         int ok, gone = 0;
         if (by_air) { int k = net_write(b + at, n - at); gone = k < 0; ok = !gone; if (k > 0) put = (DWORD)k; }
-        else ok = WriteFile(aoa, b + at, (DWORD)(n - at), &put, 0);
+        else { write_at = t | 1; ok = WriteFile(aoa, b + at, (DWORD)(n - at), &put, 0); }
         DWORD e = GetLastError(), took = GetTickCount() - t;
+        write_at = 0;
+        if (ok) wrote_at = GetTickCount();
+        box_put(ok ? '>' : '!', t, took, ok ? put : (u32)(n - at), b + at);
         if (told < 12 || took > 500 || !ok) { char h[80]; told++; LOGD("[link] write %u of %d in %u ms, %s, error %u: %s", put, n - at, took, ok ? "ok" : "FAILED", ok ? 0 : e, hex_text(h, sizeof h, b + at, (u32)(n - at), 16)); }
         if (put && put <= (DWORD)(n - at)) { at += (int)put; bad = 0; continue; }
         /* a phone whose Android Auto has not started yet does not take anything: give it time at the start, not later */
@@ -375,6 +424,8 @@ static int talk(void)                                  /* 1: the connection brok
   DWORD ms = 100, one = 1, wms = 3000, got;
   u32 bytes = 0, told = 0, tick = GetTickCount(), quiet = tick, bad = 0, left = 0;
   int leaving = 0;
+  u32 told_at = tick, hushed = 0, kept_then = kept;
+  memset(&tally, 0, sizeof tally); box_n = 0; wrote_at = tick;
   if (!by_air) {
     int a = control(READ_TIMEOUT, &ms, 4, 0, 0, 0), c = control(READ_RETURN, &one, 4, 0, 0, 0), d = control(WRITE_TIMEOUT, &wms, 4, 0, 0, 0);
     LOG("[usb] read wait %d, read size %d, write wait %d (1 is good)", a, c, d);
@@ -393,12 +444,17 @@ static int talk(void)                                  /* 1: the connection brok
     u32 now = GetTickCount();
     if (ok && got && got <= sizeof b) {
       if (told < 12) { char h[80]; told++; LOGD("[link] read %u: %s", got, hex_text(h, sizeof h, b, got, 16)); }
-      bytes += got; bad = 0; quiet = now;
+      box_put('<', t, now - t, got, b);
+      if (hushed) { hushed = 0; LOG("[link] the phone is heard again after %u ms, %u bytes", now - quiet, got); }
+      tally.reads++; if (got > tally.most) tally.most = got; if (now - quiet > tally.gap) tally.gap = now - quiet;
+      bytes += got; bad = 0; quiet = now; kept_then = kept;
       session_feed(b, got);
+      if (GetTickCount() - now > tally.feed) tally.feed = GetTickCount() - now;
       if (!by_air && session_crossed()) { crossed = 1; session_drop("the car's own Android Auto was reading from the phone as well"); break; }
     } else if (by_air) {
       if (k < 0) { broke = session_stage() < AA_ENDED; session_drop("the Wi-Fi connection has ended"); break; }
     } else {
+      if (!ok && e) tally.failed++; else tally.empty++;
       if (!ok && e && bad++ < 5) LOGE("[usb] read failed, error %u", e);      /* failed with error 0: the driver's way to say that nothing has come */
       if (now - quiet > 200 && !cable()) { session_drop("the phone was unplugged"); break; }
       if (bad > 100) { session_drop("the USB driver gives nothing but errors"); break; }
@@ -407,12 +463,23 @@ static int talk(void)                                  /* 1: the connection brok
         Sleep(5);
       }
     }
+    if (now - told_at >= 5000) { tally_tell(now - told_at); told_at = now; }
+    /* It should answer a ping every two seconds. Before it is given up: what the driver says, and once more how we want to read. A program that asks the
+     * driver for more bytes at a time than the phone has to say would silence it for us in just this way. */
+    if (session_stage() == AA_RUNNING && now - quiet >= 2500 + 1000 * hushed) {
+      u32 w = write_at;
+      hushed++;
+      LOG("[link] nothing from the phone for %u ms: connected %d, on the driver's list %d, news of data since then %u, the last write went through %u ms ago, %s", now - quiet, by_air ? 1 : cable(), by_air ? 0 : listed_now(),
+          kept - kept_then, now - wrote_at, w ? "one is under way" : "none is under way");
+      if (!by_air) { int a = control(READ_TIMEOUT, &ms, 4, 0, 0, 0), c = control(READ_RETURN, &one, 4, 0, 0, 0); if (hushed == 1) LOG("[link] the driver is told again how to read: %d %d", a, c); }
+    }
     if (now - tick >= 100) { tick = now; session_tick(); took_check(); }
     /* a new start: the phone is told, and gets half a second to say goodbye */
     if (again && !leaving) { again = 0; leaving = 1; left = now; LOG("[usb] a new start is wanted"); session_bye(); }
     if (leaving && now - left > 500) session_drop("started again");
   }
   session_live = 0;
+  if (!leaving) { tally_tell(GetTickCount() - told_at); box_tell(); }
   if (leaving) again = 1;                              /* the reader goes on without waiting for the button */
   for (int i = 0; i < 100 && writing; i++) Sleep(10);
   LOG("[link] the session is over, %u bytes were read", bytes);
@@ -550,6 +617,7 @@ static DWORD reader(void *unused)
 void usb_start(void)
 {
   wake = CreateEventW(0, 0, 0, 0);
+  lock_init(&box_lk);
   ui_link(0, "Starting", "");
   thread_start("usb reader", reader, 0, 256 * 1024, 240);
 }

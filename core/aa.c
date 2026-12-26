@@ -70,6 +70,8 @@ struct aa {
   int ping_open;
   aa_counts n, before;
   u32 told[CHANNELS];
+  struct { u16 id; u8 ch, out, control; u32 at, n; } kind[56];      /* when each kind of message last came or went, for the log at the end */
+  int kinds;
 };
 #define RING (512 * 1024u)
 
@@ -85,12 +87,42 @@ static void say(aa *s, int level, const char *f, ...)
 }
 static void tls_log(void *ctx, const char *text) { say(ctx, AA_INFO, "[tls] %s", text); }
 
+/* the last of every kind of message, newest first: what a connection was doing when it broke */
+static void note(aa *s, int out, int ch, int control, int id)
+{
+  int i = 0;
+  while (i < s->kinds && !(s->kind[i].id == id && s->kind[i].ch == ch && s->kind[i].out == out && s->kind[i].control == control)) i++;
+  if (i == s->kinds) {
+    if (i == (int)(sizeof s->kind / sizeof *s->kind)) return;
+    s->kinds++;
+    s->kind[i].id = (u16)id; s->kind[i].ch = (u8)ch; s->kind[i].out = (u8)out; s->kind[i].control = (u8)control; s->kind[i].n = 0;
+  }
+  s->kind[i].at = s->host.ms(s->host.ctx); s->kind[i].n++;
+}
+static void tell_kinds(aa *s, u32 now)
+{
+  char t[800];
+  int o = 0, k = 0;
+  say(s, AA_DETAIL, "[aa] at the end: the last word from the phone %u ms ago, the last ping %u ms ago and %s, %u messages waiting to go out", now - s->heard, now - s->pinged, s->ping_open ? "not answered" : "answered", s->n.queued);
+  for (; k < s->kinds; k++) {
+    int b = -1;
+    for (int i = 0; i < s->kinds; i++) if (s->kind[i].n && (b < 0 || now - s->kind[i].at < now - s->kind[b].at)) b = i;
+    if (b < 0) break;
+    o += fmt(t + o, (int)sizeof t - o, "%s%s %s %s, %u ms ago, %u in all", o ? "; " : "", s->kind[b].out ? ">" : "<", channel_name[s->kind[b].ch], message_name(s->kind[b].ch, s->kind[b].control, s->kind[b].id), now - s->kind[b].at, s->kind[b].n);
+    s->kind[b].n = 0;
+    if (o > 600) { say(s, AA_DETAIL, "[aa] %s", t); o = 0; }
+  }
+  if (o) say(s, AA_DETAIL, "[aa] %s", t);
+  s->kinds = 0;
+}
+
 static const char *const stage_name[] = { "idle", "greeting the phone", "TLS handshake", "authentication", "waiting for the phone's questions", "opening channels", "running", "ended", "failed" };
 static void set_stage(aa *s, int stage, const char *why)
 {
   if (s->stage == stage) return;
   u32 now = s->host.ms(s->host.ctx);
   say(s, stage == AA_FAILED ? AA_ERROR : AA_INFO, "[aa] stage: %s -> %s after %u ms%s%s", stage_name[s->stage], stage_name[stage], now - s->stage_at, why ? ": " : "", why ? why : "");
+  if (stage >= AA_ENDED && s->stage == AA_RUNNING) tell_kinds(s, now);
   if (stage >= AA_ENDED && s->layout_at) {             /* twice an end right after it: this phone does not bear it */
     if (now - s->layout_at < 3000 && s->layout_trouble < 2 && ++s->layout_trouble == 2) say(s, AA_ERROR, "[aa] the phone went twice after a new layout: it is not sent one again");
     s->layout_at = 0;
@@ -133,6 +165,7 @@ static void post(aa *s, int ch, int flags, int id, const u8 *p, int n)
   if (s->last) s->last->next = m; else s->first = m;
   s->last = m;
   s->n.queued++;
+  note(s, 1, ch, (flags & F_CONTROL) != 0, id);
   int often = id == I_REPORT || id == S_ACK || id == M_PING || id == M_PONG || (ch == CH_MIC && id == S_DATA);
   if (!often) {
     char t[700];
@@ -498,7 +531,7 @@ static void on_stream(aa *s, int ch, int id, const u8 *p, u32 n)
   case S_SETUP:
     say(s, AA_INFO, "[aa] %s: setup, kind %d", channel_name[ch], (int)pb_get(p, n, 1, 0));
     pb_int(&w, 1, 2);                                  /* ready */
-    pb_int(&w, 2, ch == CH_VIDEO ? s->conf.unacked : ch == CH_MIC ? 1 : ch == CH_MAP ? s->conf.map_w > AA_MAP_H ? 2 : 1 : 4);
+    pb_int(&w, 2, ch == CH_VIDEO ? s->conf.unacked : ch == CH_MIC ? 1 : ch == CH_MAP ? s->conf.map_ahead > 1 ? s->conf.map_ahead : 1 : 4);
     pb_int(&w, 3, 0);
     send_pb(s, ch, S_CONFIG, &w);
     if (ch == CH_VIDEO) { s->video_started = 0; s->below_told = 0; send_video_focus(s, 0); }
@@ -693,6 +726,7 @@ static void on_message(aa *s, int ch, int control, const u8 *p, u32 n)
   int data = !control && streams(ch) && (id == S_DATA || id == S_CONFIG_DATA || id == S_ACK);
   p += 2; n -= 2;
   if (ch >= CHANNELS) { say(s, AA_ERROR, "[aa] < channel %d, which is not ours: %x, %u bytes", ch, id, n); return; }
+  note(s, 0, ch, control != 0, id);
   if (data ? s->told[ch]++ < 5 : id != M_PING && id != M_PONG) {
     char t[700];
     int raw = data || (ch == CH_CONTROL && (id == M_TLS || id == M_VERSION_ANSWER));
@@ -814,6 +848,7 @@ void aa_start(aa *s, const aa_config *c)
   u32 now = s->host.ms(s->host.ctx);
   s->conf = *c;
   s->have = 0; s->tls_on = 0; s->plain_done = 0; s->greeted_again = 0; s->talking = 0; s->voice_try = 0; s->ping_open = 0; s->first = s->last = 0;
+  s->kinds = 0;
   s->map_on = 1; s->map_set = 0; s->map_told = -1;
   s->below = s->below_told = 0; s->layout_at = 0;
   s->video_started = -1; s->mic_open = 0; s->want_driving = s->want_night = 0; s->focus_wanted = 0; s->mic_window = 2; s->lanes[0] = 0;

@@ -7,12 +7,12 @@
 extern "C" {
 #endif
 
-#define APP_FOLDER L"AAProdigy"                        /* on a USB stick, and in the log folder all apps share */
+#define APP_FOLDER L"AAProdigy"                        /* in the log folder all apps share, and on a USB stick with settings */
 
 /* ---- log.c ---- */
 void log_start(const wchar_t *program);                /* L"view": data\logs\view-NNNN.log, and view.log in the shared folder */
 void log_flush(void);                                  /* what has been logged so far is on the disk when this comes back; waits half a second at most */
-void log_run(void);                                    /* the thread that writes it, and copies all of them to a USB stick */
+void log_run(void);                                    /* the thread that writes it, and looks for settings on a USB stick */
 void log_line(int level, const char *f, ...);          /* AA_ERROR, AA_INFO, AA_DETAIL; from any thread, never waits for the disk */
 #define LOGE(...) log_line(AA_ERROR, __VA_ARGS__)
 #define LOG(...) log_line(AA_INFO, __VA_ARGS__)
@@ -20,7 +20,6 @@ void log_line(int level, const char *f, ...);          /* AA_ERROR, AA_INFO, AA_
 int log_tail(char *out, int cap, int lines);           /* the last lines that matter, for the screen */
 extern volatile unsigned log_count;                    /* grows with each of them */
 void log_sample(const u8 *p, u32 n);                   /* the first megabytes of the pictures' stream, as a file beside the log */
-extern volatile int log_stick;                         /* 1: a stick is in, and the logs are on it */
 extern const wchar_t *g_data;                          /* "...\0x000000DA\data\" */
 extern const wchar_t *g_app;                           /* "...\0x000000DA\app\": where the app and its built-in certificate sit */
 
@@ -55,7 +54,7 @@ typedef struct {
   int dpi;                                             /* what the phone is told, whatever the picture is; 0: as size says */
   int from_car_start;                                  /* the service that keeps the car's own Android Auto from the phone while the app is closed. 0: on an IHU 3.0 only, 1: on, 2: off */
   int decoder_30;                                      /* an IHU 3.0. 0: the unit's own filters and video plane (graph30.c), 1: vdp.c, a test */
-  int map_card;                                        /* an IHU 3.0. 1: the phone draws the next turn into its live map itself, as a large card */
+  int map_card;                                        /* 1: the phone draws the next turn into its live map itself, as a large card */
 } settings;
 extern settings g_set;
 void settings_load(void);
@@ -109,6 +108,7 @@ void session_map(int on);
 void session_map_again(void);
 void session_map_done(int frames);
 void session_map_over(void);                           /* it cannot be shown: the phone need not send it any more in this session */
+int ihu30(void);                                       /* 1: an IHU 3.0, whose driver display maps are off until they are asked for */
 int old_unit(void);                                    /* 1: an IHU 3.0 */
 int session_map_wide(void);                            /* 1: the phone was offered the live map's size */
 void touch_stack(int pages);                           /* before a function with large frames runs on a thread */
@@ -116,7 +116,7 @@ void session_screen(int ours);                         /* the picture can be see
 void session_part(int part);                           /* how much of its height, from the top, in 1/10000: the small view is wide, and the phone is asked to fit into it */
 
 enum { ID_GOOD = 1, ID_UNUSABLE, ID_MISSING };         /* 0: not looked yet */
-typedef struct { int stage, video_bad, connected, projecting, stock_app, stick, identity, sign, guiding, playing;
+typedef struct { int stage, video_bad, connected, projecting, stock_app, identity, sign, guiding, playing;
                  char head[80], detail[260], turn[170], distance[60], title[170], artist[170], album[170], phone[120], lanes[64]; } ui_state;
 void session_ui(ui_state *u);
 int session_turn_ours(void);                            /* 1: the phone leaves the next turn out of its map on the driver display, and we show it */
@@ -186,9 +186,16 @@ int map_take(u8 *to);                                  /* 1: a new one, MAP_BYTE
 void map_end(void);                                    /* the app closes */
 
 /* ---- plane.c: the live map, on the driver display itself. All on map.c's thread but for the first two. ---- */
+typedef struct { const u8 *y, *u, *v; int y_row, uv_row, w, h; } cluster_picture;     /* 4:2:0 in three planes, limited range */
+void row_to_bgra(u32 *to, const u8 *y, const u8 *u, const u8 *v, int n);     /* convert.c */
 void plane_check(void);                                /* at the start, as video_check */
 void plane_dare(void);
-int plane_draw(const u8 *y, int w, int h);             /* 0: it does not work */
+int plane_held(void);                                  /* 1: left alone, as the last run ended while it was starting */
+void plane_repair(void);                               /* once Qt is up: what a run that died has left on the driver display */
+void plane_crash(void);                                /* from the crash handler */
+void plane_stop(void);                                 /* the app closes: nothing goes on the display from now on */
+int plane_busy(void);                                  /* 1: it has not been given back yet */
+int plane_draw(const cluster_picture *p, int turn);   /* turn: with strip.c's card over it. 0: it does not work */
 void plane_close(void);
 void plane_forget(void);
 

@@ -72,13 +72,14 @@ void cluster_push(const u8 *p, u32 n, u32 ts, int is_config)
 }
 
 /* ---- the thread ---- */
-static void next_turn(void)                            /* our own sign, when the phone has been told to leave its card out */
+int cluster_turn(void)                                 /* our own sign, when the phone has been told to leave its card out */
 {
   static ui_state u;
   static int told;
   session_ui(&u);
   int on = u.guiding && session_turn_ours(), w = strip_set(on ? u.sign : 0, on ? u.distance : "", on ? u.turn : "");
   if (w && !told) { told = 1; LOG("[cluster] the next turn is shown by us, over the map"); }
+  return w;
 }
 static volatile int decoding, showing, tried;          /* what is open, set by the thread only. tried: the display was asked for */
 static void shut(void)
@@ -146,7 +147,7 @@ static DWORD cluster_thread(void *unused)
           else if (r) {
             bad = fed = 0;
             if (!showing && !(tried = 1, showing = clusterout_open())) why = "the display cannot be had";
-            else if (next_turn(), !clusterout_draw(&pic, x, y, w, h)) why = "it cannot be drawn";
+            else if (cluster_turn(), !clusterout_draw(&pic, x, y, w, h)) why = "it cannot be drawn";
           } else if (++fed > 90) why = "nothing comes out of its decoder";
           t = GetTickCount() - t;
           if (t > most) most = t;

@@ -54,7 +54,7 @@ class Host(C.Structure):
 
 
 class Config(C.Structure):
-    _fields_ = [(n, C.c_int) for n in "width height fps margin_w margin_h dpi touch_w touch_h unacked rhd mic hide_clock map_dpi map_w map_beside map_edge_x map_edge_top map_edge_y silence".split()] + \
+    _fields_ = [(n, C.c_int) for n in "width height fps margin_w margin_h dpi touch_w touch_h unacked rhd mic hide_clock map_dpi map_w map_beside map_ahead map_edge_x map_edge_top map_edge_y silence".split()] + \
                [("bluetooth", C.c_char * 20), ("protocol", C.c_int), ("name", C.c_char * 40), ("version", C.c_char * 24), ("seed", C.c_ubyte * 32)]
 
 
@@ -323,9 +323,9 @@ def main():
     check("the phone's goodbye is answered", p.last(0, 16) is not None and u.stage == ENDED)
 
     # ---- the live map: wider, and one picture more may be on its way ----
-    p = phone(trusts=own); u.start(C.byref(u.config(map_dpi=240, map_w=640))); talk(u, p); v = unpb(one(p.services[11][1], 4)); ui = unpb(one(v, 11))
+    p = phone(trusts=own); u.start(C.byref(u.config(map_dpi=240, map_w=640, map_ahead=3))); talk(u, p); v = unpb(one(p.services[11][1], 4)); ui = unpb(one(v, 11))
     check("the live map: 640x480 in the middle", dict(v)[3] == 160 and dict(unpb(one(ui, 1)))[3] == dict(unpb(one(ui, 1)))[4] == 80 and dict(v)[1] == 1, v)
-    p.open_all(); talk(u, p); check("two pictures ahead", (2, 2) in p.last(11, 0x8003), p.last(11, 0x8003))
+    p.open_all(); talk(u, p); check("three pictures ahead", (2, 3) in p.last(11, 0x8003), p.last(11, 0x8003))
 
     # ---- the small map ----
     MAP = 11
@@ -350,7 +350,7 @@ def main():
     # ---- the live map of an IHU 3.0: beside the big picture, and the next turn is ours to show ----
     def told(**k): p = phone(trusts=own); u.start(C.byref(u.config(**k))); talk(u, p); return p
     before = told(bluetooth=b"00:11:22:33:44:55", hide_clock=1).told
-    live = dict(map_dpi=140, map_w=640, map_beside=1, map_edge_x=80, map_edge_top=140, map_edge_y=44)
+    live = dict(map_dpi=140, map_w=640, map_beside=1, map_ahead=2, map_edge_x=80, map_edge_top=140, map_edge_y=44)
     p = told(protocol=43, hide_clock=1, **live); o, m = (dict(unpb(one(p.services[k][1], 4))) for k in (11, 1))
     sides = lambda k: tuple(dict(unpb(one(unpb(o[11]), k)))[i] for i in (1, 2, 3, 4))      # top, bottom, left, right
     check("4.3 is asked for, from which on the phone leaves its card out of the map", p.asked == 43 and one(unpb(o[11]), 5) == 5, (p.asked, o))

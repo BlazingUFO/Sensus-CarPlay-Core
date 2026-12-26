@@ -63,7 +63,7 @@ def compile_all(jobs):
 def program(test=False):
     """test: with the stand-ins of tests/cluster_stub.c for the driver display's decoder and surface"""
     out = os.path.join(OUT, "ihu")
-    for d in ("br", "h264", "ff"): os.makedirs(os.path.join(out, d), exist_ok=True)
+    for d in ("br", "ff"): os.makedirs(os.path.join(out, d), exist_ok=True)
     tc = toolchain.Ihu(SDK, out)
     tc.imports("coredll", [os.path.join(SDK, "spec", "coredll.spec"), os.path.join(HERE, "ihu", "coredll_auto.spec")])
     tc.cxx_imports("qt", os.path.join(SRC, "qt.imports"))
@@ -73,11 +73,11 @@ def program(test=False):
     names = ['-DAPP_VERSION="%s"' % CONF["VersionName"]]
     obj = lambda f, *d: os.path.join(out, *d, os.path.splitext(os.path.basename(f))[0] + ".o")
     jobs = [(tc.cc + tc.cflags + BR_FLAGS + inc + ["-I", os.path.join(BR, "src")], f, obj(f, "br"), True) for f in sorted(glob.glob(os.path.join(BR, "src", "**", "*.c"), recursive=True))]
-    jobs += [(tc.cc + tc.cflags + ["-w"] + inc, f, obj(f, "h264"), True) for f in sorted(glob.glob(os.path.join(HERE, "third_party", "h264bsd", "src", "*.c")))]
     ff = tc.cc + tc.cflags + FF_FLAGS + ["-mfpu=neon", "-I", FF_PORT, "-I", os.path.join(FF_PORT, "libc"), "-I", FF]
     jobs += [(ff, f, obj(f, "ff"), not f.startswith(FF_PORT)) for f in ffmpeg_sources(True)]
     jobs += [(tc.cc + tc.cflags + inc + ["-Wall", "-Wextra"], f, obj(f), False) for f in sorted(glob.glob(os.path.join(CORE, "*.c")))]
-    jobs += [(tc.cc + tc.cflags + inc + names + ["-Wall", "-Wextra"], f, obj(f), False) for f in sorted(glob.glob(os.path.join(SRC, "*.c")))]
+    vector = lambda f: ["-mfpu=neon"] if os.path.basename(f) == "convert.c" else []
+    jobs += [(tc.cc + tc.cflags + vector(f) + inc + names + ["-Wall", "-Wextra"], f, obj(f), False) for f in sorted(glob.glob(os.path.join(SRC, "*.c")))]
     jobs += [(tc.cxx + tc.cflags + tc.cxxflags + inc + names + ["-Wall"], f, obj(f), False) for f in sorted(glob.glob(os.path.join(SRC, "*.cpp")))]
     if test:
         jobs = [j for j in jobs if os.path.basename(j[1]) not in ("clusterdec.c", "clusterout.c")]

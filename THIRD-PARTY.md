@@ -12,7 +12,6 @@ Android Auto+ (AAProdigy until 0.1.3) is under the GPL 3.0 (`LICENSE`), the lice
 | `src/letters.h` | pictures of letters from Google's [Roboto](https://github.com/googlefonts/roboto-2) Medium, and the signs of `qml/icons/` | Apache 2.0 |
 | `assets/default-cert.pem`, `assets/default-key.pem` | the head unit certificate shipped with [aasdk](https://github.com/opencardev/aasdk) (`cert/headunit.crt`, `headunit.key`): a publicly available Android Auto head unit certificate, which aasdk's own notes call "not a secret". Google-issued to JVC Kenwood. The app shows it so a phone will connect; a user can override it with their own | as published by aasdk (GPL 3.0 project) |
 | `third_party/bearssl/` | [BearSSL](https://bearssl.org) (Thomas Pornin), unmodified | MIT, see `third_party/bearssl/LICENSE.txt` |
-| `third_party/h264bsd/` | [h264bsd](https://github.com/oneam/h264bsd) (The Android Open Source Project, Sam Leitch), unmodified: decodes the small map | Apache 2.0 and MIT, see `third_party/h264bsd/LICENSE.md` |
 | `third_party/ffmpeg/` | [FFmpeg](https://ffmpeg.org) 7.1.6 (the FFmpeg developers, see `third_party/ffmpeg/CREDITS`): its H.264 decoder, unmodified files. `ihu/h264/`, which puts it into the program, is ours | LGPL 2.1 or later, see `third_party/ffmpeg/COPYING.LGPLv2.1` |
 | `ihu/openihu/` | [OpenIHU](https://github.com/x119/OpenIHU) (X119) | MIT, see `ihu/openihu/LICENSE` |
 
