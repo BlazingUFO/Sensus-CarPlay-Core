@@ -35,6 +35,7 @@ Settings, logs, the certificate and building it yourself: [docs/DETAILS.md](docs
 
 - [OpenAuto Prodigy](https://github.com/mrmees/openauto-prodigy) and [open-android-auto](https://github.com/mrmees/open-android-auto) by mrmees, which this app is made after
 - [aasdk](https://github.com/opencardev/aasdk) and [openauto](https://github.com/opencardev/openauto) by opencardev, including the head unit certificate
+- Thanks to **Joker** for the IHU 3.0 and 3.1 implementation and the maps on the driver display (DIM)
 - [OpenIHU](https://github.com/x119/OpenIHU) by X119 and [sensus-sdk](https://github.com/sls13n/sensus-sdk) by sls13n
 - [BearSSL](https://bearssl.org) by Thomas Pornin, and Google's [Material Symbols](https://github.com/google/material-design-icons)
 
