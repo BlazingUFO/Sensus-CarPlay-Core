@@ -36,7 +36,7 @@ What is different from Lysview:
 
 ## 1. Build the file for the USB stick
 
-Download this branch (**Code**, **Download ZIP**, then unpack it) or clone it. In its folder:
+Download this repository (**Code**, **Download ZIP**, then unpack it) or clone it. In its folder:
 
 ```sh
 pip install ziglang pillow
