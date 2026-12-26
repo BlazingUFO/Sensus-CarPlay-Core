@@ -8,14 +8,15 @@
 #include "tls.h"
 
 enum { F_FIRST = 1, F_LAST = 2, F_CONTROL = 4, F_CRYPT = 8 };
-enum { CH_CONTROL, CH_VIDEO, CH_INPUT, CH_SENSOR, CH_MEDIA, CH_GUIDANCE, CH_SPEECH, CH_MIC, CH_BLUETOOTH, CH_NAVIGATION, CH_PLAYBACK, CHANNELS };
-static const char *const channel_name[CHANNELS] = { "control", "video", "input", "sensors", "media sound", "guidance sound", "speech sound", "microphone", "bluetooth", "navigation", "playback" };
+enum { CH_CONTROL, CH_VIDEO, CH_INPUT, CH_SENSOR, CH_MEDIA, CH_GUIDANCE, CH_SPEECH, CH_MIC, CH_BLUETOOTH, CH_NAVIGATION, CH_PLAYBACK, CH_MAP, CH_MAP_INPUT, CHANNELS };
+static const char *const channel_name[CHANNELS] = { "control", "video", "input", "sensors", "media sound", "guidance sound", "speech sound", "microphone", "bluetooth", "navigation", "playback", "map", "map input" };
+static int streams(int ch) { return ch == CH_VIDEO || ch == CH_MAP || (ch >= CH_MEDIA && ch <= CH_MIC); }
 
 /* channel 0, and any channel when the frame says "control" */
 enum { M_VERSION = 1, M_VERSION_ANSWER, M_TLS, M_AUTH, M_DISCOVER, M_SERVICES, M_OPEN, M_OPENED, M_CLOSE, M_PING = 11, M_PONG, M_NAV_ASK, M_NAV_FOCUS,
        M_BYE, M_BYE_ANSWER, M_VOICE, M_AUDIO_ASK, M_AUDIO_FOCUS };
 /* sound, pictures, microphone */
-enum { S_DATA = 0, S_CONFIG_DATA = 1, S_SETUP = 0x8000, S_START, S_STOP, S_CONFIG, S_ACK, S_MIC_ASK, S_MIC_ANSWER, S_VIDEO_ASK, S_VIDEO_FOCUS, S_THEME = 0x8011, S_THEME_ANSWER };
+enum { S_DATA = 0, S_CONFIG_DATA = 1, S_SETUP = 0x8000, S_START, S_STOP, S_CONFIG, S_ACK, S_MIC_ASK, S_MIC_ANSWER, S_VIDEO_ASK, S_VIDEO_FOCUS, S_LAYOUT, S_LAYOUT_PHONE, S_THEME = 0x8011, S_THEME_ANSWER };
 enum { I_REPORT = 0x8001, I_BIND, I_BOUND };
 enum { X_ASK = 0x8001, X_ANSWER, X_BATCH };            /* sensors */
 enum { SENSOR_NIGHT = 10, SENSOR_DRIVING = 13 };
@@ -25,10 +26,10 @@ static const char *message_name(int ch, int control, int id)
   static const char *const c[] = { "?", "version", "version answer", "TLS", "authentication", "service discovery", "services", "open channel", "channel opened", "close channel",
     "?", "ping", "ping answer", "navigation focus wanted", "navigation focus", "goodbye", "goodbye answer", "voice session", "sound focus wanted", "sound focus",
     "car devices wanted", "car devices", "user switch", "battery", "calls possible", "user switch answer", "services update" };
-  static const char *const m[] = { "setup", "start", "stop", "config", "ack", "microphone wanted", "microphone answer", "screen wanted", "screen focus" };
+  static const char *const m[] = { "setup", "start", "stop", "config", "ack", "microphone wanted", "microphone answer", "screen wanted", "screen focus", "layout", "the phone's layout" };
   if (ch == CH_CONTROL || control) return id < (int)(sizeof c / sizeof *c) ? c[id] : id == 0xFF ? "UNEXPECTED MESSAGE" : id == 0xFFFF ? "FRAMING ERROR" : "?";
-  if (ch == CH_VIDEO || (ch >= CH_MEDIA && ch <= CH_MIC)) return id == 0 ? "data" : id == 1 ? "codec settings" : id >= 0x8000 && id < 0x8009 ? m[id - 0x8000] : id == S_THEME ? "theme" : id == S_THEME_ANSWER ? "theme answer" : "?";
-  if (ch == CH_INPUT) return id == I_REPORT ? "input" : id == I_BIND ? "keys wanted" : id == I_BOUND ? "keys" : "?";
+  if (streams(ch)) return id == 0 ? "data" : id == 1 ? "codec settings" : id >= 0x8000 && id < 0x800B ? m[id - 0x8000] : id == S_THEME ? "theme" : id == S_THEME_ANSWER ? "theme answer" : "?";
+  if (ch == CH_INPUT || ch == CH_MAP_INPUT) return id == I_REPORT ? "input" : id == I_BIND ? "keys wanted" : id == I_BOUND ? "keys" : "?";
   if (ch == CH_SENSOR) return id == X_ASK ? "sensor wanted" : id == X_ANSWER ? "sensor answer" : id == X_BATCH ? "sensor values" : "?";
   return "";
 }
@@ -43,7 +44,8 @@ struct aa {
   aa_config conf;
   identity id;
   tls tls;
-  int stage, tls_on, plain_done, greeted_again, talking;
+  int stage, tls_on, plain_done, greeted_again, talking, voice_try;
+  u32 voice_at;
   /* coming in */
   u8 frame[8 + 65536];
   u32 have;
@@ -56,6 +58,10 @@ struct aa {
   u8 plain[AA_FRAME_OUT];
   /* the channels */
   int session[CHANNELS];
+  int map_on, map_set, map_told;                       /* wanted; the phone has set it up; what it was told: 1 the map is seen, 0 it is not */
+  int below, below_told, layout_trouble;               /* aa_layout */
+  u32 layout_at;
+  char lanes[64];                                      /* as last told */
   int video_focus, video_started, mic_open, mic_unacked, mic_window, mic_acked;
   int driving, night, want_driving, want_night;
   int focus_wanted; u32 focus_at;
@@ -85,6 +91,10 @@ static void set_stage(aa *s, int stage, const char *why)
   if (s->stage == stage) return;
   u32 now = s->host.ms(s->host.ctx);
   say(s, stage == AA_FAILED ? AA_ERROR : AA_INFO, "[aa] stage: %s -> %s after %u ms%s%s", stage_name[s->stage], stage_name[stage], now - s->stage_at, why ? ": " : "", why ? why : "");
+  if (stage >= AA_ENDED && s->layout_at) {             /* twice an end right after it: this phone does not bear it */
+    if (now - s->layout_at < 3000 && s->layout_trouble < 2 && ++s->layout_trouble == 2) say(s, AA_ERROR, "[aa] the phone went twice after a new layout: it is not sent one again");
+    s->layout_at = 0;
+  }
   s->stage = stage; s->stage_at = now;
   if (stage == AA_ENDED || stage == AA_FAILED) { s->first = s->last = 0; }
   s->host.event(s->host.ctx, AA_EV_STAGE, stage, 0, why ? why : "");
@@ -196,7 +206,7 @@ static void send_services(aa *s)
 
   /* pictures */
   pb_init(&v, b2, sizeof b2);
-  pb_int(&v, 1, c->width == 1920 ? 3 : c->width == 1280 ? 2 : 1);
+  pb_int(&v, 1, c->width == 720 ? 6 : c->width == 1920 ? 3 : c->width == 1280 ? 2 : 1);     /* 6: 720x1280, upright */
   pb_int(&v, 2, c->fps == 60 ? 1 : 2);
   pb_int(&v, 3, c->margin_w);
   pb_int(&v, 4, c->margin_h);
@@ -209,6 +219,32 @@ static void send_services(aa *s)
   pb_sub(&w, 4, &v);
   pb_int(&w, 5, 1);                                    /* also during a call */
   add_service(&all, CH_VIDEO, 3, &w);
+
+  /* the map for the driver display: a second screen, of the kind "cluster", as LIVI offers it; with keys of its own, of which there are none */
+  if (c->map_dpi) {
+    u8 b3[64], b4[32]; pbw ui, in;
+    int side = (AA_MAP_W - c->map_w) / 2;
+    pb_init(&in, b4, sizeof b4);
+    pb_int(&in, 1, 0); pb_int(&in, 2, 0); pb_int(&in, 3, side); pb_int(&in, 4, side);
+    pb_init(&ui, b3, sizeof b3);
+    pb_sub(&ui, 1, &in);
+    pb_int(&ui, 5, 5);                                 /* the turns are shown by us: the phone need not draw them on it */
+    pb_init(&v, b2, sizeof b2);
+    pb_int(&v, 1, 1); pb_int(&v, 2, 2);                /* 800x480, 30 */
+    pb_int(&v, 3, 2 * side); pb_int(&v, 4, 0);
+    pb_int(&v, 5, c->map_dpi);
+    pb_int(&v, 8, 10000);
+    pb_int(&v, 10, 3);
+    pb_sub(&v, 11, &ui);
+    pb_init(&w, b, sizeof b);
+    pb_int(&w, 1, 3);
+    pb_sub(&w, 4, &v);
+    pb_int(&w, 6, 1); pb_int(&w, 7, 1);                /* screen 1; a cluster */
+    add_service(&all, CH_MAP, 3, &w);
+    pb_init(&w, b, sizeof b);
+    pb_int(&w, 5, 1);
+    add_service(&all, CH_MAP_INPUT, 4, &w);
+  }
 
   /* touches and keys */
   static const int keys[] = { AA_KEY_HOME, AA_KEY_BACK, AA_KEY_CALL_END, AA_KEY_SEARCH, AA_KEY_PLAY_PAUSE, AA_KEY_NEXT, AA_KEY_PREVIOUS, AA_KEY_PLAY, AA_KEY_PAUSE, AA_KEY_ASSIST };
@@ -342,7 +378,7 @@ static void on_control(aa *s, int ch, int id, const u8 *p, u32 n)
     s->plain_done = 1;                                 /* aa_tick ends it once the answer has left */
     return;
   case M_BYE_ANSWER: set_stage(s, AA_ENDED, "goodbye said"); return;
-  case M_VOICE: s->talking = pb_get(p, n, 1, 0) == 1; say(s, AA_INFO, "[aa] voice session %s", s->talking ? "starts" : "ends"); return;
+  case M_VOICE: s->talking = pb_get(p, n, 1, 0) == 1; if (s->talking && s->voice_try) { say(s, AA_INFO, "[aa] the phone listens, after way %d of asking", s->voice_try); s->voice_try = 0; } say(s, AA_INFO, "[aa] voice session %s", s->talking ? "starts" : "ends"); return;
   case M_AUDIO_ASK: {
     static const char *const what[] = { "?", "all", "for a moment", "for a moment, others softer", "released" };
     int type = (int)pb_get(p, n, 1, 0);
@@ -373,6 +409,24 @@ static void send_video_focus(aa *s, int by_itself)
   pb_int(&w, 1, s->video_focus ? 1 : 2); pb_int(&w, 2, by_itself);
   send_pb(s, CH_VIDEO, S_VIDEO_FOCUS, &w);
 }
+/* The margins of the running picture anew, each edge for itself (the first field of what the phone calls additional video config).
+ * Size and dpi of the picture stay. From the notes on Android Auto 17.3 in mrmees' open-android-auto: the phone lays itself out anew. No answer comes. */
+static void send_layout(aa *s)
+{
+  u8 b[40], b2[32], b3[24]; pbw w, u, m;
+  const aa_config *c = &s->conf;
+  if (s->video_started != 1 || s->below == s->below_told || s->layout_trouble >= 2) return;
+  int top = c->margin_h / 2, left = c->margin_w / 2;
+  pb_init(&m, b3, sizeof b3);
+  pb_int(&m, 1, top); pb_int(&m, 2, c->margin_h - top + s->below); pb_int(&m, 3, left); pb_int(&m, 4, c->margin_w - left);
+  pb_init(&u, b2, sizeof b2); pb_sub(&u, 1, &m);
+  pb_init(&w, b, sizeof b); pb_sub(&w, 1, &u);
+  send_pb(s, CH_VIDEO, S_LAYOUT, &w);
+  s->below_told = s->below; s->layout_at = s->host.ms(s->host.ctx) | 1;
+  say(s, AA_INFO, "[aa] a new layout for the phone: %d lines less at the bottom", s->below);
+}
+void aa_layout(aa *s, int below) { s->below = below; if (live(s)) send_layout(s); }
+
 void aa_video_focus(aa *s, int ours)
 {
   if (s->video_focus == ours) return;
@@ -380,6 +434,23 @@ void aa_video_focus(aa *s, int ours)
   say(s, AA_INFO, "[aa] the screen is %s", ours ? "the phone's" : "the car's");
   if (live(s) && s->video_started >= 0) send_video_focus(s, 1);
 }
+
+/* the map waits for the big picture: that one comes first */
+static void map_focus(aa *s)
+{
+  u8 b[16]; pbw w;
+  int seen = s->map_on && s->n.video_frames > 0;
+  if (!s->map_set || !s->ch[CH_MAP].open || s->map_told == seen) return;
+  if (s->map_told < 0 && !seen) return;
+  s->map_told = seen;
+  say(s, AA_INFO, "[aa] the map is %s", seen ? "wanted" : "not wanted");
+  pb_init(&w, b, sizeof b);
+  pb_int(&w, 1, seen ? 1 : 2);
+  send_pb(s, CH_MAP, S_VIDEO_FOCUS, &w);
+}
+void aa_map(aa *s, int on) { s->map_on = on; if (live(s)) map_focus(s); }
+void aa_map_again(aa *s) { if (!live(s) || !s->map_on) return; s->map_on = 0; map_focus(s); s->map_on = 1; map_focus(s); }
+void aa_map_done(aa *s, int frames) { if (live(s) && s->ch[CH_MAP].open && frames > 0) ack(s, CH_MAP, frames); }
 
 static u32 time_ms(const u8 *p)                        /* microseconds, 8 bytes -> ms, without a 64-bit division */
 {
@@ -402,10 +473,11 @@ static void on_stream(aa *s, int ch, int id, const u8 *p, u32 n)
       ts = time_ms(p); p += 8; n -= 8;
     }
     if (ch == CH_VIDEO) {
-      if (id == S_DATA) s->n.video_frames++;
+      if (id == S_DATA && !s->n.video_frames++) map_focus(s);
       s->n.video_bytes += n;
       s->host.video(s->host.ctx, p, n, ts, id == S_CONFIG_DATA);
-    } else if (stream >= 0 && stream < AA_STREAMS) {
+    } else if (ch == CH_MAP) s->host.map(s->host.ctx, p, n, id == S_CONFIG_DATA);
+    else if (stream >= 0 && stream < AA_STREAMS) {
       s->n.audio_bytes[stream] += n;
       if (id == S_DATA) { s->host.audio(s->host.ctx, stream, p, n); ack(s, ch, 1); }
     }
@@ -414,21 +486,24 @@ static void on_stream(aa *s, int ch, int id, const u8 *p, u32 n)
   case S_SETUP:
     say(s, AA_INFO, "[aa] %s: setup, kind %d", channel_name[ch], (int)pb_get(p, n, 1, 0));
     pb_int(&w, 1, 2);                                  /* ready */
-    pb_int(&w, 2, ch == CH_VIDEO ? s->conf.unacked : ch == CH_MIC ? 1 : 4);
+    pb_int(&w, 2, ch == CH_VIDEO ? s->conf.unacked : ch == CH_MIC ? 1 : ch == CH_MAP ? s->conf.map_w > AA_MAP_H ? 2 : 1 : 4);
     pb_int(&w, 3, 0);
     send_pb(s, ch, S_CONFIG, &w);
-    if (ch == CH_VIDEO) { s->video_started = 0; send_video_focus(s, 0); }
+    if (ch == CH_VIDEO) { s->video_started = 0; s->below_told = 0; send_video_focus(s, 0); }
+    if (ch == CH_MAP) { s->map_set = 1; s->map_told = -1; map_focus(s); return; }
     if (s->stage == AA_CHANNELS) set_stage(s, AA_RUNNING, 0);
     return;
   case S_START:
     s->session[ch] = (int)pb_get(p, n, 1, 0);
     say(s, AA_INFO, "[aa] %s: start, session %d, setting %d", channel_name[ch], s->session[ch], (int)pb_get(p, n, 2, 0));
-    if (ch == CH_VIDEO) { s->video_started = 1; event(s, AA_EV_VIDEO, 1, 0, 0); }
+    if (ch == CH_VIDEO) { s->video_started = 1; event(s, AA_EV_VIDEO, 1, 0, 0); send_layout(s); }
+    else if (ch == CH_MAP) event(s, AA_EV_MAP, 1, 0, 0);
     else if (stream >= 0 && stream < AA_STREAMS) event(s, AA_EV_AUDIO, stream, 1, 0);
     return;
   case S_STOP:
     say(s, AA_INFO, "[aa] %s: stop", channel_name[ch]);
     if (ch == CH_VIDEO) { s->video_started = 0; event(s, AA_EV_VIDEO, 0, 0, 0); }
+    else if (ch == CH_MAP) event(s, AA_EV_MAP, 0, 0, 0);
     else if (stream >= 0 && stream < AA_STREAMS) event(s, AA_EV_AUDIO, stream, 0, 0);
     return;
   case S_ACK: if (ch == CH_MIC) { s->mic_acked = 1; int k = (int)pb_get(p, n, 2, 1); s->mic_unacked = s->mic_unacked > k ? s->mic_unacked - k : 0; } return;
@@ -446,19 +521,20 @@ static void on_stream(aa *s, int ch, int id, const u8 *p, u32 n)
   }
   case S_VIDEO_ASK: {
     int mode = (int)pb_get(p, n, 2, 1), reason = (int)pb_get(p, n, 3, 0);
+    if (ch == CH_MAP) { say(s, AA_INFO, "[aa] map: focus asked for, mode %d", mode); s->map_told = -1; map_focus(s); return; }
     say(s, AA_INFO, "[aa] the phone %s, reason %d", mode == 1 || mode == 4 ? "wants the screen" : "gives the screen back", reason);
     event(s, AA_EV_VIDEO_FOCUS, mode == 1 || mode == 4, reason, 0);
     send_video_focus(s, 0);
     return;
   }
-  case S_THEME: if (ch == CH_VIDEO) send_int(s, ch, F_CRYPT, S_THEME_ANSWER, 1, 1); return;     /* its colours: taken note of */
+  case S_THEME: if (ch == CH_VIDEO || ch == CH_MAP) send_int(s, ch, F_CRYPT, S_THEME_ANSWER, 1, 1); return;     /* its colours: taken note of */
   }
 }
 
-static void on_input(aa *s, int id, const u8 *p, u32 n)
+static void on_input(aa *s, int ch, int id, const u8 *p, u32 n)
 {
   (void)p; (void)n;
-  if (id == I_BIND) send_int(s, CH_INPUT, F_CRYPT, I_BOUND, 1, 0);
+  if (id == I_BIND) send_int(s, ch, F_CRYPT, I_BOUND, 1, 0);
 }
 
 static void on_sensor(aa *s, int id, const u8 *p, u32 n)
@@ -529,11 +605,34 @@ static int inner(const u8 *p, u32 n, int field, pbr *found)
   return 0;
 }
 
+static void lanes(aa *s, const u8 *step, u32 n)        /* see AA_EV_LANES. Twelve lanes of four arrows fit. */
+{
+  char t[sizeof s->lanes];
+  int o = 0, count = 0;
+  pbr l, d;
+  pb_read(&l, step, n);
+  while (count < 12 && pb_next(&l)) if (l.field == 3 && l.type == 2) {
+    int arrows = 0;
+    if (count++) t[o++] = ' ';
+    pb_read(&d, l.data, l.len);
+    while (arrows < 4 && pb_next(&d)) if (d.field == 1 && d.type == 2) {
+      u32 shape = (u32)pb_get(d.data, d.len, 1, 0);
+      t[o++] = (char)((pb_get(d.data, d.len, 2, 0) ? 'A' : '0') + (shape < 10 ? shape : 0));
+      arrows++;
+    }
+    if (!arrows) t[o++] = '0';
+  }
+  t[o] = 0;
+  if (str_eq(t, s->lanes)) return;
+  memcpy(s->lanes, t, sizeof t);
+  event(s, AA_EV_LANES, count, 0, t);
+}
+
 static void on_navigation(aa *s, int id, const u8 *p, u32 n)
 {
   char t[160] = "", d[60] = "";
   pbr r, q, x;
-  if (id == 0x8003) { int state = (int)pb_get(p, n, 1, 0); if (state != 1 && state != 3) event(s, AA_EV_TURN, 0, 0, ""); }     /* 1 it guides, 3 it looks for another way */
+  if (id == 0x8003) { int state = (int)pb_get(p, n, 1, 0); if (state != 1 && state != 3) { s->lanes[0] = 0; event(s, AA_EV_TURN, 0, 0, ""); } }     /* 1 it guides, 3 it looks for another way */
   else if (id == 0x8004) {
     int side = 0, what = 0;
     pb_read(&r, p, n);
@@ -554,6 +653,7 @@ static void on_navigation(aa *s, int id, const u8 *p, u32 n)
     if (inner(r.data, r.len, 2, &q) && inner(q.data, q.len, 1, &x)) copy_text(t, sizeof t, &x);
     if (!t[0] && inner(r.data, r.len, 4, &q) && inner(q.data, q.len, 1, &x)) copy_text(t, sizeof t, &x);
     event(s, AA_EV_TURN, what > 0 && what < 51 ? sign_of[what] : 0, 1, t);
+    lanes(s, r.data, r.len);
   } else if (id == 0x8007) {
     if (!inner(p, n, 1, &r) || !inner(r.data, r.len, 1, &q)) return;
     int unit = (int)pb_get(q.data, q.len, 3, 0);
@@ -578,7 +678,7 @@ static void on_message(aa *s, int ch, int control, const u8 *p, u32 n)
 {
   if (n < 2) { say(s, AA_ERROR, "[aa] an empty message on channel %d", ch); return; }
   int id = p[0] << 8 | p[1];
-  int data = !control && (ch == CH_VIDEO || (ch >= CH_MEDIA && ch <= CH_MIC)) && (id == S_DATA || id == S_CONFIG_DATA || id == S_ACK);
+  int data = !control && streams(ch) && (id == S_DATA || id == S_CONFIG_DATA || id == S_ACK);
   p += 2; n -= 2;
   if (ch >= CHANNELS) { say(s, AA_ERROR, "[aa] < channel %d, which is not ours: %x, %u bytes", ch, id, n); return; }
   if (data ? s->told[ch]++ < 5 : id != M_PING && id != M_PONG) {
@@ -588,8 +688,8 @@ static void on_message(aa *s, int ch, int control, const u8 *p, u32 n)
     say(s, AA_DETAIL, "[aa] < %s: %s (%x), %u bytes: %s", channel_name[ch], message_name(ch, control, id), id, n, t);
   }
   if (ch == CH_CONTROL || control) on_control(s, ch, id, p, n);
-  else if (ch == CH_VIDEO || (ch >= CH_MEDIA && ch <= CH_MIC)) on_stream(s, ch, id, p, n);
-  else if (ch == CH_INPUT) on_input(s, id, p, n);
+  else if (streams(ch)) on_stream(s, ch, id, p, n);
+  else if (ch == CH_INPUT || ch == CH_MAP_INPUT) on_input(s, ch, id, p, n);
   else if (ch == CH_SENSOR) on_sensor(s, id, p, n);
   else if (ch == CH_BLUETOOTH) on_bluetooth(s, id, p, n);
   else if (ch == CH_NAVIGATION) on_navigation(s, id, p, n);
@@ -700,8 +800,10 @@ void aa_start(aa *s, const aa_config *c)
 {
   u32 now = s->host.ms(s->host.ctx);
   s->conf = *c;
-  s->have = 0; s->tls_on = 0; s->plain_done = 0; s->greeted_again = 0; s->talking = 0; s->ping_open = 0; s->first = s->last = 0;
-  s->video_started = -1; s->mic_open = 0; s->want_driving = s->want_night = 0; s->focus_wanted = 0; s->mic_window = 2;
+  s->have = 0; s->tls_on = 0; s->plain_done = 0; s->greeted_again = 0; s->talking = 0; s->voice_try = 0; s->ping_open = 0; s->first = s->last = 0;
+  s->map_on = 1; s->map_set = 0; s->map_told = -1;
+  s->below = s->below_told = 0; s->layout_at = 0;
+  s->video_started = -1; s->mic_open = 0; s->want_driving = s->want_night = 0; s->focus_wanted = 0; s->mic_window = 2; s->lanes[0] = 0;
   for (int i = 0; i < CHANNELS; i++) { s->ch[i].n = 0; s->ch[i].open = s->ch[i].busy = 0; s->session[i] = 0; s->told[i] = 0; }
   memset(&s->n, 0, sizeof s->n); memset(&s->before, 0, sizeof s->before);
   s->started = s->heard = s->summed = s->stage_at = now;
@@ -722,6 +824,7 @@ void aa_bye(aa *s)
   send_int(s, CH_CONTROL, F_CRYPT, M_BYE, 1, 1);
 }
 
+static int key(aa *s, int code, int down, int held);
 void aa_tick(aa *s)
 {
   static const u32 patience[] = { 0, 25000, 15000, 15000, 15000, 20000 };
@@ -740,8 +843,13 @@ void aa_tick(aa *s)
     say(s, AA_ERROR, "[aa] no answer from the car about the sound");
     aa_audio_focus(s, AA_FOCUS_LOSS, 0);
   }
+  if (s->voice_try && now - s->voice_at > 1500) {      /* asked for its assistant, and it does not listen: the other ways, as some phones may want them */
+    int k = s->voice_try == 1 ? AA_KEY_SEARCH : AA_KEY_ASSIST;
+    if (s->voice_try == 3) { s->voice_try = 0; say(s, AA_ERROR, "[aa] the phone does not start to listen, whichever way it is asked"); }
+    else { s->voice_try++; s->voice_at = now; say(s, AA_INFO, "[aa] the phone does not listen yet: key %d, down and up", k); key(s, k, 1, 0); key(s, k, 0, 0); }
+  }
   if (s->stage >= AA_CHANNELS && now - s->pinged > 2000) {
-    if (s->ping_open && now - s->heard > 10000) { set_stage(s, AA_FAILED, "nothing heard from the phone for ten seconds"); return; }
+    if (s->ping_open && now - s->heard > (u32)s->conf.silence) { set_stage(s, AA_FAILED, "nothing heard from the phone any more"); return; }
     u8 b[16]; pbw w;
     pb_init(&w, b, sizeof b);
     pb_u64(&w, 1, (u64)now * 1000);
@@ -795,8 +903,16 @@ static int key(aa *s, int code, int down, int held)
 }
 void aa_key(aa *s, int code, int down) { key(s, code, down, 0); }
 
-/* The unit's own Android Auto sends just this one message: the search key, down, as a long press. No "up" follows. */
-int aa_voice(aa *s) { return !live(s) ? 0 : s->talking ? -1 : key(s, AA_KEY_SEARCH, 1, 1); }
+/* The unit's own Android Auto sends just this one message: the search key, down, as a long press. No "up" follows.
+ * If the phone does not listen after that, aa_tick asks in other ways. */
+int aa_voice(aa *s)
+{
+  if (!live(s)) return 0;
+  if (s->talking || s->voice_try) return -1;
+  if (!key(s, AA_KEY_SEARCH, 1, 1)) return 0;
+  s->voice_try = 1; s->voice_at = s->host.ms(s->host.ctx);
+  return 1;
+}
 
 void aa_audio_focus(aa *s, int state, int by_itself)
 {

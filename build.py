@@ -44,7 +44,7 @@ def compile_all(jobs):
 
 def program():
     out = os.path.join(OUT, "ihu")
-    os.makedirs(os.path.join(out, "br"), exist_ok=True)
+    for d in ("br", "h264"): os.makedirs(os.path.join(out, d), exist_ok=True)
     tc = toolchain.Ihu(SDK, out)
     tc.imports("coredll", [os.path.join(SDK, "spec", "coredll.spec"), os.path.join(HERE, "ihu", "coredll_auto.spec")])
     tc.cxx_imports("qt", os.path.join(SRC, "qt.imports"))
@@ -54,6 +54,7 @@ def program():
     names = ['-DAPP_VERSION="%s"' % CONF["VersionName"]]
     obj = lambda f, *d: os.path.join(out, *d, os.path.splitext(os.path.basename(f))[0] + ".o")
     jobs = [(tc.cc + tc.cflags + BR_FLAGS + inc + ["-I", os.path.join(BR, "src")], f, obj(f, "br"), True) for f in sorted(glob.glob(os.path.join(BR, "src", "**", "*.c"), recursive=True))]
+    jobs += [(tc.cc + tc.cflags + ["-w"] + inc, f, obj(f, "h264"), True) for f in sorted(glob.glob(os.path.join(HERE, "third_party", "h264bsd", "src", "*.c")))]
     jobs += [(tc.cc + tc.cflags + inc + ["-Wall", "-Wextra"], f, obj(f), False) for f in sorted(glob.glob(os.path.join(CORE, "*.c")))]
     jobs += [(tc.cc + tc.cflags + inc + names + ["-Wall", "-Wextra"], f, obj(f), False) for f in sorted(glob.glob(os.path.join(SRC, "*.c")))]
     jobs += [(tc.cxx + tc.cflags + tc.cxxflags + inc + names + ["-Wall"], f, obj(f), False) for f in sorted(glob.glob(os.path.join(SRC, "*.cpp")))]

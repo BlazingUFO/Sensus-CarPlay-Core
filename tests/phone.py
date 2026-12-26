@@ -149,7 +149,7 @@ class Phone:
             elif ch == 7 and mid == 0:
                 self.mic += m[8:]
                 if not self.slow: self.message(7, 0x8004, pb((1, 0), (2, 1)))
-            elif mid == 0x8004 and ch in (1, 4, 5, 6): self.acks[ch] = self.acks.get(ch, 0) + one(m, 2)
+            elif mid == 0x8004 and ch in (1, 4, 5, 6, 11): self.acks[ch] = self.acks.get(ch, 0) + one(m, 2)
             elif ch == 2 and mid == 0x8001:
                 t, k = one(m, 3), one(m, 4)
                 if t:
@@ -178,6 +178,7 @@ class Phone:
         for ch in (1, 4, 5, 6):
             self.message(ch, 0x8000, pb((1, 3 if ch == 1 else 1)))
         if 7 in self.services: self.message(7, 0x8000, pb((1, 1)))
+        if 11 in self.services: self.message(11, 0x8000, pb((1, 3)))
 
 
 def certificates(folder):

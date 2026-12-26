@@ -42,6 +42,7 @@ static u32 slot_in, slot_out, slots_full;
 static u8 *picture[3];
 static u32 picture_room;
 static int pic_w, pic_h, newest = -1, showing = -1, is_fresh, picture_mode;
+static volatile int taking;                            /* the picture thread has a buffer of the decoder in its hands */
 
 void video_push(const u8 *p, u32 n, u32 ts, int config)
 {
@@ -121,6 +122,7 @@ static int shut(void)
   if (at_state == STATE_RUN && !go_to(STATE_IDLE, "idle")) reached(STATE_IDLE, "idle");
   if (at_state == STATE_IDLE) go_to(STATE_LOADED, "loaded");
   lock_in(&lk); picture_mode = 0; lock_out(&lk);
+  for (u32 t = GetTickCount(); taking; Sleep(1)) if (GetTickCount() - t > 1000) { LOGE("[video] the picture thread does not let go of a buffer"); break; }
   for (int i = 0; i < MOST; i++) {
     if (in_all[i]) dec->release(dec, first_port, in_all[i]);
     if (out_all[i]) dec->release(dec, first_port + 1, out_all[i]);
@@ -420,7 +422,7 @@ static DWORD taker(void *unused)
     for (;;) {
       omx_buffer *b = 0;
       int run;
-      lock_in(&lk); run = picture_mode; if (out_got != out_put) b = out_full[out_got++ % 64]; lock_out(&lk);
+      lock_in(&lk); run = picture_mode; if (out_got != out_put) b = out_full[out_got++ % 64]; taking = b && run; lock_out(&lk);
       if (!b) break;
       if (!run) continue;
       if (b->filled) {
@@ -431,6 +433,7 @@ static DWORD taker(void *unused)
       b->filled = 0; b->offset = 0; b->flags = 0;
       int e = dec ? dec->fill(dec, b) : -1;
       if (e && picture_mode) LOGE("[video] giving an output buffer back: %x", e);
+      taking = 0;
     }
   }
   return 0;
@@ -444,6 +447,16 @@ const u8 *video_take(const u8 **uv, int *w, int *h, int *fresh)
   if (newest >= 0) { *fresh = is_fresh || showing != newest; is_fresh = 0; showing = newest; r = picture[newest]; *w = pic_w; *h = pic_h; *uv = r + pic_w * pic_h; }
   lock_out(&lk);
   return r;
+}
+
+int video_brightest(int from, int to)
+{
+  int most = -1;
+  if (!work) return -1;
+  lock_in(&lk);
+  if (newest >= 0 && from >= 0 && to <= pic_h) for (int y = from; y < to; y += 6) for (int x = 3; x < pic_w; x += 6) { int l = picture[newest][y * pic_w + x]; if (l > most) most = l; }
+  lock_out(&lk);
+  return most;
 }
 
 static void threads(void)

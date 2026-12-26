@@ -31,19 +31,22 @@ Item {
         check(name + ": " + texts + " texts, " + pics + " pictures, all inside", texts > 0 && bad.length === 0, bad.join("; "))
         for (var i = 0; i < want.length; i++) check(name + " says \\"" + want[i] + "\\"", all.indexOf(want[i]) >= 0, all)
     }
-    property var full: ({ safeX: 10, safeY: 56, safeWidth: 748, safeHeight: 856, freeY: 56, layoutState: 4 })
-    property var home: ({ safeX: 8, safeY: 320, safeWidth: 748, safeHeight: 576, freeY: 499, layoutState: 3 })
+    property var full: ({ safeX: 10, safeY: 56, safeWidth: 748, safeHeight: 856, freeY: 56, layoutState: 4, viewX: 10, viewY: 56, viewWidth: 748, viewHeight: 856 })
+    property var home: ({ safeX: 8, safeY: 320, safeWidth: 748, safeHeight: 576, freeY: 499, layoutState: 3, viewX: 8, viewY: 499, viewWidth: 748, viewHeight: 397, knobSize: 76, knobY: 511, fullX: 668, gearX: 580 })
     property var steps: [
-        function () { check("both files load", l.status === Loader.Ready && r.status === Loader.Ready, ""); put(full); put({ version: "0.1.0", dark: 1, identity: 2 }) },
+        function () { check("both files load", l.status === Loader.Ready && r.status === Loader.Ready, ""); put(full); put({ version: "0.1.0", identity: 2 }) },
         function () { looks("a broken stick certificate", ["headunit.crt", "built-in certificate", "Your certificate cannot be used"]); put({ identity: 1, head: "Connect your phone", detail: "Plug it in (if it is, take it out and put it in again), or put the car on the phone's Wi-Fi hotspot." }) },
-        function () { looks("waiting", ["Connect your phone", "Try again", "Start head unit server"]); check("it is dark", Qt.colorEqual(p.back, "#12131c"), p.back); put({ leaf: 1, dark: 0 }) },
-        function () { looks("settings", ["Settings", "1080p", "Microphone"]); check("and light by day", Qt.colorEqual(p.back, "#fcf8ff"), p.back); put({ leaf: 2, lines: "one\\ntwo\\nthree" }) },
+        function () { looks("waiting", ["Connect your phone", "Try again", "Start head unit server"]); put({ leaf: 1 }) },
+        function () { looks("settings", ["Settings", "1080p", "Microphone"]); check("it is dark", Qt.colorEqual(p.back, "#131314"), p.back); put({ leaf: 2, lines: "one\\ntwo\\nthree" }) },
         function () { looks("log", ["three", "Android Auto+ 0.1.0"]); put({ leaf: 0, connected: 1, stage: 3 }) },
         function () { check("the step is kept", p.got === 3, p.got); looks("connecting", ["Consent"]); put({ stage: 8, head: "It did not work", detail: "The phone takes no data" }) },
         function () { looks("failed", ["It did not work"]); check("still the third step", p.got === 3, p.got); put({ stage: 6, guiding: 1, sign: 2, distance: "350 m", turn: "Turn left onto a street with a long name in the old town", songTitle: "A song with a long name that does not fit", songArtist: "Somebody", playing: 1 }) },
         function () { looks("connected", ["350 m", "Somebody", "Back to Android Auto"]); put({ videoBad: 2 }) },
         function () { looks("left alone", ["Try anyway"]); put({ videoBad: 0, projecting: 1 }) },
         function () { var n = 0; each(p, function (c) { if (c.text) n++ }); check("nothing over the picture", p.showing && n === 0, n); put(home) },
+        function () { var n = 0, s = []; each(p, function (c) { if (c.text) n++; if (c.sourceSize !== undefined && c.status === Image.Ready) s.push(String(c.source).replace(/.*\\//, "")) })
+            check("small: the turn above the picture, a gear and full screen", p.showing && n === 2 && s.join() === "sign2.png,settings.png,full.png", n + " " + s.join()); looks("above it", ["350 m", "Turn left"]); put({ guiding: 0 }) },
+        function () { looks("without a route: the song", ["A song with a long name", "Somebody"]); put({ projecting: 0, guiding: 1 }) },
         function () { looks("tile", ["350 m", "Somebody"]); put({ guiding: 0, songTitle: "" }) },
         function () { looks("tile, nothing on", ["Android Auto"]); for (var i = 1; i < 17; i++) p.sign = i; Qt.quit() }]
     property int at: 0

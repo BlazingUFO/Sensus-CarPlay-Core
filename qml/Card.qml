@@ -1,4 +1,4 @@
 import QtQuick 2.0
 
-// a widget's background, as OpenAuto Prodigy's
-Rectangle { radius: 20; color: plane.card }
+// a surface with things on it
+Rectangle { radius: 24; color: plane.card }

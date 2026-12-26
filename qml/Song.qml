@@ -6,7 +6,7 @@ Item {
     Column {
         anchors { left: parent.left; right: keys.left; rightMargin: 12; verticalCenter: parent.verticalCenter }
         spacing: 4
-        Text { width: parent.width; elide: Text.ElideRight; text: plane.songTitle; textFormat: Text.PlainText; color: plane.ink; font.pixelSize: 32; font.bold: true }
+        Text { width: parent.width; elide: Text.ElideRight; text: plane.songTitle; textFormat: Text.PlainText; color: plane.ink; font.pixelSize: 32 }
         Text { width: parent.width; visible: text !== ""; elide: Text.ElideRight; text: plane.songArtist; textFormat: Text.PlainText; color: plane.soft; font.pixelSize: 24 }
     }
     Row {

@@ -26,7 +26,7 @@ QML = {f: open(os.path.join(HERE, "qml", f), encoding="utf-8").read() for f in s
 text = re.sub(r"//.*", "", "\n".join(QML.values()))
 own = {f[:-4] for f in QML}
 used = set(re.findall(r"(?:^|[;{(\s])([A-Z]\w+)(?: on \w+)? \{", text))
-check("only elements of Qt Quick 2.0: %s" % sorted(used), used <= {"Item", "Rectangle", "Text", "Image", "Column", "Row", "Repeater", "MouseArea", "MultiPointTouchArea", "SequentialAnimation", "NumberAnimation"} | own, used)
+check("only elements of Qt Quick 2.0: %s" % sorted(used), used <= {"Item", "Rectangle", "Text", "Image", "Column", "Row", "Repeater", "MouseArea", "MultiPointTouchArea", "SequentialAnimation", "NumberAnimation", "Behavior"} | own, used)
 check("one import, version 2.0", set(re.findall(r"^import .*", text, re.M)) == {"import QtQuick 2.0"})
 LACKING = re.compile(r"\bdrag\s*[.{]|\bDrag\b|\bDropArea\b|import QtQuick 2\.[1-9]|import Qt(?!Quick 2\.0)|\bCanvas\b|\bmipmap\b"
                      r"|\b(left|right|top|bottom)?[pP]adding:|=>|`|\blet\s+\w+\s*=|\bconst\s+\w"
@@ -39,7 +39,7 @@ cpp = open(os.path.join(HERE, "src", "shell.cpp"), encoding="utf-8").read()
 set_by_program = set(re.findall(r'\bset\("(\w+)"', cpp))
 declared = set(re.findall(r"^    property \w+ (\w+)", QML["main.qml"], re.M))
 check("the page has every property the program sets", set_by_program <= declared, set_by_program - declared)
-pics = set(re.findall(r'"icons/([\w-]+\.png)"', text)) | {"%s-%s.png" % (n, d) for n in ("home", "settings", "log", "previous", "next", "play", "pause") for d in ("night", "day")} | {"sign%d.png" % i for i in range(1, 17)}
+pics = set(re.findall(r'"icons/([\w-]+\.png)"', text)) | {n + ".png" for n in ("home", "settings", "log", "previous", "next", "play", "pause", "full")} | {"sign%d.png" % i for i in range(1, 17)}
 check("every picture is there", pics <= set(os.listdir(os.path.join(HERE, "qml", "icons"))), pics - set(os.listdir(os.path.join(HERE, "qml", "icons"))))
 
 app = QGuiApplication([])
@@ -71,9 +71,10 @@ def shot(name):
     im = view.grabWindow(); im.save(os.path.join(OUT, name + ".png")); return im
 
 
-FULL = dict(safeX=10, safeY=56, safeWidth=748, safeHeight=856, freeY=56, layoutState=4)
+FULL = dict(safeX=10, safeY=56, safeWidth=748, safeHeight=856, freeY=56, layoutState=4, viewX=10, viewY=56, viewWidth=748, viewHeight=856)
+SMALL = dict(safeX=8, safeY=320, safeWidth=748, safeHeight=576, freeY=499, layoutState=3, viewX=8, viewY=499, viewWidth=748, viewHeight=397, knobSize=76, knobY=511, fullX=668, gearX=580)
 lines = "\n".join("[aa] stage: TLS handshake, line %d of the log with some words in it that make it long enough to wrap around" % i for i in range(24))
-put(version="0.1.0", head="Connect your phone", detail="Plug it in (if it is, take it out and put it in again), or put the car on the phone's Wi-Fi hotspot.", lines=lines, dark=1, identity=3, **FULL)
+put(version="0.1.0", head="Connect your phone", detail="Plug it in (if it is, take it out and put it in again), or put the car on the phone's Wi-Fi hotspot.", lines=lines, identity=3, **FULL)
 shot("0-no-certificate")
 put(identity=2, stick=1); shot("0-bad-certificate")
 put(identity=1, stockApp=1); shot("1-waiting")
@@ -84,6 +85,7 @@ def tap(x, y): QTest.mouseClick(view, Qt.LeftButton, Qt.NoModifier, QPoint(x, y)
 
 def find(label, item=None):
     """the middle of a text on the page"""
+    if item is None: view.grabWindow()                 # a row gets its place when it is drawn
     item = item or root
     for c in item.childItems():
         if not c.isVisible(): continue
@@ -100,11 +102,31 @@ check("the bar opens the settings", leaf(1) == 1); shot("2-settings")
 from PySide6.QtCore import QObject  # noqa: E402
 rows = root.findChild(QObject, "settings"); low = rows.mapToScene(QPointF(0, rows.height())).y(); check("all of them are above the bar", low <= 56 + 856 - 100, low)
 
-for label, want in (("1080p", (3, 1080)), ("60", (4, 60)), ("Large", (5, 125)), ("Night", (6, 2)), ("Cable only", (8, 0)), ("Off", (7, 0)), ("Music", (11, 1)), ("+ Turns", (11, 2))):
+for label, want in (("1080p", (3, 1080)), ("60", (4, 60)), ("Dark", (6, 2)), ("Cable only", (8, 0)), ("Music", (11, 1)), ("+ Turns", (11, 2))):
     commands.clear(); at = find(label)
     if at: tap(*at)
     check("the button \"%s\"" % label, commands == [want], (at, commands))
-put(dark=0); shot("2-settings-day"); put(dark=1)
+ask = lambda: root.property("asking")
+commands.clear(); tap(*find("Large")); check("another size, no phone there: no question", commands == [(5, 125)] and ask() == 0, (commands, ask())); put(size=125)
+commands.clear(); tap(*find("Large")); check("the same again: nothing", not commands and ask() == 0, commands)
+tap(*find("DPI ...")); shot("2-settings-dpi"); check("the size in dpi starts where it is", ask() == 1 and root.property("dpiNew") == 168 and not commands, root.property("dpiNew"))
+for label in ("-10", "-1", "+1", "+10", "+10"): tap(*find(label))
+check("up and down", root.property("dpiNew") == 178, root.property("dpiNew"))
+tap(10 + 374, 56 + 20); check("a tap beside it closes it, nothing is changed", ask() == 0 and not commands, commands)
+tap(*find("DPI ..."))
+for i in range(30): tap(*find("+10"))
+check("not above 400", root.property("dpiNew") == 400)
+for i in range(40): tap(*find("-10"))
+check("not below 60", root.property("dpiNew") == 60); tap(*find("+10")); tap(384, 484); check("a tap on it does not close it", ask() == 1)
+tap(*find("Use this size")); check("used", commands == [(15, 70)] and ask() == 0, commands); put(dpi=70); check("and shown", find("70 dpi") is not None)
+put(connected=1); commands.clear(); tap(*find("Normal")); shot("2-settings-reconnect"); check("with a phone: the question", commands == [(5, 100)] and ask() == 2 and find("Reconnect the phone now?") is not None, (commands, ask()))
+tap(*find("Later")); check("later: nothing more", commands == [(5, 100)] and ask() == 0 and root.property("leaf") == 1, commands); put(dpi=0, size=100)
+commands.clear(); tap(*find("DPI ...")); tap(*find("+1")); tap(*find("Use this size")); check("after the dpi too", commands == [(15, 135)] and ask() == 2, commands)
+put(pages=1); commands.clear(); tap(*find("Reconnect now")); check("now: connected anew, and the pages make room for the picture", commands == [(1, 0), (13, 0)] and ask() == 0 and root.property("leaf") == 0, commands)
+put(pages=0, connected=0); check("the settings again", leaf(1) == 1)
+commands.clear(); f = root.findChild(QObject, "flip7"); c = f.mapToScene(QPointF(f.width() - 60, f.height() / 2)); tap(int(c.x()), int(c.y())); put(mic=0); tap(int(c.x()), int(c.y())); shot("2-settings-off"); put(mic=1)
+check("the microphone's switch: off, and on again", commands == [(7, 0), (7, 1)], commands)
+commands.clear(); f = root.findChild(QObject, "flip14"); c = f.mapToScene(QPointF(f.width() - 60, f.height() / 2)); tap(int(c.x()), int(c.y())); check("the switch for full screen by itself", commands == [(14, 0)], commands)
 check("and the log", leaf(2) == 2); shot("3-log")
 check("and home", leaf(0) == 0)
 commands.clear(); at = find("Try again"); tap(*at) if at else 0; check("the button \"Try again\"", commands == [(1, 0)], commands)
@@ -114,7 +136,6 @@ put(detail="The phone does not answer. In its Android Auto settings, menu: Stop 
 put(stage=6, head="Android Auto", detail="", phone="A phone", guiding=1, sign=2, distance="350 m", turn="Turn left onto a street with quite a long name in the old town", songTitle="A song with a long name that does not fit", songArtist="Somebody", playing=1); shot("6-left")
 commands.clear(); at = find("Back to Android Auto"); tap(*at) if at else 0; check("back to Android Auto", commands == [(2, 0)], commands)
 commands.clear(); tap(10 + 748 - 24 - 16 - 126, 56 + 856 - 116 - 62); tap(10 + 748 - 24 - 16 - 42, 56 + 856 - 116 - 62); check("pause and next", commands == [(10, 85), (10, 87)], commands)
-put(dark=0); shot("6-left-day"); put(dark=1)
 put(videoBad=2); shot("7-left-alone"); commands.clear(); at = find("Try anyway"); tap(*at) if at else 0; check("the decoder all the same", commands == [(9, 0)], commands); put(videoBad=0)
 put(projecting=1); im = shot("4-projecting")
 check("black under the picture, see-through outside", im.pixelColor(384, 500) == QColor("black") and im.pixelColor(384, 1000) == QColor("#304050"), im.pixelColor(384, 1000).name())
@@ -132,8 +153,36 @@ fingers.clear(); put(mouseOnly=1)
 QTest.mousePress(view, Qt.LeftButton, Qt.NoModifier, QPoint(384, 484)); QTest.mouseMove(view, QPoint(197, 484)); QTest.mouseRelease(view, Qt.LeftButton, Qt.NoModifier, QPoint(197, 484))
 check("a mouse", [f[0] for f in fingers] == [0, 2, 3, 1] and fingers[0][2:] == (5000, 5000), fingers)
 put(videoBad=1); shot("8-no-picture"); put(videoBad=0)
-put(safeX=8, safeY=320, safeWidth=748, safeHeight=576, freeY=499, layoutState=3); shot("9-home-both")
-tap(384, 560); check("a tap on the home screen asks for full screen", full == [1])
+put(mouseOnly=1, **SMALL); im = shot("9-small")
+check("small: the picture's place goes from edge to edge", all(im.pixelColor(x, y) == QColor("black") for x, y in ((9, 500), (9, 894), (382, 700), (754, 894))), im.pixelColor(9, 500).name())
+
+words = lambda: tuple(root.findChild(QObject, n).property("text") for n in ("bannerFirst", "bannerSecond"))
+check("above it: the next turn", words() == ("350 m", "Turn left onto a street with quite a long name in the old town") and find("350 m")[1] < 499, words())
+put(distance=""); check("without a distance: what to do", words()[0].startswith("Turn left") and words()[1] == "", words()); put(distance="350 m")
+from PySide6.QtGui import QImage  # noqa: E402
+art = QImage(300, 300, QImage.Format_RGB32); art.fill(QColor("#c04020")); path = os.path.join(OUT, "cover0.img").replace(os.sep, "/"); art.save(path, "PNG")
+put(guiding=0, cover="/" + path); im = shot("9-small-song"); check("no route: the song and its cover", words() == ("A song with a long name that does not fit", "Somebody") and im.pixelColor(8 + 68, 499 - 62).name() == "#c04020", (words(), im.pixelColor(76, 437).name()))
+put(cover=""); im = shot("9-small-song-bare"); check("no cover: the app's icon", not root.findChild(QObject, "bannerCover").isVisible() and im.pixelColor(76, 437).name() != "#c04020")
+put(songTitle=""); shot("9-small-name"); check("nothing to tell: the app's name", words() == ("Android Auto+", "A phone"), words())
+put(songTitle="A song with a long name that does not fit", guiding=1); full_bar = root.findChild(QObject, "banner"); put(**FULL); check("not in full screen", not full_bar.isVisible()); put(**SMALL)
+
+
+def press(name): g = root.findChild(QObject, name); c = g.mapToScene(QPointF(g.width() / 2, g.height() / 2)); tap(int(c.x()), int(c.y())); return int(c.x()), int(c.y())
+
+
+fingers.clear(); commands.clear(); tap(8 + 374, 499 + 100); check("a finger there is the phone's, to scale", [f[0] for f in fingers if f[0] < 2] == [0, 1] and fingers[0][2:] == (5000, 2519) and not full and not commands, (fingers, full))
+fingers.clear(); at = press("smallFull"); check("the button for full screen", full == [1] and not commands and not fingers and at == (706, 549), (at, full, commands)); full.clear()
+at = press("smallGear"); check("the button for the settings", commands == [(13, 1)] and full == [1] and root.property("leaf") == 1 and not fingers and at == (618, 549), (at, commands, full))
+root.setProperty("leaf", 0); full.clear(); commands.clear(); put(projecting=0); shot("9-home-both")
+tap(384, 560); check("a tap without the picture asks for full screen, and for the phone's picture", full == [1] and commands == [(2, 0)], (full, commands))
+g = root.findChild(QObject, "gear"); c = g.mapToScene(QPointF(g.width() / 2, g.height() / 2)); commands.clear(); tap(int(c.x()), int(c.y()))
+check("the gear there opens the settings", commands == [(13, 1)] and full == [1, 1] and root.property("leaf") == 1, (commands, full))
+put(pages=1, projecting=1, layoutState=4, **{k: v for k, v in FULL.items() if k != "layoutState"}); shot("2-settings-connected"); rows = root.findChild(QObject, "settings"); low = rows.mapToScene(QPointF(0, rows.height())).y()
+check("over the phone's picture, above the bar", root.property("showing") is False and rows.isVisible() and low <= 56 + 856 - 100, low)
+commands.clear(); fingers.clear(); tap(*find("Open Android Auto")); check("and back", commands == [(13, 0)] and not fingers, commands)
+leaf(0); shot("6-pages-home"); commands.clear(); tap(*find("Back to Android Auto")); check("from home too", commands == [(13, 0)], commands)
+put(pages=0); check("then it is the phone's", root.property("showing") is True and root.property("leaf") == 0)
+full[:] = [1]; put(projecting=0, **SMALL)
 commands.clear(); tap(8 + 748 - 28 - 210, 499 + 397 - 16 - 55); check("its previous button does not", commands == [(10, 88)] and full == [1], (commands, full))
 put(songTitle=""); shot("9-home-turn"); put(guiding=0, songTitle="A song"); shot("9-home-song"); put(songTitle=""); shot("9-home-live")
 put(stage=0, projecting=0, connected=0, phone="", head="Connect your phone", detail="Plug it in (if it is, take it out and put it in again), or put the car on the phone's Wi-Fi hotspot."); shot("9-home-waiting")

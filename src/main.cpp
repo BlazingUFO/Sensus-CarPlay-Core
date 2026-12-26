@@ -34,6 +34,7 @@ extern "C" int ihu_main(void)
   LOG("[view] AAProdigy " APP_VERSION " in %S, %d arguments: %S; ihu_main at %x", dir, args.argc - 1, ihu_cmdline ? ihu_cmdline : L"(none)", (unsigned)ihu_main);
   settings_load();
   video_check();
+  plane_check();
   log_run();
 
   wsprintfW(qdir, L"%sqml", dir);
@@ -75,6 +76,7 @@ extern "C" int ihu_main(void)
   LOG("[view] exit %d", rc);
   permit_stop();
   session_bye();
+  map_end();
   Sleep(400);
   log_flush();
   return rc;

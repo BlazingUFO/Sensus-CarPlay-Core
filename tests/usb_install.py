@@ -16,6 +16,7 @@ shutil.rmtree(H.WORK, ignore_errors=True); os.makedirs(H.WORK)
 import part_usb as U  # noqa: E402
 from part_arbiter import Arbiter  # noqa: E402
 
+VERSION, = [int(x.split("=")[1].split(";")[0]) for x in open(os.path.join(HERE, "app.conf"), encoding="utf-8") if x.split("=")[0].strip() == "Version"]
 mine, = glob.glob(os.path.join(HERE, "build", "car", "*.vbf"))
 certs = os.path.join(H.WORK, "certs"); H.make_certs(certs)
 for live in (False, True):
@@ -28,7 +29,7 @@ for live in (False, True):
         stick = os.path.join(root, "UH1"); os.makedirs(stick)
         shutil.copy(mine, stick); name = os.path.basename(mine)
         f = U.entry(U.look(), name)
-        H.check(tag + "listed as Android Auto+, 0x000000DA, new", (f["name"], f["id"], f["state"], f["versionCode"]) == ("Android Auto+", "0x000000DA", "available", 9), f)
+        H.check(tag + "listed as Android Auto+, 0x000000DA, new", (f["name"], f["id"], f["state"], f["versionCode"]) == ("Android Auto+", "0x000000DA", "available", VERSION), f)
         s = U.install(name)
         app = os.path.join(root, "HDD3", "Qt", "0x000000DA", "app")
         H.check(tag + "installed without an error", s["job"]["error"] == "" and s["job"]["live"] == live, s["job"])

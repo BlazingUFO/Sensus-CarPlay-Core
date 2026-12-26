@@ -98,6 +98,7 @@ static int find_owner(void)
   return heard;
 }
 
+int sound_mic_ours(void) { return mic_ours; }
 int sound_mic(int on)
 {
   if (!resources || !ask_mic) return !resources;       /* nobody to ask: just try */
@@ -247,6 +248,7 @@ static int play_on(int music)
     }
     wishes();
     if (music) {
+      if (!sound_ours) break;                          /* first: asking again would take the sound back from whoever has just got it */
       if (GetTickCount() - asked > 1000) { ask(resources); asked = GetTickCount(); }
       if (!sound_ours) break;
     } else {

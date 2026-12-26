@@ -18,16 +18,16 @@ Item {
     signal command(int what, int value)
     signal finger(int kind, int id, int x, int y)
     Rectangle {
-        x: plane.safeX; y: plane.safeY; color: "#12131c"
+        x: plane.safeX; y: plane.safeY; color: "#131314"
         width: plane.safeWidth > 0 ? plane.safeWidth : plane.width
         height: plane.safeHeight > 0 ? plane.safeHeight : plane.height
     }
     Column {
         x: plane.safeX + 40; y: Math.max(plane.safeY, plane.freeY) + 40; spacing: 24
         width: (plane.safeWidth > 0 ? plane.safeWidth : plane.width) - 80
-        Text { text: "Android Auto+: this page does not work"; color: "#e4e1ee"; font.pixelSize: 36 }
-        Text { width: parent.width; wrapMode: Text.WordWrap; color: "#c6c4d9"; font.pixelSize: 26; textFormat: Text.PlainText
+        Text { text: "Android Auto+: this page does not work"; color: "#e3e3e3"; font.pixelSize: 36 }
+        Text { width: parent.width; wrapMode: Text.WordWrap; color: "#c4c7c5"; font.pixelSize: 26; textFormat: Text.PlainText
                text: "Something in it does not fit this unit. What went wrong is in view.log in the folder homebrew/logs/AAProdigy; a USB stick gets a copy too." }
-        Text { width: parent.width; wrapMode: Text.WordWrap; color: "#c1c1ff"; font.pixelSize: 26; textFormat: Text.PlainText; text: plane.head + "\n" + plane.detail }
+        Text { width: parent.width; wrapMode: Text.WordWrap; color: "#a8c7fa"; font.pixelSize: 26; textFormat: Text.PlainText; text: plane.head + "\n" + plane.detail }
     }
 }

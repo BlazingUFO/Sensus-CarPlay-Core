@@ -5,7 +5,7 @@ HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 t = time.time()
 first = subprocess.run([sys.executable, os.path.join(HERE, "tests", "core_test.py")], capture_output=True, text=True, errors="replace")     # it makes the certificates the others use
 jobs = {"core": first}
-run = {"%s story %d" % (cpu, i): [os.path.join(HERE, "tests", "emulate.py"), str(i)] for cpu in ("A9", "A15") for i in range(1, 16)}
+run = {"%s story %d" % (cpu, i): [os.path.join(HERE, "tests", "emulate.py"), str(i)] for cpu in ("A9", "A15") for i in range(1, 32)}
 run["page"] = [os.path.join(HERE, "tests", "page.py")]
 run["page on 5.1"] = [os.path.join(HERE, "tests", "page51.py")]
 ps = {k: subprocess.Popen([sys.executable] + v, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", env=dict(os.environ, CPU=k.split()[0])) for k, v in run.items() if os.path.exists(v[0])}

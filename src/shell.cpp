@@ -100,8 +100,9 @@ public:
   QQuickView *const view;
 
   AutoShell(QQuickView *v, QIVIBuiltInSystemUI *ui)
-    : QObject(0), view(v), sysui(ui), timer(0), ticks(0), changing(false), allowed(false), loaded(false), asked(false), frames(0), blank(0), beat(0), beats(0), seen(0),
-      described(0), told_keys(0), logs_seen(~0u), pressed(0), touches(false), mouse_only(-1), shown(-1), told_size(0), last(), said() { said.dark = -1; }
+    : QObject(0), view(v), sysui(ui), timer(0), ticks(0), changing(false), allowed(false), loaded(false), frames(0), blank(0), beat(0), beats(0), seen(0),
+      described(0), told_keys(0), logs_seen(~0u), pressed(0), touches(false), mouse_only(-1), shown(-1), told_size(0), pages(0), top(0), smaller(false), last(), said(),
+      by_car(false), done(false), opened(false), at(0), at_since(0), since(0), last_ask(0), asked_closed(0), asked_open(0), born(GetTickCount()), tick(born), clock(wall()) { }
 
   const QMetaObject *metaObject() const override { return &shell_meta; }
   void *qt_metacast(const char *name) override { return name && same(name, "AutoShell") ? this : QObject::qt_metacast(name); }
@@ -161,22 +162,28 @@ public:
   void onCommand(void **a)
   {
     if (!a || !a[1] || !a[2]) return;
-    int what = *(int *)a[1], v = *(int *)a[2];
+    int what = *(int *)a[1], v = *(int *)a[2], mapped = g_set.map && g_set.display;
     LOG("[view] button %d, %d", what, v);
+    if (last.layoutState == 3) done = true;
     switch (what) {
     case 1: usb_retry(); return;
     case 2: session_show(); return;
     case 3: g_set.resolution = v; break;
     case 4: g_set.fps = v; break;
-    case 5: g_set.size = v; break;
+    case 5: g_set.size = v; g_set.dpi = 0; break;
     case 6: g_set.night = v; break;
     case 7: g_set.mic = v; break;
     case 8: g_set.wireless = v; break;
     case 9: video_dare(); return;
     case 11: g_set.display = v; break;
+    case 12: g_set.map = v; if (v == MAP_LIVE) plane_dare(); break;
+    case 14: g_set.full = v; break;
+    case 15: if (v < 60 || v > 400) return; g_set.dpi = v; break;
+    case 13: if (pages != (v != 0)) { pages = v != 0; LOG("[view] %s", pages ? "the pages, with the phone's picture put away" : "back to the phone's picture"); set("pages", pages); show(); } return;
     case 10: if (v == AA_KEY_PLAY_PAUSE || v == AA_KEY_NEXT || v == AA_KEY_PREVIOUS) session_key(v); return;
     default: return;
     }
+    if (mapped != (g_set.map && g_set.display)) session_map(!mapped);      /* only then: a stream that goes on must not lose its beginning */
     settings_save();
     showSettings();
   }
@@ -185,6 +192,7 @@ public:
   void onTouch(void **a)
   {
     if (!a || !a[1] || !a[2] || !a[3] || !a[4]) return;
+    if (last.layoutState == 3) done = true;
     if (!touches) { touches = true; LOG("[view] the first touch for the phone"); }
     session_touch(*(int *)a[1], *(int *)a[2], *(int *)a[3], *(int *)a[4]);
   }
@@ -206,6 +214,14 @@ public:
     if (type == QEvent::KeyPress) { pressed = key; session_key(key); }
     else { if (pressed != key) session_key(key); pressed = 0; }
     return true;
+  }
+
+  /* the car has started the app, or woken it: see fullByItself */
+  void startedByCar(const char *why)
+  {
+    LOG("[view] %s: full screen by itself is %s", why, g_set.full ? "on" : "off");
+    by_car = true; done = opened = false; asked_closed = asked_open = 0;
+    since = at_since = beats;
   }
 
   /* the QML is there: show the window if the unit already gave the app its place */
@@ -233,6 +249,7 @@ public:
     if (described != now) { described = now; describe(sysui, now == 1); }
     if (changing && l.layoutState != 3 && l.layoutState != 4) return;      /* on its way out: as it is until onDid */
     if (l.x != last.x || l.y != last.y || l.width != last.width || l.height != last.height || l.secondaryY != last.secondaryY || l.layoutState != last.layoutState) {
+      if (last.layoutState == 4 && l.layoutState != 4 && pages) { pages = 0; set("pages", 0); }      /* next time it opens with the phone's picture again */
       last = l;
       LOG("[view] layout x=%d y=%d w=%d h=%d free from %d,%d state=%u", l.x, l.y, l.width, l.height, l.secondaryX, l.secondaryY, l.layoutState);
       place(l);
@@ -242,7 +259,7 @@ public:
 
   void place(const SystemUI_LayoutInfo &l)
   {
-    int top = l.layoutState == 3 && l.secondaryY > l.y && l.secondaryY < l.y + l.height - 100 ? l.secondaryY : l.y;     /* a banner of the unit covers what is above */
+    top = l.layoutState == 3 && l.secondaryY > l.y && l.secondaryY < l.y + l.height - 100 ? l.secondaryY : l.y;     /* a banner of the unit covers what is above */
     set("safeX", l.x); set("safeY", l.y); set("safeWidth", l.width); set("safeHeight", l.height); set("freeY", top); set("layoutState", (int)l.layoutState);
     if (l.layoutState == 4 && l.width >= 300 && l.height >= 300 && (l.width != g_set.full_w || l.height != g_set.full_h)) {
       LOG("[view] the full screen is %dx%d here, not %dx%d: the next session fits it", l.width, l.height, g_set.full_w, g_set.full_h);
@@ -252,13 +269,30 @@ public:
     show();
   }
 
-  /* the phone's picture: in full screen, all of the place; otherwise the phone is told that the screen is not its own */
+  /* The phone's picture: in full screen, all of the place. In the small view all that is free there, at the same scale: the upper part of
+   * the picture, into which the phone is asked to fit itself (session_part), and two buttons of the page on it, at the top right.
+   * Otherwise the phone is told that the screen is not its own. */
   void show()
   {
-    bool full = last.layoutState == 4;
-    int on = full && said.projecting && !said.video_bad;
-    session_screen(full);
-    if (on) screen_place(last.x, last.y, last.width, last.height); else screen_place(0, 0, 0, 0);
+    bool small = last.layoutState == 3, open = (small || last.layoutState == 4) && !pages;
+    int on = open && said.projecting && !said.video_bad, x = last.x, y = last.y, w = last.width, h = last.height, part = 10000;
+    const int knob = 76, edge = 12;
+    if (small) {
+      y = top; h = last.y + last.height - top;
+      if (w < 300 || h < 150) on = 0;                  /* no room */
+      else {
+        part = g_set.full_w * h * 100 / g_set.full_h * 100 / w;
+        if (part > 10000) { part = 10000; h = w * g_set.full_h / g_set.full_w; }
+      }
+    }
+    set("viewX", x); set("viewY", y); set("viewWidth", w); set("viewHeight", h);
+    int ky = y + edge, fx = x + w - edge - knob, gx = fx - edge - knob;
+    set("knobSize", knob); set("knobY", ky); set("fullX", fx); set("gearX", gx);
+    if (open) session_part(part);
+    session_screen(open);
+    if (small && on) screen_holes(gx + knob / 2, ky + knob / 2, fx + knob / 2, ky + knob / 2, knob / 2 - 1); else screen_holes(0, 0, 0, 0, 0);
+    if (on) screen_place(x, y, w, h, part); else screen_place(0, 0, 0, 0, 10000);
+    if (small != smaller) { smaller = small; if (on) { LOG("[view] the phone's picture is now %dx%d at %d,%d", w, h, x, y); view->quickWindow()->update(); } }
     if (on != shown) { shown = on; LOG("[view] the phone's picture is %s", on ? "on the screen" : "not shown"); view->quickWindow()->update(); }
   }
 
@@ -286,9 +320,57 @@ private:
     if (allowed && shown == 1 && seen != video_pictures) { seen = video_pictures; view->quickWindow()->update(); }
     if (beats % 10 == 0) news();
     if (beats % 5 == 0) permit_beat();
-    /* Full screen by itself, a second after the start. Once only: asked for again, the app could not be made small. */
-    if (!asked && sysui && allowed && !changing && beats >= 50) { asked = true; if (last.layoutState == 3) onFull(); }
+    if (beats % 50 == 0) slept();
+    fullByItself();
     if (++beats % 3000 == 0) LOGD("[view] %u frames drawn, state %u", frames, last.layoutState);
+  }
+
+  /* Full screen by itself (the setting full_screen).
+   *   Opened by the user: once, a second later. Asked for again and again, the app could not be made small.
+   *   Started by the car (or awake again with it): the unit starts it collapsed and is still busy with its own screens.
+   * Seen in a car: opened after 33 s, full screen granted, and taken back 4.6 s later. So it is asked for three times while
+   * the app is collapsed, which the unit may or may not grant, a second after it is opened, and at most twice more
+   * if full screen did not last ten seconds. A finger or a button in the small view ends it: somebody wants it so. */
+  void fullByItself()
+  {
+    static const unsigned closed[3] = { 100, 350, 750 };      /* 2, 7 and 15 s */
+    if (last.layoutState != at) { at = last.layoutState; at_since = beats; }
+    if (done || changing || !sysui || !g_set.full) return;
+    unsigned now = beats - since, held = beats - at_since;
+    if (at == 4) {
+      opened = true;
+      if (!by_car || held >= 500) { done = true; if (by_car) LOG("[view] full screen stays"); }
+    } else if (at == 3) {
+      opened = true;
+      if (!allowed || now < 50 || held < 50 || (asked_open && beats - last_ask < 250)) return;
+      if (asked_open >= (by_car ? 3 : 1)) { done = true; LOG("[view] full screen is not asked for again"); return; }
+      asked_open++; last_ask = beats;
+      onFull();
+    } else if (at == 2 && by_car && !opened && asked_closed < 3 && now >= closed[asked_closed]) {
+      asked_closed++;
+      LOG("[view] still collapsed after the car's start, time %d:", asked_closed);
+      onFull();
+    }
+  }
+
+  static int wall()                                    /* seconds of the month by the unit's clock */
+  {
+    unsigned short t[8] = { 0 };
+    GetLocalTime(t);
+    return ((t[3] * 24 + t[4]) * 60 + t[5]) * 60 + t[6];
+  }
+
+  /* Switched off, the car may only send the unit to sleep, and the app goes on where it was. Nothing tells it, but its
+   * ticks or the clock have jumped. In the first three minutes the clock may just have been set. */
+  void slept()
+  {
+    unsigned t = GetTickCount();
+    int c = wall(), ticks_gone = (int)(t - tick) / 1000, clock_gone = c - clock;
+    bool woke = ticks_gone >= 20 || (clock_gone - ticks_gone >= 60 && t - born > 180000);
+    tick = t; clock = c;
+    if (!woke) return;
+    LOG("[view] %d s by the ticks and %d s by the clock have gone by at once", ticks_gone, clock_gone);
+    startedByCar("the unit has slept");
   }
 
   void news()
@@ -302,11 +384,13 @@ private:
     if (!same(u.distance, said.distance)) set("distance", u.distance);
     if (!same(u.title, said.title)) set("songTitle", u.title);
     if (!same(u.artist, said.artist)) set("songArtist", u.artist);
+    static char cover[300], cover_said[300];
+    dim_cover_file(cover, sizeof cover);
+    if (!same(cover, cover_said)) { set("cover", cover); memcpy(cover_said, cover, sizeof cover); }
     if (u.sign != said.sign) set("sign", u.sign);
     if (u.guiding != said.guiding) set("guiding", u.guiding);
     if (u.playing != said.playing) set("playing", u.playing);
     if (u.identity != said.identity) set("identity", u.identity);
-    if (u.dark != said.dark) set("dark", u.dark);
     if (told_size != g_set.resolution) showSettings();
     if (!same(u.phone, said.phone)) set("phone", u.phone);
     if (u.stage != said.stage) set("stage", u.stage);
@@ -324,7 +408,7 @@ private:
   void showSettings()
   {
     told_size = g_set.resolution;
-    set("resolution", g_set.resolution); set("fps", g_set.fps); set("size", g_set.size); set("night0", g_set.night); set("mic", g_set.mic); set("wireless", g_set.wireless); set("display", g_set.display);
+    set("resolution", g_set.resolution); set("fps", g_set.fps); set("size", g_set.size); set("dpi", g_set.dpi); set("dpiNormal", session_dpi_normal()); set("night0", g_set.night); set("mic", g_set.mic); set("wireless", g_set.wireless); set("display", g_set.display); set("map", g_set.map); set("fullScreen", g_set.full);
     set("version", APP_VERSION);
   }
 
@@ -346,7 +430,7 @@ private:
 
   QIVIBuiltInSystemUI *sysui;
   int timer, ticks;
-  bool changing, allowed, loaded, asked;
+  bool changing, allowed, loaded;
   unsigned frames, blank;
   int beat;                                            /* the timer of onBeat */
   unsigned beats, seen;
@@ -355,8 +439,16 @@ private:
   int pressed;
   bool touches;
   int mouse_only, shown, told_size;
+  int pages;                                           /* 1: the settings are open although the phone's picture could be shown */
+  int top;                                             /* where the part of the place begins that no banner of the unit covers */
+  bool smaller;
   SystemUI_LayoutInfo last;
   ui_state said;
+  bool by_car, done, opened;                           /* fullByItself: started by the car; no more asking; was open since */
+  unsigned at, at_since, since, last_ask;              /* the state, and beats: since when, when it began, the last request */
+  int asked_closed, asked_open;
+  unsigned born, tick;                                 /* slept */
+  int clock;
 };
 
 static void shell_static_metacall(QObject *o, QMetaObject::Call c, int id, void **a)
@@ -419,6 +511,7 @@ AutoShell *shell_start(QQuickView *view)
     link_signal(sysui->object(), "2notifyDidSetWidgetState()", shell, "1onDid()", "notifyDidSetWidgetState");
     SystemUI_StartUpInfo st = sysui->requestGetStartUpInformation();
     LOG("[view] start-up info: resume=%u category=%u audio=%u", st.isResume, st.appCategory, st.audioPriority);
+    if (st.isResume & 0xFF) shell->startedByCar("started by the car");      /* one byte; the others are not set by the unit */
     sysui->requestSwitchImageOperationOnTile(true);
   }
   return shell;

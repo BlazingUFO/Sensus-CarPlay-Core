@@ -45,8 +45,14 @@ typedef struct {
   int full_w, full_h;                                  /* the full-screen place, as last seen */
   int wireless;                                        /* 1: look for the phone on Wi-Fi as well */
   int display;                                         /* the driver display. 0: left alone, 1: the song, 2: the next turn in its place while the phone guides */
+#define MAP_LIVE 3
+  int map, map_dpi;                                    /* a small map there, drawn by the phone, 1: when no route runs, 2: always, MAP_LIVE: a live one instead, see plane.c; how large things are on it */
   int protocol;                                        /* version 1.x is asked for */
   char bluetooth[20], phone_address[20];
+  int portrait;                                        /* 1: an upright picture is asked for, 720x1280, of which more fits this screen. Not tried in a car */
+  int small_layout;                                    /* 1: the phone is asked to lay itself out for the small view */
+  int full;                                            /* 1: full screen by itself when it is opened and when the car starts */
+  int dpi;                                             /* what the phone is told, whatever the picture is; 0: as size says */
 } settings;
 extern settings g_set;
 void settings_load(void);
@@ -75,6 +81,7 @@ int session_crossed(void);                             /* 1: before the session 
 int session_silent(void);                              /* 1: over Wi-Fi it took the connection and never answered */
 int session_built_in(void);                            /* 1: the built-in certificate is in use, 0: your own from a stick */
 void session_smaller(void);                            /* the decoder cannot do it at this size: 480p from now on, and once more */
+int session_dpi_normal(void);                         /* what size 100 % is in dpi, with the picture that is set */
 void session_open(int wireless);                             /* a phone is at the other end */
 void session_feed(const u8 *p, u32 n);
 int session_out(u8 *p, int cap);
@@ -92,12 +99,17 @@ int session_voice(void);                               /* see aa_voice */
 void session_touch(int kind, int id, int x, int y);    /* kind 0 down, 1 up, 2 moved, 3: that was all of a move; x, y within the picture on the screen, in 1/10000 */
 void session_show(void);
 void session_video_again(void);
+void session_map(int on);
+void session_map_again(void);
+void session_map_done(int frames);
+int session_map_wide(void);                            /* 1: the phone was offered the live map's size */
 void touch_stack(int pages);                           /* before a function with large frames runs on a thread */
 void session_screen(int ours);                         /* the picture can be seen */
+void session_part(int part);                           /* how much of its height, from the top, in 1/10000: the small view is wide, and the phone is asked to fit into it */
 
 enum { ID_GOOD = 1, ID_UNUSABLE, ID_MISSING };         /* 0: not looked yet */
-typedef struct { int stage, video_bad, connected, projecting, stock_app, stick, identity, dark, sign, guiding, playing;
-                 char head[80], detail[260], turn[170], distance[60], title[170], artist[170], album[170], phone[120]; } ui_state;
+typedef struct { int stage, video_bad, connected, projecting, stock_app, stick, identity, sign, guiding, playing;
+                 char head[80], detail[260], turn[170], distance[60], title[170], artist[170], album[170], phone[120], lanes[64]; } ui_state;
 void session_ui(ui_state *u);
 void ui_video_bad(int bad);                            /* 1: the decoder does not work, 2: it is left alone, see video_check */
 void ui_link(int connected, const char *head, const char *detail);     /* what the cable is doing, while there is no session */
@@ -121,7 +133,9 @@ const u8 *video_take(const u8 **uv, int *w, int *h, int *fresh);
 
 /* ---- screen.c ---- */
 int screen_start(void);
-void screen_place(int x, int y, int w, int h);
+void screen_place(int x, int y, int w, int h, int part);     /* part: as session_part */
+void screen_holes(int x1, int y1, int x2, int y2, int r);   /* two round holes in it, through which the buttons of the page are seen; r 0: none */
+int video_brightest(int from, int to);                 /* in these lines of the newest picture, 0 to 255; -1: there is none */
 void screen_draw(void);
 extern volatile unsigned screen_drawn;
 
@@ -132,6 +146,7 @@ void sound_stream(int stream, int on);
 void sound_focus(int wish);                            /* the phone's: AA_EV_AUDIO_FOCUS */
 void sound_quiet(void);                                /* the session is over */
 extern volatile int sound_ours;
+int sound_mic_ours(void);                              /* 0: the car has it, or has taken it back */
 int sound_mic(int on);                                 /* asks the car for its microphone, or gives it back; 1: it is ours */
 void mic_start(void);
 void mic_open(int on);
@@ -145,7 +160,25 @@ void *qvi(const char *name);                           /* a function of QtVictor
 /* ---- dim.c: the driver display ---- */
 void dim_start(void);
 void dim_cover(const u8 *p, u32 n);                    /* the song's picture, a file; n 0: none */
+void dim_cover_file(char *to, u32 cap);                /* where it is now, "": there is none */
 void dim_again(void);                                  /* tell the car once more */
+
+/* ---- map.c: the small map for it ---- */
+#define MAP_VIEW AA_MAP_H                              /* the square in the middle of what the phone draws */
+#define MAP_SIDE 120                                   /* of the still, a BMP; the car makes 100 of it */
+#define MAP_BYTES (54 + MAP_SIDE * MAP_SIDE * 3)
+void map_start(int start);
+void map_push(const u8 *p, u32 n, int config);
+int map_shown(void);
+int map_take(u8 *to);                                  /* 1: a new one, MAP_BYTES */
+void map_end(void);                                    /* the app closes */
+
+/* ---- plane.c: the live map, on the driver display itself. All on map.c's thread but for the first two. ---- */
+void plane_check(void);                                /* at the start, as video_check */
+void plane_dare(void);
+int plane_draw(const u8 *y, int w, int h);             /* 0: it does not work */
+void plane_close(void);
+void plane_forget(void);
 
 /* ---- wheel.c: the voice button on the steering wheel ---- */
 void wheel_start(void);

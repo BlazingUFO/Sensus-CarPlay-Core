@@ -24,7 +24,7 @@ You need a Sensus **IHU 3.2** that has the car's own Android Auto, and an Androi
 1. Install Android Auto+ with [Homebrew](https://github.com/aaayd/SPAppstore).
 2. Turn off auto-launch of the car's own Android Auto.
 
-**By cable:** plug the phone in with a data cable, in the socket that the car's own Android Auto uses, unlock it, and open Android Auto+. Accept what the phone asks the first time.
+**By cable:** plug the phone in with a data cable, in the socket that the car's own Android Auto uses, unlock it, and open Android Auto+. If nothing happens, try the car's other USB socket. Accept what the phone asks the first time.
 
 **By Wi-Fi:** let the car join the phone's hotspot, tap *Start head unit server* in the phone's Android Auto settings, and open Android Auto+. That menu item
 has to be [unlocked once](docs/DETAILS.md#wi-fi-once-on-the-phone).

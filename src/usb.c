@@ -15,11 +15,14 @@
  *
  * It does two more things to a phone that it did not connect itself. When it sees the phone go, and a port reset looks like that, it empties the
  * driver's list of phones, and the driver then leaves the phone alone when it comes back: await_accessory() puts it on the list again. And when it hears
- * AOA_AOAPCMD_COMPLETE_EVENT but no ATTACH after it, it disconnects the phone some seconds later: that event is heard here as well. */
+ * AOA_AOAPCMD_COMPLETE_EVENT but no ATTACH after it, it disconnects the phone some seconds later: that event is heard here as well.
+ *
+ * The driver looks at the socket first (CheckSupportPort, a list in the registry), and says nothing of a phone in another one: no event, no answer. In a
+ * car with two sockets Android Auto works in the one with the white frame only. Such a phone is "mute" here, and any other one goes before it. */
 #include "unit.h"
 
 enum { REGISTER = 0x80002000u, RESULT = 0x80002008u, REGISTERED_COUNT = 0x80002010u, REGISTERED = 0x80002014u, WRITE_TIMEOUT = 0x80002018u, READ_TIMEOUT = 0x8000201Cu,
-       READ_RETURN = 0x80002020u, CONNECTED = 0x80002024u, RESET_PORT = 0x00222008u, DEVICE_INFO = 0x0022200Cu, INFO_SIZE = 0x352 };
+       READ_RETURN = 0x80002020u, CONNECTED = 0x80002024u, SOCKET = 0x00222004u, RESET_PORT = 0x00222008u, DEVICE_INFO = 0x0022200Cu, INFO_SIZE = 0x352 };
 typedef struct { DWORD type; WORD flags, vendor, product, language; wchar_t maker[128], name[128], serial[128]; } aoap_device;
 typedef char size_check[sizeof(aoap_device) == 0x30C ? 1 : -1];
 
@@ -101,6 +104,12 @@ static void keep_car_out_start(void)
 /* ---- what is plugged in ---- */
 typedef struct { int there, at; WORD vendor, product; wchar_t serial[128]; } plugged;
 
+#define HINT "If the car has another USB socket, try that one: often only one of them does Android Auto."
+static volatile int stuck;                             /* the session ended because the phone took nothing any more */
+static wchar_t mute[128];                              /* the serial number of a phone that the driver did not react to */
+
+static int is_mute(const wchar_t *serial) { return mute[0] && !memcmp(serial, mute, sizeof mute); }
+
 static HANDLE open_dummy(int i)
 {
   wchar_t name[8] = L"DUM0:";
@@ -108,10 +117,11 @@ static HANDLE open_dummy(int i)
   return CreateFileW(name, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, 0, OPEN_EXISTING, 0, 0);
 }
 
-static void look(plugged *p)                           /* the first device that may be a phone: one with a serial number if there is any */
+static void look(plugged *p)                           /* the first device that may be a phone: best one with a serial number that is not mute, then a mute one */
 {
   static BYTE info[INFO_SIZE + 2];
   static u32 told;                                     /* each place is written to the log once */
+  int best = -1;
   memset(p, 0, sizeof *p);
   for (int i = 0; i < 10; i++) {
     HANDLE h = open_dummy(i);
@@ -121,19 +131,25 @@ static void look(plugged *p)                           /* the first device that 
     SetLastError(0);
     int ok = DeviceIoControl(h, DEVICE_INFO, 0, 0, info, INFO_SIZE, &got, 0);
     DWORD e = GetLastError();
+    wchar_t socket[33] = { 0 };
+    if (!(told >> i & 1)) DeviceIoControl(h, SOCKET, 0, 0, socket, 0x40, &got, 0);
     CloseHandle(h);
     WORD vendor, product;
     memcpy(&vendor, info + 0x42, 2); memcpy(&product, info + 0x44, 2);
     int serial = info[0x252] || info[0x253];
     if (!(told >> i & 1)) {
       told |= 1u << i;
-      if (ok) LOG("[usb] DUM%d: vendor %04x product %04x, %d interface(s), class %02x, language %04x, serial number %s, %u bytes", i, vendor, product, info[0x4C], info[0x48], info[0x50] | info[0x51] << 8, serial ? "yes" : "none", got);
+      if (ok) LOG("[usb] DUM%d: vendor %04x product %04x, %d interface(s), class %02x, language %04x, serial number %s, socket %S", i, vendor, product, info[0x4C], info[0x48], info[0x50] | info[0x51] << 8, serial ? "yes" : "none", socket);
       else LOGE("[usb] DUM%d: does not say what it is, error %u", i, e);
     }
     if (!ok || !vendor || vendor == 0x0424 || vendor == 0x1E3A) continue;      /* the last two: the car's own hubs */
-    if (p->there && (p->serial[0] || !serial)) continue;
+    wchar_t number[128];
+    memcpy(number, info + 0x252, 254); number[127] = 0;
+    int good = !serial ? 0 : is_mute(number) ? 1 : 2;
+    if (good <= best) continue;
+    best = good;
     p->there = 1; p->at = i; p->vendor = vendor; p->product = product;
-    memcpy(p->serial, info + 0x252, 254); p->serial[127] = 0;
+    memcpy(p->serial, number, sizeof number);
   }
 }
 static int same(const plugged *a, const plugged *b) { return a->there == b->there && a->vendor == b->vendor && a->product == b->product && !memcmp(a->serial, b->serial, sizeof a->serial); }
@@ -212,7 +228,7 @@ static int put_into_accessory_mode(const plugged *p)
   phone.type = 0x100; phone.flags = 0x11; phone.vendor = p->vendor; phone.language = 0x409;
   memcpy(phone.serial, p->serial, sizeof phone.serial);
   for (int i = 1; i <= 3; i++) {
-    ui_link(0, "Phone found", "Asking it for Android Auto ...");
+    ui_link(0, "Phone found", i == 1 ? "Asking it for Android Auto ..." : is_mute(p->serial) ? "No answer yet. " HINT : "Asking it for Android Auto once more ...");
     answer = -1;
     int ok = control(REGISTER, &phone, sizeof phone, 0, 0, 0);
     DWORD e = GetLastError();
@@ -224,8 +240,14 @@ static int put_into_accessory_mode(const plugged *p)
     if (!same(&q, p)) return 0;                        /* it is another device, or gone: judged anew */
     int r = reset_port(&q);
     LOG("[usb] reset of the phone's port (DUM%d:): %d, error %u", q.at, r, GetLastError());
-    if (await_accessory(9000, p)) return 1;
+    if (await_accessory(9000, p)) { mute[0] = 0; return 1; }
     LOGE("[usb] the phone has not become an accessory");
+    if (answer == -1) {
+      LOG("[usb] the driver has not even asked it: is it in the other USB socket? Another phone goes before it from now on");
+      memcpy(mute, p->serial, sizeof mute);
+      look(&q);
+      if (!same(&q, p)) return 0;
+    }
   }
   return 0;
 }
@@ -252,7 +274,7 @@ static DWORD writer(void *unused)
         if (told < 12 || took > 500 || !ok) { char h[80]; told++; LOGD("[link] write %u of %d in %u ms, %s, error %u: %s", put, n - at, took, ok ? "ok" : "FAILED", ok ? 0 : e, hex_text(h, sizeof h, b + at, (u32)(n - at), 16)); }
         if (put && put <= (DWORD)(n - at)) { at += (int)put; bad = 0; continue; }
         /* a phone whose Android Auto has not started yet does not take anything: give it time at the start, not later */
-        if (++bad > 3 && GetTickCount() - since > (session_stage() <= AA_VERSION ? 20000u : 4000u)) { session_drop("the phone takes no data"); break; }
+        if (++bad > 3 && GetTickCount() - since > (session_stage() <= AA_VERSION ? 20000u : 4000u)) { stuck = 1; session_drop("the phone takes no data"); break; }
         if (by_air ? gone : !cable()) { session_drop(by_air ? "the Wi-Fi connection has broken" : "the phone was unplugged"); break; }
         if (!by_air) Sleep(50);
       }
@@ -338,7 +360,7 @@ static DWORD reader(void *unused)
   int held = 0;                                         /* over Wi-Fi: not again by itself */
   int told = 0;                                         /* over Wi-Fi: how it ended is on the screen, until the next try */
   air[0] = 0;
-  int tries = 0, failed = 0;
+  int tries = 0, failed = 0, away = 0;                 /* away: it was not there for a moment, after all tries */
   u32 since = 0, seen_list = 0, looked = 0, missed = 0, mark = 0;
   int mine = 0, crossings = 0, listed = 0;            /* mine: this connection was made while the car's app was kept out */
   (void)unused;
@@ -367,9 +389,12 @@ static DWORD reader(void *unused)
       }
       mine = 1; mark = attached; listed = 1;
       ui_link(1, "Phone connected", "");
+      u32 began = GetTickCount();
+      stuck = 0;
       talk();
       int stage = session_stage();
-      failed = stage == AA_FAILED ? failed + 1 : 0;
+      if (GetTickCount() - began > 60000) failed = 0;  /* it went well for long: the next failure is a first one again */
+      failed = stage == AA_FAILED || stuck ? failed + 1 : 0;
       LOG("[usb] kept from the car's own Android Auto so far: %u connections, %u times data", attached, kept);
       if (!cable()) { mine = 0; tries = 0; since = GetTickCount(); looked = since - 500; memset(&before, 0, sizeof before); continue; }     /* what is there now is judged anew */
       if (!crossed) crossings = 0;
@@ -390,7 +415,11 @@ static DWORD reader(void *unused)
         if (now.there) LOG("[usb] found: vendor %04x product %04x at DUM%d:, serial number %s", now.vendor, now.product, now.at, now.serial[0] ? "yes" : "none");
         else { LOG("[usb] taken out"); failed = 0; }
         before = now; tries = 0; held = 0; since = GetTickCount();
-      } else if (now.there) before.at = now.at;
+      } else if (now.there) {
+        before.at = now.at;
+        if (away) { LOG("[usb] it was taken out and put in again, perhaps into the other socket"); tries = 0; since = GetTickCount(); }
+      }
+      away = !now.there && before.there && tries >= 2;
     }
     if (again) { again = 0; held = 0; air_at = 0; tries = 0; since = GetTickCount(); LOG("[usb] looking again"); registered(known, 20); listed = 0; }
     /* no cable: a phone that waits on the Wi-Fi network? */
@@ -426,7 +455,7 @@ static DWORD reader(void *unused)
       car_processes(0);
       if (car_stock_app && GetTickCount() - since < 4000) ui_link(0, "Phone found", "Giving the car a moment to switch it over ...");
       else { tries++; if (!put_into_accessory_mode(&before)) since = GetTickCount(); }
-    } else ui_link(0, "The phone does not switch to Android Auto", "Unlock it, allow Android Auto, and try another cable. Then press Try again.");
+    } else ui_link(0, "The phone does not switch to Android Auto", is_mute(before.serial) ? HINT " Otherwise unlock the phone, or try another cable." : "Unlock it, allow Android Auto, and try another cable. Then press Try again.");
     Sleep(250);
   }
   return 0;

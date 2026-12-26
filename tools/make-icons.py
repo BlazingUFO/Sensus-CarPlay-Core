@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-"""Draws assets/*.png, OpenAuto Prodigy's star on a rounded tile, and qml/icons/*.png, signs from its Material Symbols font (which is
-too large to put on the unit).  python tools/make-icons.py <folder of openauto-prodigy>. Needs pillow."""
+"""Draws the app's icon in all its sizes from tools/icon.png, and with the folder of openauto-prodigy the signs in qml/icons/ and assets/turn*.png
+from its Material Symbols font (which is too large to put on the unit).  python tools/make-icons.py [folder of openauto-prodigy]. Needs pillow."""
 import os
 import sys
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SIZES = {"app_pane": (84, 56), "icon": (84, 56), "mini": (80, 54), "tile_icon": (176, 120)}      # canvas, drawing: 68 %, as Homebrew's
-NIGHT, DAY, ON = (228, 225, 238), (27, 27, 36), (234, 232, 255)                                   # Prodigy's on-surface, and on-primary-container
+INK, ON = (227, 227, 227), (234, 232, 255)                                                      # of the signs on the pages, and of those in a coloured field
 SIGNS = ["straight:eb95", "left:eba6", "right:ebab", "slight-left:eba4", "slight-right:eb9a", "sharp-left:eba7", "sharp-right:ebaa", "u-left:eba1", "u-right:eba2",
          "fork-left:eba0", "fork-right:ebac", "merge:eb98", "round-left:eb99", "round-right:eba3", "ferry:e532", "there:f06e"]      # the order of aa_sign, from 1
-PLAIN = ["home:e88a", "android:e859", "settings:e8b8", "log:ef42", "previous:e045", "play:e037", "pause:e034", "next:e044"]
+PLAIN = ["home:e88a", "android:e859", "settings:e8b8", "log:ef42", "previous:e045", "play:e037", "pause:e034", "next:e044", "full:e5d0"]
 
 
 def fit(pic, canvas, size):
@@ -22,13 +22,14 @@ def fit(pic, canvas, size):
     return im
 
 
-def main(prodigy):
-    star = Image.open(os.path.join(prodigy, "assets", "icons", "prodigy-1024.png")).convert("RGB").getchannel("R").point(lambda v: max(0, min(255, (v - 40) * 255 // 200)))
-    tile = Image.new("RGBA", (1024, 1024), (0, 0, 0, 0))
-    ImageDraw.Draw(tile).rounded_rectangle([0, 0, 1023, 1023], 190, fill=(80, 80, 248, 255))
-    tile.paste((255, 255, 255, 255), (0, 0), star)
+def app_icon():
+    pic = Image.open(os.path.join(HERE, "tools", "icon.png")).convert("RGBA")
     for name, (canvas, size) in SIZES.items():
-        fit(tile, canvas, size).save(os.path.join(HERE, "assets", name + ".png"))
+        fit(pic, canvas, size).save(os.path.join(HERE, "assets", name + ".png"))
+    fit(pic, *SIZES["tile_icon"]).save(os.path.join(HERE, "qml", "icons", "app.png"))      # for the strip above the small view
+
+
+def main(prodigy):
     font = ImageFont.truetype(os.path.join(prodigy, "resources", "fonts", "MaterialSymbolsOutlined.ttf"), 384)
     font.set_variation_by_axes([1, 0, 48, 500])
     out = os.path.join(HERE, "qml", "icons")
@@ -61,8 +62,9 @@ def main(prodigy):
         im.save(os.path.join(HERE, "assets", "turn%d.png" % (i + 1)), optimize=True)
     for s in PLAIN:
         name, code = s.split(":")
-        sign(code, NIGHT, 56, name + "-night"); sign(code, DAY, 56, name + "-day")
-        if name == "android": sign(code, ON, 96, name + "-on")
+        if name != "android": sign(code, INK, 56, name)
+        else: sign(code, ON, 96, name + "-on")
 
 
-main(sys.argv[1])
+app_icon()
+if len(sys.argv) > 1: main(sys.argv[1])

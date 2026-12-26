@@ -5,8 +5,9 @@
 static aa *core;
 static lock lk, ui_lk;
 static ui_state ui;
-static int restricted = 1, at_night, on_screen, crop_x, used_w, used_h, by_air;
-static u32 stats_at, started_at;
+static int restricted = 1, at_night, on_screen, crop_x, crop_y, used_w, used_h, by_air;
+static int part = 10000, part_h, look;                 /* session_part; the lines shown; look: tell the log whether the phone took the new layout */
+static u32 stats_at, started_at, part_at;
 static aa_counts before;
 
 /* ---- what the screen shows ---- */
@@ -28,7 +29,6 @@ void session_ui(ui_state *u)
   lock_in(&ui_lk);
   ui.stock_app = car_stock_app;
   ui.stick = log_stick;
-  ui.dark = at_night;
   memcpy(u, &ui, sizeof ui);
   lock_out(&ui_lk);
 }
@@ -52,7 +52,7 @@ static void show_stage(int stage, const char *why)
   if (stage == AA_ENDED) { ui_link(1, "Disconnected", why); goto out; }
   if (stage != AA_FAILED) goto out;
   if (has(why, "alert 4") || has(why, "authenti") || has(why, "certificate"))
-    fmt(d, sizeof d, "The phone did not accept the certificate from your USB stick. The log has its answer.");
+    fmt(d, sizeof d, "The phone did not accept the %s. The log has its answer.", session_built_in() ? "app's own certificate" : "certificate from your USB stick");
   else if (by_air && has(why, "no answer to our greeting")) {   /* its server is still busy with a visitor that has gone */
     silent = 1;
     fmt(d, sizeof d, "The phone does not answer. In its Android Auto settings, menu: Stop head unit server, then Start head unit server. Then press Try again.");
@@ -63,7 +63,7 @@ out:
   if (stage == AA_VERSION) dim_cover(0, 0);            /* the last song belongs to the last session */
   lock_in(&ui_lk);
   ui.stage = stage;
-  if (stage != AA_RUNNING) ui.projecting = ui.guiding = ui.playing = 0;
+  if (stage != AA_RUNNING) ui.projecting = ui.guiding = ui.playing = ui.lanes[0] = 0;
   if (stage == AA_VERSION) ui.title[0] = ui.artist[0] = ui.album[0] = 0;
   lock_out(&ui_lk);
 }
@@ -73,6 +73,8 @@ static void on_log(void *c, int level, const char *t) { (void)c; log_line(level,
 static u32 on_ms(void *c) { (void)c; return GetTickCount(); }
 static void on_wake(void *c) { (void)c; usb_wake(); }
 static void on_video(void *c, const u8 *p, u32 n, u32 ts, int config) { (void)c; video_push(p, n, ts, config); }
+static volatile int map_wide;                          /* this session's map has the live one's size */
+static void on_map(void *c, const u8 *p, u32 n, int config) { (void)c; map_push(p, n, config); }
 static void on_cover(void *c, const u8 *p, u32 n) { (void)c; dim_cover(p, n); }
 static void on_audio(void *c, int stream, const u8 *p, u32 n) { (void)c; sound_data(stream, p, n); }
 
@@ -81,7 +83,7 @@ static void on_event(void *c, int e, int a, int b, const char *t)
   (void)c;
   switch (e) {
   case AA_EV_STAGE:
-    if (a == AA_ENDED || a == AA_FAILED) { video_stop(); sound_quiet(); mic_open(0); }
+    if (a == AA_ENDED || a == AA_FAILED) { video_stop(); map_start(0); sound_quiet(); mic_open(0); }
     show_stage(a, t);
     break;
   case AA_EV_PHONE: lock_in(&ui_lk); put(ui.phone, sizeof ui.phone, t); lock_out(&ui_lk); break;
@@ -90,12 +92,14 @@ static void on_event(void *c, int e, int a, int b, const char *t)
     LOG("[session] %s", a ? "the phone wants the screen" : "the user leaves Android Auto");
     if (a) aa_video_focus(core, on_screen); else { aa_video_focus(core, 0); lock_in(&ui_lk); ui.projecting = 0; lock_out(&ui_lk); }
     break;
+  case AA_EV_MAP: LOG("[session] the map %s", a ? "starts" : "stops"); map_start(a && g_set.map); break;
   case AA_EV_AUDIO: sound_stream(a, b); break;
   case AA_EV_AUDIO_FOCUS: sound_focus(a); break;
   case AA_EV_MIC: mic_open(a); break;
-  case AA_EV_TURN: lock_in(&ui_lk); put(ui.turn, sizeof ui.turn, t); ui.sign = a; ui.guiding = b; if (!b) ui.distance[0] = 0; lock_out(&ui_lk); break;
+  case AA_EV_TURN: lock_in(&ui_lk); put(ui.turn, sizeof ui.turn, t); ui.sign = a; ui.guiding = b; if (!b) ui.distance[0] = ui.lanes[0] = 0; lock_out(&ui_lk); break;
   case AA_EV_DISTANCE: lock_in(&ui_lk); put(ui.distance, sizeof ui.distance, t); lock_out(&ui_lk); break;
   case AA_EV_SONG: lock_in(&ui_lk); if (a == 2) put(ui.album, sizeof ui.album, t); else if (a) put(ui.artist, sizeof ui.artist, t); else put(ui.title, sizeof ui.title, t); lock_out(&ui_lk); break;
+  case AA_EV_LANES: lock_in(&ui_lk); put(ui.lanes, sizeof ui.lanes, t); lock_out(&ui_lk); break;
   case AA_EV_PLAYING: lock_in(&ui_lk); ui.playing = a; lock_out(&ui_lk); break;
   }
 }
@@ -156,47 +160,80 @@ __attribute__((noinline)) void touch_stack(int pages)
 }
 
 /* ---- the connection ---- */
+#define FINGERS 10
+static struct { int used, id, x, y; } finger[FINGERS];
+
 void session_start(void)
 {
-  static const aa_host host = { 0, on_log, on_event, on_video, on_audio, on_wake, on_ms, on_cover };
+  static const aa_host host = { 0, on_log, on_event, on_video, on_audio, on_wake, on_ms, on_cover, on_map };
   lock_init(&lk);
   lock_init(&ui_lk);
   core = aa_new(&host, ihu_alloc, ihu_free);
   if (!core) LOGE("[session] no memory");
 }
 
+/* the picture the phone is asked for, and the part of it that is shown */
+static void shape(int *pw, int *ph, int *uw, int *uh)
+{
+  int h = g_set.resolution, w = h == 480 ? 800 : h == 1080 ? 1920 : 1280, used_w, used_h;
+  if (g_set.portrait && h != 480) {                    /* 480 lines are what is left when nothing else works: always lying */
+    w = 720; h = 1280;
+    used_w = w;
+    used_h = (w * g_set.full_h / g_set.full_w + 2) & ~3;
+    if (used_h > h) used_h = h;
+  } else {
+    used_h = h;
+    used_w = (h * g_set.full_w / g_set.full_h + 2) & ~3;
+    if (used_w > w) used_w = w;
+  }
+  *pw = w; *ph = h; *uw = used_w; *uh = used_h;
+}
+
+int session_dpi_normal(void)
+{
+  int w, h, uw, uh;
+  shape(&w, &h, &uw, &uh);
+  return 160 * uw / g_set.full_w;
+}
+
 void session_open(int wireless)
 {
   static aa_config c;
-  int h = g_set.resolution, w = h == 480 ? 800 : h == 1080 ? 1920 : 1280;
+  int w, h;
   touch_stack(40);
   by_air = wireless; silent = 0;
-  used_h = h;
-  used_w = (h * g_set.full_w / g_set.full_h + 2) & ~3;
-  if (used_w > w) used_w = w;
+  shape(&w, &h, &used_w, &used_h);
   memset(&c, 0, sizeof c);
   c.width = w; c.height = h; c.fps = g_set.fps;
-  c.margin_w = w - used_w; c.margin_h = 0;
-  crop_x = c.margin_w / 2;
-  c.dpi = 160 * used_w * g_set.size / (g_set.full_w * 100);
+  c.margin_w = w - used_w; c.margin_h = h - used_h;
+  part_h = used_h * part / 10000 & ~1;
+  crop_x = c.margin_w / 2; crop_y = c.margin_h / 2;
+  c.dpi = g_set.dpi ? g_set.dpi : 160 * used_w * g_set.size / (g_set.full_w * 100);
   c.touch_w = used_w; c.touch_h = used_h;
   c.unacked = wireless && g_set.unacked < 8 ? 8 : g_set.unacked;      /* an answer takes longer through the air */
-  c.right_hand_drive = g_set.right_hand_drive; c.mic = g_set.mic; c.hide_clock = g_set.hide_clock;
+  c.right_hand_drive = g_set.right_hand_drive; c.mic = 1 /* switched off it is silent, see mic.c */; c.hide_clock = g_set.hide_clock;
   c.protocol = g_set.protocol;
+  c.silence = wireless ? 10000 : 5000;                 /* seen on the cable: a phone that takes and gives nothing until it is reset */
+  c.map_dpi = g_set.map && g_set.display ? g_set.map_dpi : 0;
+  map_wide = g_set.map == MAP_LIVE;
+  c.map_w = map_wide ? AA_MAP_LIVE_W : AA_MAP_H;
   put(c.bluetooth, sizeof c.bluetooth, g_set.bluetooth);
   put(c.name, sizeof c.name, "Android Auto+");
   put(c.version, sizeof c.version, APP_VERSION);
   random_bytes(c.seed, 32);
-  LOG("[session] a new one, %s: %dx%d at %d, of which %dx%d from x %d is shown on %dx%d, %d dpi", wireless ? "over Wi-Fi" : "on the cable", w, h, c.fps, used_w, used_h, crop_x, g_set.full_w, g_set.full_h, c.dpi);
+  LOG("[session] a new one, %s: %dx%d at %d, of which %dx%d from %d,%d is shown on %dx%d, %d dpi", wireless ? "over Wi-Fi" : "on the cable", w, h, c.fps, used_w, used_h, crop_x, crop_y, g_set.full_w, g_set.full_h, c.dpi);
   lock_in(&ui_lk); ui.phone[0] = ui.turn[0] = ui.distance[0] = ui.title[0] = ui.artist[0] = 0; ui.projecting = ui.guiding = ui.playing = ui.sign = 0; lock_out(&ui_lk);
-  video_start(w, h, crop_x, 0, used_w, used_h);
+  video_start(w, h, crop_x, crop_y, used_w, used_h);
   lock_in(&lk);
   started_at = stats_at = GetTickCount();
   memset(&before, 0, sizeof before);
+  memset(finger, 0, sizeof finger);                    /* one that was down when the last session broke off never came up */
   aa_start(core, &c);
   aa_driving(core, restricted ? AA_DRIVE_RESTRICTED : AA_DRIVE_FREE);
   aa_night(core, at_night);
   aa_video_focus(core, on_screen);
+  if (g_set.small_layout) aa_layout(core, used_h - part_h);
+  part_at = started_at; look = part_h < used_h ? 2 : 0;
   lock_out(&lk);
 }
 
@@ -207,6 +244,10 @@ void session_bye(void) { lock_in(&lk); aa_bye(core); lock_out(&lk); }
 int session_crossed(void) { aa_counts c; if (!core) return 0; lock_in(&lk); aa_get_counts(core, &c); lock_out(&lk); return c.foreign != 0; }
 int session_stage(void) { return core ? aa_stage_of(core) : AA_IDLE; }
 void session_video_done(int frames) { lock_in(&lk); aa_video_done(core, frames); lock_out(&lk); }
+int session_map_wide(void) { return map_wide; }
+void session_map_done(int frames) { lock_in(&lk); aa_map_done(core, frames); lock_out(&lk); }
+void session_map(int on) { if (!core) return; lock_in(&lk); aa_map(core, on); map_start(on); lock_out(&lk); }
+void session_map_again(void) { lock_in(&lk); aa_map_again(core); lock_out(&lk); }
 void session_audio_focus(int state, int by_itself) { if (state == AA_FOCUS_GAIN) dim_again(); lock_in(&lk); aa_audio_focus(core, state, by_itself); lock_out(&lk); }
 void session_mic(const short *pcm, int samples) { lock_in(&lk); aa_mic(core, pcm, samples); lock_out(&lk); }
 void session_driving(int r) { restricted = r; if (!core) return; lock_in(&lk); aa_driving(core, r ? AA_DRIVE_RESTRICTED : AA_DRIVE_FREE); lock_out(&lk); }
@@ -220,6 +261,16 @@ void session_screen(int ours)
   lock_in(&lk); aa_video_focus(core, ours); lock_out(&lk);
 }
 
+void session_part(int p)
+{
+  if (p == part) return;
+  lock_in(&lk);
+  part = p; part_h = used_h * p / 10000 & ~1;
+  if (g_set.small_layout) aa_layout(core, used_h - part_h);
+  part_at = GetTickCount(); look = part_h < used_h ? 2 : 0;
+  lock_out(&lk);
+}
+
 void session_video_again(void)                         /* a decoder that starts anew needs a whole picture: the phone sends one when it gets the screen */
 {
   lock_in(&lk);
@@ -230,6 +281,13 @@ void session_video_again(void)                         /* a decoder that starts 
 void session_smaller(void)
 {
   if (g_set.resolution == 480) return;
+  if (g_set.portrait) {
+    LOGE("[session] no upright picture: a lying one from now on, and the phone is asked once more");
+    g_set.portrait = 0;
+    settings_save();
+    usb_retry();
+    return;
+  }
   LOGE("[session] no picture at %d lines: 480 from now on, and the phone is asked once more", g_set.resolution);
   g_set.resolution = 480;
   settings_save();
@@ -247,6 +305,10 @@ void session_tick(void)
   u32 now = GetTickCount();
   lock_in(&lk);
   aa_tick(core);
+  if (look && now - part_at >= (look == 2 ? 1500 : 5000) && aa_stage_of(core) == AA_RUNNING) {      /* laid out anew, the phone leaves the hidden part black */
+    int l = video_brightest(part_h + 12, used_h);
+    if (l >= 0) { look--; LOG("[session] small view, %d of %d lines: the phone %s (brightest point below: %d)", part_h, used_h, l < 24 ? "has laid itself out for it" : "still draws below it", l); }
+  }
   if (now - stats_at >= 5000 && aa_stage_of(core) >= AA_TLS) {
     static unsigned decoded, drawn;
     aa_counts c;
@@ -261,8 +323,6 @@ void session_tick(void)
 }
 
 /* ---- fingers ---- */
-#define FINGERS 10
-static struct { int used, id, x, y; } finger[FINGERS];
 void session_touch(int kind, int id, int x, int y)
 {
   aa_point p[FINGERS];
@@ -272,7 +332,7 @@ void session_touch(int kind, int id, int x, int y)
   for (int i = 0; i < FINGERS; i++) if (finger[i].used && finger[i].id == id) at = i;
   if (kind == 0 && at < 0) for (int i = 0; i < FINGERS && at < 0; i++) if (!finger[i].used) { at = i; finger[i].used = 1; finger[i].id = id; }
   if (kind != 3 && at < 0) { lock_out(&lk); return; }
-  if (kind != 3) { finger[at].x = x * used_w / 10000; finger[at].y = y * used_h / 10000; }
+  if (kind != 3) { finger[at].x = x * used_w / 10000; finger[at].y = y * part_h / 10000; }
   if (kind == 2) { lock_out(&lk); return; }            /* told with 3, all of them at once */
   for (int i = 0; i < FINGERS; i++) if (finger[i].used) {
     if (i == at) index = n; else others++;

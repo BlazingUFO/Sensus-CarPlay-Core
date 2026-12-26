@@ -23,7 +23,11 @@ enum aa_event {
   AA_EV_TURN,                                          /* a: aa_sign, b: 1 the phone guides, 0 it does not, text: what to do, or the street */
   AA_EV_DISTANCE,                                      /* text: how far it is to there, "350 m" */
   AA_EV_SONG,                                          /* a: 0 the title, 1 who plays it, 2 the album, text */
-  AA_EV_PLAYING                                        /* a: 1 it plays, 0 it does not */
+  AA_EV_PLAYING,                                       /* a: 1 it plays, 0 it does not */
+  AA_EV_MAP,                                           /* a: 1 the small map starts, 0 it stops */
+  AA_EV_LANES                                          /* text: the lanes before the next turn, from the left, a space between them. Of a lane each arrow, 1 to 9 (LaneShape:
+                                                          straight, then left and right of slight, normal, sharp, U-turn; 0 unknown), and 'A' + this if it is one to take: "4 B1 B".
+                                                          "": none. Only when it changes; an AA_EV_TURN with b 0 ends them too. */
 };
 enum aa_sign { AA_SIGN_NONE, AA_SIGN_STRAIGHT, AA_SIGN_LEFT, AA_SIGN_RIGHT, AA_SIGN_SLIGHT_LEFT, AA_SIGN_SLIGHT_RIGHT, AA_SIGN_SHARP_LEFT, AA_SIGN_SHARP_RIGHT,
                AA_SIGN_U_LEFT, AA_SIGN_U_RIGHT, AA_SIGN_FORK_LEFT, AA_SIGN_FORK_RIGHT, AA_SIGN_MERGE, AA_SIGN_ROUND_LEFT, AA_SIGN_ROUND_RIGHT, AA_SIGN_FERRY,
@@ -38,6 +42,7 @@ typedef struct {
   void (*wake)(void *ctx);                             /* aa_next_out has something */
   u32 (*ms)(void *ctx);
   void (*cover)(void *ctx, const u8 *p, u32 n);        /* the song's picture as a file, PNG or JPEG; n 0: it has none. After AA_EV_SONG. */
+  void (*map)(void *ctx, const u8 *p, u32 n, int config);               /* as video, of the small map; aa_map_done follows */
 } aa_host;
 
 typedef struct {
@@ -50,11 +55,18 @@ typedef struct {
   int right_hand_drive;
   int mic;                                             /* 1: offer the microphone */
   int hide_clock;
+  int map_dpi;                                         /* 0: no second picture for a driver display is offered. Else AA_MAP_W x AA_MAP_H, of which the middle is used */
+  int map_w;                                           /* how much of its width: AA_MAP_H for a square, AA_MAP_LIVE_W for the whole plane of a 12.3-inch display */
+  int silence;                                         /* ms without a word from the phone, nor an answer to a ping, until it is given up */
   char bluetooth[20];                                  /* the car's address, "" to leave calls to the car's own Bluetooth */
   int protocol;                                        /* 1 to 7: version 1.x is asked for */
   char name[40], version[24];
   u8 seed[32];                                         /* random */
 } aa_config;
+
+#define AA_MAP_W 800
+#define AA_MAP_H 480
+#define AA_MAP_LIVE_W 640
 
 typedef struct { int id, x, y; } aa_point;
 enum { AA_DOWN = 0, AA_UP = 1, AA_MOVE = 2, AA_DOWN_MORE = 5, AA_UP_ONE = 6 };
@@ -79,7 +91,11 @@ void aa_touch(aa *s, int action, int index, const aa_point *p, int n);
 void aa_key(aa *s, int code, int down);
 int aa_voice(aa *s);                                   /* starts the assistant, as the voice button held in a car: 1 asked, -1 it listens already, 0 no phone */
 void aa_video_focus(aa *s, int ours);                  /* 1: show us, 0: the screen is another's */
+void aa_layout(aa *s, int below);                      /* so many lines at the bottom of what is shown are hidden from now on: the phone is asked to do without them */
 void aa_video_done(aa *s, int frames);                 /* so many have been decoded */
+void aa_map(aa *s, int on);                            /* 0: the phone stops drawing it; it is on after aa_start */
+void aa_map_again(aa *s);                              /* asks for a whole picture */
+void aa_map_done(aa *s, int frames);
 void aa_audio_focus(aa *s, int state, int by_itself);  /* AA_FOCUS_..., by_itself: not the answer to a wish of the phone */
 void aa_driving(aa *s, int bits);
 void aa_night(aa *s, int night);

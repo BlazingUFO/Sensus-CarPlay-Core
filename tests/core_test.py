@@ -29,16 +29,16 @@ def build():
     for f, fl, dep in jobs:
         o = os.path.join(OUT, os.path.basename(f)[:-2] + ".o"); objs.append(o)
         if not os.path.isfile(o) or os.path.getmtime(o) < max(dep, os.path.getmtime(f)):
-            todo.append(zig + ["cc", "-c", "-mcpu=baseline"] + fl + inc + [f, "-o", o])
+            todo.append(zig + ["cc", "-c", "-mcpu=baseline"] + ([] if os.name == "nt" else ["-fPIC"]) + fl + inc + [f, "-o", o])
     with ThreadPoolExecutor(min(8, os.cpu_count() or 4)) as pool:
         if any(pool.map(subprocess.call, todo)): sys.exit("the core does not compile")
     dll = os.path.join(OUT, "core.dll")
     rsp = os.path.join(OUT, "link.rsp")
     open(rsp, "w").write("\n".join('"%s"' % o.replace("\\", "/") for o in objs))
-    names = "aa_new aa_identity aa_start aa_feed aa_next_out aa_tick aa_bye aa_drop aa_stage_of aa_touch aa_key aa_voice aa_video_focus aa_video_done aa_audio_focus aa_driving aa_night aa_mic id_make pb_text"
+    names = "aa_new aa_identity aa_start aa_feed aa_next_out aa_tick aa_bye aa_drop aa_stage_of aa_touch aa_key aa_voice aa_map aa_map_again aa_map_done aa_video_focus aa_video_done aa_audio_focus aa_driving aa_night aa_mic id_make pb_text"
     d = os.path.join(OUT, "core.def")
     open(d, "w").write("EXPORTS\n" + "\n".join(names.split()) + "\n")
-    subprocess.check_call(zig + ["cc", "-shared", "-o", dll, "@" + rsp, d])
+    subprocess.check_call(zig + ["cc", "-shared", "-o", dll, "@" + rsp] + ([d] if os.name == "nt" else []))
     return dll
 
 
@@ -47,12 +47,13 @@ class Host(C.Structure):
     VIDEO = C.CFUNCTYPE(None, C.c_void_p, C.POINTER(C.c_ubyte), C.c_uint32, C.c_uint32, C.c_int)
     AUDIO = C.CFUNCTYPE(None, C.c_void_p, C.c_int, C.POINTER(C.c_ubyte), C.c_uint32)
     COVER = C.CFUNCTYPE(None, C.c_void_p, C.POINTER(C.c_ubyte), C.c_uint32)
+    MAP = C.CFUNCTYPE(None, C.c_void_p, C.POINTER(C.c_ubyte), C.c_uint32, C.c_int)
     WAKE, MS = C.CFUNCTYPE(None, C.c_void_p), C.CFUNCTYPE(C.c_uint32, C.c_void_p)
-    _fields_ = [("ctx", C.c_void_p), ("log", LOG), ("event", EVENT), ("video", VIDEO), ("audio", AUDIO), ("wake", WAKE), ("ms", MS), ("cover", COVER)]
+    _fields_ = [("ctx", C.c_void_p), ("log", LOG), ("event", EVENT), ("video", VIDEO), ("audio", AUDIO), ("wake", WAKE), ("ms", MS), ("cover", COVER), ("map", MAP)]
 
 
 class Config(C.Structure):
-    _fields_ = [(n, C.c_int) for n in "width height fps margin_w margin_h dpi touch_w touch_h unacked rhd mic hide_clock".split()] + \
+    _fields_ = [(n, C.c_int) for n in "width height fps margin_w margin_h dpi touch_w touch_h unacked rhd mic hide_clock map_dpi map_w silence".split()] + \
                [("bluetooth", C.c_char * 20), ("protocol", C.c_int), ("name", C.c_char * 40), ("version", C.c_char * 24), ("seed", C.c_ubyte * 32)]
 
 
@@ -61,7 +62,7 @@ class Point(C.Structure):
 
 
 VERSION, TLS, AUTH, DISCOVERY, CHANNELS, RUNNING, ENDED, FAILED = range(1, 9)
-crt = C.CDLL("msvcrt")
+crt = C.CDLL("msvcrt" if os.name == "nt" else None)
 crt.calloc.restype = C.c_void_p
 crt.calloc.argtypes = [C.c_size_t, C.c_size_t]
 crt.free.argtypes = [C.c_void_p]
@@ -78,6 +79,7 @@ class Unit:
                   "aa_video_done", "aa_audio_focus", "aa_driving", "aa_night", "aa_mic"):
             getattr(L, n).argtypes = None
         self.now, self.lines, self.events, self.video, self.audio, self.covers = 5000, [], [], [], {0: b"", 1: b"", 2: b""}, []
+        self.maps = []
 
         def log(_, level, t):
             self.lines.append(t.decode("latin-1"))
@@ -85,7 +87,8 @@ class Unit:
         self.host = Host(None, Host.LOG(log), Host.EVENT(lambda _, e, a, b, t: self.events.append((e, a, b, t.decode("latin-1")))),
                          Host.VIDEO(lambda _, p, n, ts, c: self.video.append((C.string_at(p, n), ts, c))),
                          Host.AUDIO(lambda _, s, p, n: self.audio.__setitem__(s, self.audio[s] + C.string_at(p, n))), Host.WAKE(lambda _: None), Host.MS(lambda _: self.now),
-                         Host.COVER(lambda _, p, n: self.covers.append(C.string_at(p, n) if n else b"")))
+                         Host.COVER(lambda _, p, n: self.covers.append(C.string_at(p, n) if n else b"")),
+                         Host.MAP(lambda _, p, n, c: self.maps.append((C.string_at(p, n), c))))
         self.s = C.c_void_p(L.aa_new(C.byref(self.host), ALLOC, FREE))
         self.outbuf = C.create_string_buffer(0x4000)
 
@@ -93,7 +96,7 @@ class Unit:
     stage = property(lambda self: self.L.aa_stage_of(self.s))
 
     def config(self, **k):
-        c = dict(width=1280, height=720, fps=30, margin_w=652, margin_h=0, dpi=134, touch_w=628, touch_h=720, unacked=4, mic=1, protocol=1, name=b"AAProdigy", version=b"0.1")
+        c = dict(width=1280, height=720, fps=30, margin_w=652, margin_h=0, dpi=134, touch_w=628, touch_h=720, unacked=4, mic=1, protocol=1, silence=10000, name=b"AAProdigy", version=b"0.1")
         c.update(k)
         return Config(seed=(C.c_ubyte * 32)(*random.randbytes(32)), **c)
 
@@ -280,6 +283,12 @@ def main():
     p.message(9, 0x8006, pb((1, step(8, "Turn right onto High Street", "High Street")), (1, step(39, "Arrive", "")), (2, pb((1, "Home")))))
     p.message(9, 0x8007, pb((1, pb((1, pb((1, 350), (2, "350"), (3, 1))), (2, 30))), (3, pb((1, "Main Street"))))); p.message(9, 0x8006, pb((1, step(34, "", "Ring Road")))); talk(u, p)
     check("and the new way", ev() == [(TURN, 3, 1, "Turn right onto High Street"), (DISTANCE, 0, 0, "350 m"), (TURN, 14, 1, "Ring Road")], ev())
+    LANES = 12; lane = lambda *d: (3, pb(*((1, pb(*(((1, s),) + (((2, 1),) if on else ())))) for s, on in d)))
+    ahead = lambda *l: p.message(9, 0x8006, pb((1, pb((1, pb((1, 8))), (2, pb((1, "High Street"))), *l)), (1, pb((1, pb((1, 7))), lane((4, 1))))))
+    u.events.clear(); ahead(lane((4, 0)), lane((1, 0), (5, 1)), lane((5, 1))); ahead(lane((4, 0)), lane((1, 0), (5, 1)), lane((5, 1))); ahead(); talk(u, p)
+    check("the lanes of the next turn, told once, and their end", [e for e in ev() if e[0] == LANES] == [(LANES, 3, 0, "4 1F F"), (LANES, 0, 0, "")], ev())
+    u.events.clear(); ahead(*[lane(*[(9, 1)] * 9)] * 40); ahead(lane((77, 1)), (3, b""), (3, b"\xff\xff")); talk(u, p)
+    check("more than there is room for, and nonsense", [e[1:] for e in ev() if e[0] == LANES] == [(12, 0, " ".join(["JJJJ"] * 12)), (3, 0, "A 0 0")], ev())
     u.events.clear(); p.message(9, 0x8003, pb((1, 2))); talk(u, p); check("the end of the way", ev() == [(TURN, 0, 0, "")], ev())
     u.events.clear(); p.message(10, 0x8003, pb((1, "Secret Song"), (2, "Secret Band"), (3, "Album"))); p.message(10, 0x8001, pb((1, 2), (2, "App"), (3, 12))); p.message(10, 0x8001, pb((1, 3))); talk(u, p)
     check("the song", ev() == [(SONG, 0, 0, "Secret Song"), (SONG, 1, 0, "Secret Band"), (SONG, 2, 0, "Album"), (PLAYING, 1, 0, ""), (PLAYING, 0, 0, "")], ev())
@@ -287,8 +296,8 @@ def main():
     check("and its cover, or that it has none", u.covers == [art, b""], [len(x) for x in u.covers])
     private = ["Secret", "Main Street", "High Street", "Ring Road", "Pixel", "Home", "test phone"]
     check("nothing private is in the log", not [x for x in u.lines if any(w in x for w in private)], [x for x in u.lines if any(w in x for w in private)][:3])
-    p.message(12, 0x8001, b"\x08\x01"); p.message(9, 0x8006, rnd.randbytes(50)); p.message(0, 0x77, rnd.randbytes(9)); talk(u, p)
-    check("what is not known is only written down", u.stage == RUNNING and any("channel 12" in x for x in u.lines))
+    p.message(14, 0x8001, b"\x08\x01"); p.message(9, 0x8006, rnd.randbytes(50)); p.message(0, 0x77, rnd.randbytes(9)); talk(u, p)
+    check("what is not known is only written down", u.stage == RUNNING and any("channel 14" in x for x in u.lines))
     talk(u, p, ms=30000); check("it goes on for half a minute, with pings", u.stage == RUNNING and sum(1 for c, _, i, m in p.got if (c, i) == (0, 11)) >= 14)
 
     # ---- more waiting than fits, then all of it in order ----
@@ -308,17 +317,40 @@ def main():
     check("goodbye", p.last(0, 15) == [(1, 1)] and u.stage == ENDED)
     p = phone(trusts=own); u.start(C.byref(u.config(width=1920, height=1080, mic=0, bluetooth=b"00:11:22:33:44:55"))); talk(u, p)
     check("and a second session after it, with other settings", p.stage == "encrypted" and 7 not in p.services and p.services[8][1][0] == (1, b"00:11:22:33:44:55") and dict(unpb(one(p.services[1][1], 4)))[1] == 3)
+    check("no map is offered unless it is wanted", 11 not in p.services and 12 not in p.services)
     p.message(0, 15, pb((1, 1))); talk(u, p, ms=500)
     check("the phone's goodbye is answered", p.last(0, 16) is not None and u.stage == ENDED)
 
+    # ---- the live map: wider, and one picture more may be on its way ----
+    p = phone(trusts=own); u.start(C.byref(u.config(map_dpi=240, map_w=640))); talk(u, p); v = unpb(one(p.services[11][1], 4)); ui = unpb(one(v, 11))
+    check("the live map: 640x480 in the middle", dict(v)[3] == 160 and dict(unpb(one(ui, 1)))[3] == dict(unpb(one(ui, 1)))[4] == 80 and dict(v)[1] == 1, v)
+    p.open_all(); talk(u, p); check("two pictures ahead", (2, 2) in p.last(11, 0x8003), p.last(11, 0x8003))
+
+    # ---- the small map ----
+    MAP = 11
+    p = phone(trusts=own); u.start(C.byref(u.config(map_dpi=240, map_w=480))); u.maps.clear(); u.events.clear(); talk(u, p)
+    m = p.services[11][1]; v = unpb(one(m, 4)); ui = unpb(one(v, 11))
+    check("the map: a second screen for the driver display, square in the middle", p.services[11][0] == 3 and dict(m)[1] == 3 and dict(m)[6] == 1 and dict(m)[7] == 1 and dict(v)[1] == 1 and dict(v)[3] == 320 and dict(v)[5] == 240
+          and dict(unpb(one(ui, 1)))[3] == 160 and dict(ui)[5] == 5 and p.services[12] == (4, [(5, 1)]), (m, v, ui))
+    check("the big one is as before, without a kind", not [f for f, _ in p.services[1][1] if f in (6, 7)])
+    p.open_all(); talk(u, p); check("set up, but it waits for the big picture", p.last(11, 0x8003) is not None and p.last(11, 0x8008) is None and u.stage == RUNNING)
+    p.message(1, 0x8001, pb((1, 1), (2, 0))); p.data(1, 0, b"\0\0\0\1\x65big"); talk(u, p); check("then it is wanted", p.last(11, 0x8008) == [(1, 1)], p.last(11, 0x8008))
+    p.message(11, 0x8001, pb((1, 7), (2, 0))); p.message(11, 1, b"SPS"); p.data(11, 5, b"picture"); talk(u, p)
+    check("it comes, and does not mix with the big one", (MAP, 1, 0, "") in u.events and u.maps == [(b"SPS", 1), (b"picture", 0)] and u.video[-1][0].endswith(b"big"), u.maps)
+    check("no answer until it is done", 11 not in p.acks); u.map_done(1); talk(u, p); check("which holds the phone back", p.acks[11] == 1 and p.last(11, 0x8004)[0] == (1, 7), p.last(11, 0x8004))
+    p.message(11, 0x8007, pb((1, 0), (2, 1), (3, 0))); talk(u, p); check("asked for, answered on its own channel", [x[3] for x in p.got if x[0] == 11 and x[2] == 0x8008] == [[(1, 1)], [(1, 1)]])
+    n = len(p.got); u.map_again(); talk(u, p); check("a whole picture is asked for by a moment without", [x[3] for x in p.got[n:] if x[0] == 11 and x[2] == 0x8008] == [[(1, 2)], [(1, 1)]])
+    u.map(0); talk(u, p); u.map_again(); talk(u, p); check("switched off", p.last(11, 0x8008) == [(1, 2)]); u.map(1); talk(u, p); check("and on", p.last(11, 0x8008) == [(1, 1)])
+    p.message(11, 0x8002); talk(u, p); check("it ends", u.events[-1] == (MAP, 0, 0, "")); p.message(0, 15, pb((1, 1))); talk(u, p, ms=500)
+
     # ---- nonsense must not bring it down ----
     for i in range(400):
-        p = phone(trusts=own); u.start(C.byref(u.config()))
+        p = phone(trusts=own); u.start(C.byref(u.config(map_dpi=240 * (i % 2), map_w=480)))
         if i % 4: talk(u, p)
         for _ in range(12):
             if i % 4 and p.stage == "encrypted" and u.stage in (CHANNELS, RUNNING):
                 body = rnd.randbytes(rnd.randint(0, 60)) if rnd.random() < .5 else pb(*[(rnd.randint(1, 9), rnd.choice([rnd.randint(0, 1 << 63), rnd.randbytes(rnd.randint(0, 30))])) for _ in range(rnd.randint(0, 6))])
-                p.message(rnd.randint(0, 12), rnd.choice([rnd.randint(0, 26), 0x8000 + rnd.randint(0, 9), rnd.randint(0, 65535)]), body, control=rnd.random() < .2)
+                p.message(rnd.randint(0, 13), rnd.choice([rnd.randint(0, 26), 0x8000 + rnd.randint(0, 9), rnd.randint(0, 65535)]), body, control=rnd.random() < .2)
             else: p.out += rnd.randbytes(rnd.randint(1, 80))
             d, p.out = p.out, b""
             u.feed(d, len(d)); u.now += 50; u.tick()
