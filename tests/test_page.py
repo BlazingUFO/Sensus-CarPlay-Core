@@ -99,103 +99,51 @@ def tap(name):
     QTest.qWait(30)
 
 
-detail = lambda stop: part(stop).property("detail")
 def did(what, *expected):
     """the commands since the last time"""
     check(what, commands == list(expected), commands); commands.clear()
 
 
-place(3); look("home"); commands.clear()
-tap("open"); check("Open full view asks the unit", full == [1])
-place(4); look("nothing found yet")
-tap("carplayTile"); did("CarPlay does nothing before the car's program is found")
-tell(car=1); look("no iPhone")
-tap("carplayTile"); did("CarPlay sets the size and waits for the iPhone", (1, 1), (2, 1))
-tell(size=2); look("waiting"); check("which it says", "by itself" in detail("carplayTile"))
-tell(car=2); look("ready"); check("ready", "Tap to open" in detail("carplayTile"))
-tap("carplayTile"); did("one tap opens it", (2, 1))
-tell(live=1); look("asking"); tap("carplayTile"); did("while it asks, a tap stops it", (2, 0))
-tell(live=2, pictureHeight=856); look("live"); check("the page makes room", not part("carplayTile").isVisible() and not part("again").isVisible())
-tap("touch"); did("a finger on the picture is told at once", (3, 1))
-tell(size=1, pictureHeight=480); look("live, small"); check("a small picture says how it gets large", part("again").isVisible() and part("again").property("y") > 188 + 480)
-place(3); did("leaving full view ends it", (2, 0))
-tell(live=0, pictureHeight=0); place(4); look("small"); check("and the dashboard is there again, with what is left to do", part("carplayTile").isVisible() and "unplug the iPhone" in detail("carplayTile"))
-tell(size=0); tap("carplayTile"); did("an iPhone that was there before: the size is set for the next time, and it opens", (1, 1), (2, 1))
-for live, says in ((-1, "not found"), (-2, "did not answer"), (-3, "sent no picture"), (-4, "no second video decoder")):
-    tell(live=live); look("ended %d" % live)
-    check("why it ended: " + says, says in detail("carplayTile"))
-tap("carplayTile"); commands.clear(); tell(live=0, car=2, size=2)
-
-tap("gameTile"); look("game"); game = part("game")
-lit = lambda: [bool(v) for v in game.property("lit").toVariant()]
-before = lit(); check("some lights are on", any(before))
-tap("light12"); check("a tap turns the light and its four neighbours", [i for i in range(25) if lit()[i] != before[i]] == [7, 11, 12, 13, 17], lit())
-now = lit(); tap("light4"); check("in a corner only two", [i for i in range(25) if lit()[i] != now[i]] == [3, 4, 9])
-part("newGame"); tap("newGame"); check("a new game counts from 0", game.property("moves") == 0)
-near = lambda i: [i] + [i - 1] * (i % 5 > 0) + [i + 1] * (i % 5 < 4) + [i - 5] * (i > 4) + [i + 5] * (i < 20)
-start, ways = lit(), None
-for first in range(32):                                        # the first row's taps decide all others
-    l, taps = start[:], [i for i in range(5) if first >> i & 1]
-    for i in taps:
-        for k in near(i): l[k] = not l[k]
-    for i in range(5, 25):
-        if l[i - 5]:
-            taps.append(i)
-            for k in near(i): l[k] = not l[k]
-    if not any(l): ways = taps; break
-check("every game can be won", ways is not None, start)
-for i in ways or []: tap("light%d" % i)
-look("game won"); check("and says so", game.property("won") and part("score").property("text") == "All off after %d taps." % len(ways or []))
-tap("back"); check("back from the game", part("carplayTile").isVisible())
-did("the game tells the unit nothing")
-check("YouTube is announced, not there yet", detail("videoTile") == "Coming soon" and not part("videoTile").isEnabled())
-for name in ("videoTile", "phoneTile"): tap(name); check(name + " cannot be tapped", part("carplayTile").isVisible()); did("and does nothing")
-
-# ---- the browser: what it tells Web.exe ----
-def typed(text):
-    for c in text: tap("space" if c == " " else "dot" if c == "." else "slash" if c == "/" else "key" + c)
+def asked(what, times):
+    """how often full view was asked for since the last time"""
+    check(what, len(full) == times, full); full.clear()
 
 
-def opened():
-    """the address in the commands since the last time, if they are: open with the height, the characters, go"""
-    c = [x for x in commands if x[0] != 18]; commands.clear()
-    ok = len(c) > 2 and c[0] == (10, 656) and c[-1] == (12, 0) and all(w == 11 for w, _ in c[1:-1])
-    return "".join(chr(v) for _, v in c[1:-1]) if ok else c
+says = lambda: part("says").property("text") if part("says").isVisible() else ""
+button = lambda: part("again").property("label") if part("again").isVisible() else ""
+wait = QTest.qWait
 
+tell(car=2, size=2); commands.clear()
+place(3); wait(150); asked("the unit is left to finish its move first", 0)
+wait(500); asked("opened with an iPhone connected: full view, without a tap", 1); did("and CarPlay already starts", (2, 1))
+tell(live=1); place(4); wait(700); wait(400); look("asking"); check("it says so, and there is no button", says() == "Opening CarPlay." and not button(), (says(), button()))
+did("it is not asked for twice")
+tell(live=2, pictureHeight=856); look("live"); check("the page makes room", not says() and not button() and not part("small").isVisible())
+tap("touch"); did("a finger on the picture is told", (3, 1)); asked("and is nothing else", 0)
+place(3); wait(1000); look("tile, live"); did("the home button: CarPlay goes on in the tile"); asked("and it stays there", 0)
+check("with nothing of the page over it", not says() and not button())
+tap("touch"); asked("a tap on the small picture leads to full view", 1); did("and is not passed on")
+place(4); place(3); wait(700); asked("and home again", 0)
+place(2); did("closing the tile ends it", (2, 0)); tell(live=0, pictureHeight=0)
+place(3); wait(600); asked("the next opening leads to full view again", 1); did("with CarPlay", (2, 1))
+place(4); tell(live=2, pictureHeight=480, size=1); look("live, small"); check("a small picture says how it gets large", part("small").isVisible())
+place(3); check("but not in the tile", not part("small").isVisible())
+place(4); tell(size=2, live=0, pictureHeight=0); wait(1100); look("given back"); check("the iPhone gave the screen back: a button, and nothing by itself", button() == "CarPlay" and not commands, (button(), commands))
+tap("again"); did("which opens it", (2, 1)); check("and goes", not button(), button())
+for live, why in ((-1, "not found"), (-2, "did not answer"), (-3, "sent no picture"), (-4, "no second video decoder")):
+    tell(live=live); wait(1000); look("ended %d" % live); check("why it ended: " + why, why in says() and button() == "Try again", (says(), button()))
+tell(size=0); tap("again"); did("a tap sets the size too, if it is not", (1, 1), (2, 1))
+place(3); wait(1100); look("tile, ended"); check("the same in the tile", button() == "Try again"); commands.clear(); full.clear()
 
-says_ = lambda: part("says").property("text") if part("says").isVisible() else ""
-commands.clear()
-tap("webTile"); look("browser, start"); check("the browser opens on its own page, and nothing is started", part("site0").isVisible() and not commands, commands)
-tap("addressLine"); look("browser, address"); check("the keyboard is there", part("board").isVisible() and not part("bar").isVisible())
-typed("bbc.co.uk/news"); check("what is typed is seen", part("address").property("text") == "bbc.co.uk/news", part("address").property("text"))
-typed("x"); tap("backspace"); commands.clear(); tap("enter"); check("an address is opened, safely", (o := opened()) == "https://bbc.co.uk/news", o)
-tell(webState=1); look("browser, starting"); check("it says that it starts", "Starting" in says_())
-tell(webState=2, webProgress=40, webUrl="https://bbc.co.uk/news", webTitle="Home - BBC News"); look("browser, loading"); tap("reload"); did("the round button stops it", (17, 3))
-tell(webState=3); look("browser, page"); check("the page has its name", part("address").property("text") == "Home - BBC News"); tap("reload"); did("or loads it again", (17, 2))
-at = lambda x, y: QPoint(10 + x, 56 + 100 + y)
-QTest.mouseClick(view, Qt.LeftButton, Qt.NoModifier, at(300, 200)); did("a tap goes to the page, counted from its corner", (13, 300 << 16 | 200), (15, 300 << 16 | 200))
-QTest.mousePress(view, Qt.LeftButton, Qt.NoModifier, at(300, 400)); QTest.mouseMove(view, at(300, 250)); QTest.mouseRelease(view, Qt.LeftButton, Qt.NoModifier, at(300, 250)); QTest.qWait(30)
-check("a swipe too", commands[0] == (13, 300 << 16 | 400) and (14, 300 << 16 | 250) in commands and commands[-1] == (15, 300 << 16 | 250), commands); commands.clear()
-for name, n in (("webBack", 0), ("webForward", 1), ("up", 4), ("down", 5)): tap(name); did(name, (17, n))
-tell(webTyping=1); look("browser, typing"); did("the page waits for text: the keyboard comes, and the page gets less room", (18, 380))
-typed("ab"); tap("shift"); tap("keyc"); tap("space"); tap("backspace"); did("keys go to the page", *[(16, ord(c)) for c in "abC \b"])
-tap("signs"); look("browser, signs"); tap("key@"); did("signs too", (16, 64)); tap("signs")
-tap("enter"); did("enter puts the keyboard away", (16, 13), (18, 656)); check("it is away", not part("board").isVisible()); tell(webTyping=0); commands.clear()
-tell(webState=-1); look("browser, failed"); check("a page that does not open says so", "did not open" in says_()); tap("reload"); did("and can be tried again", (17, 2))
-tell(webState=-2); look("browser, ended"); check("a browser that ends says so", "stopped" in says_()); tap("reload"); check("and is started again on the same page", (o := opened()) == "https://bbc.co.uk/news", o)
-tap("sites"); did("Sites ends the page", (10, 0)); tell(webState=0); check("and shows the start", part("site0").isVisible())
-for words, goes in (("volvo v90", "https://html.duckduckgo.com/html/?q=volvo%20v90"), ("volvo", "https://html.duckduckgo.com/html/?q=volvo")):
-    tap("addressLine"); typed(words); commands.clear(); tap("enter"); check("words are searched: " + words, (o := opened()) == goes, o); tap("sites")
-tap("home"); check("leaving the browser ends it", (10, 0) in commands and part("webTile").isVisible(), commands); commands.clear()
-tap("wikiTile"); check("a tile opens its site", (o := opened()) == "https://en.m.wikipedia.org/wiki/Main_Page", o)
-tell(webState=3); place(3); check("leaving full view ends it too", (10, 0) in commands, commands); place(4)
-tap("newsTile"); opened(); tell(live=2); check("CarPlay's picture has the place", not part("browser").isVisible() and (10, 0) in commands, commands); tell(live=0, webState=0, webUrl="", webTitle=""); commands.clear()
-
-tell(live=0, size=0)
-for car, says in ((-1, "out of reach"), (-2, "another CarPlay program")):
-    tell(car=car); look("car %d" % car); check(says, says in detail("carplayTile")); tap("carplayTile"); did("and nothing can be pressed")
-place(3); look("home, another car"); tell(car=2); look("home, iPhone")
-tell(live=2); check("the picture is only for full view", part("open").isVisible())
+tell(live=0, car=1, size=2); wait(1000); look("no iPhone"); check("no iPhone", says() == "Connect the iPhone." and not button(), (says(), button()))
+tell(car=2); wait(600); did("the iPhone comes: CarPlay by itself", (2, 1)); asked("in the tile, if that was open for long", 0)
+place(2); commands.clear(); tell(car=1); place(3); wait(600); did("opened without an iPhone: asked for all the same, it costs nothing", (2, 1)); asked("it stays on the home screen", 0)
+look("tile, no iPhone"); tell(car=2); wait(600); asked("until the iPhone is there", 1)
+commands.clear(); place(2); commands.clear(); place(3); place(2); wait(700); asked("closed at once: no full view", 0); did("and no CarPlay", (2, 0))
+place(4); tell(car=1, size=0); wait(1700); look("size left alone"); commands.clear(); tap("again"); did("after a bad start the size is set by a tap", (1, 1))
+for car, why in ((-1, "out of reach"), (-2, "another CarPlay program"), (-3, "Lysview is running"), (0, "Looking for")):
+    tell(car=car); look("car %d" % car); check(why, why in says() and not button(), (says(), button()))
+place(3); look("tile, Lysview"); 
 warnings = [w for w in warnings if "Injection of parameters" not in w]      # Qt 6 wants another way to write it, which Qt 5.1 does not know
 check("no warnings from the page", not warnings, warnings)
 sys.exit(1 if failed else 0)

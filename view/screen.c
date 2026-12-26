@@ -1,4 +1,4 @@
-/* screen.c - the iPhone's picture, two OpenGL ES 2 textures (brightness, and colour in pairs), or the browser's, one, drawn over Qt's own drawing.
+/* screen.c - the iPhone's picture, two OpenGL ES 2 textures (brightness, and colour in pairs), drawn over Qt's own drawing.
  *
  * It runs inside Qt's afterRendering signal, with Qt's context current, and leaves every setting as it was. The
  * functions are looked up in the library that the unit's Qt itself uses. None that takes a float is called: the
@@ -6,7 +6,7 @@
 #include "unit.h"
 
 enum {
-  TRIANGLE_STRIP = 5, UNSIGNED_BYTE = 0x1401, FLOAT = 0x1406, RGBA = 0x1908, LUMINANCE = 0x1909, LUMINANCE_ALPHA = 0x190A, TEXTURE_2D = 0x0DE1, LINEAR = 0x2601, CLAMP = 0x812F,
+  TRIANGLE_STRIP = 5, UNSIGNED_BYTE = 0x1401, FLOAT = 0x1406, LUMINANCE = 0x1909, LUMINANCE_ALPHA = 0x190A, TEXTURE_2D = 0x0DE1, LINEAR = 0x2601, CLAMP = 0x812F,
   MAG = 0x2800, MIN = 0x2801, WRAP_S = 0x2802, WRAP_T = 0x2803, BLEND = 0x0BE2, DEPTH = 0x0B71, SCISSOR = 0x0C11, CULL = 0x0B44,
   STENCIL = 0x0B90, VIEWPORT = 0x0BA2, PROGRAM = 0x8B8D, ARRAY_BUFFER = 0x8892, ARRAY_BINDING = 0x8894, TEXTURE0 = 0x84C0,
   ACTIVE = 0x84E0, TEX_BINDING = 0x8069, ATTRIB_ENABLED = 0x8622, FRAGMENT = 0x8B30, VERTEX = 0x8B31, COMPILED = 0x8B81, LINKED = 0x8B82,
@@ -32,10 +32,10 @@ enum {
 GL(X)
 #undef X
 
-static volatile int px, py, pw, ph, pweb;
+static volatile int px, py, pw, ph;
 static int state;                                      /* 0 not set up, 1 ready, -1 it cannot be done */
-static unsigned program, web_program, texture[3];
-static int tex_w, tex_h, web_w, web_h;
+static unsigned program, texture[2];
+static int tex_w, tex_h;
 volatile unsigned screen_drawn;
 
 int screen_start(void)
@@ -48,7 +48,7 @@ int screen_start(void)
   return 1;
 }
 
-void screen_place(int x, int y, int w, int h, int web) { pw = 0; px = x; py = y; ph = h; pweb = web; pw = w; }
+void screen_place(int x, int y, int w, int h) { pw = 0; px = x; py = y; ph = h; pw = w; }
 
 static const char vertex_text[] =
   "attribute highp vec2 p; varying highp vec2 v;"
@@ -59,10 +59,6 @@ static const char fragment_text[] =                    /* BT.601, 16 to 235 */
   "  mediump float l = (texture2D(y, v).r - 0.0627) * 1.1644; mediump vec2 d = texture2D(c, v).ra - 0.502;"
   "  gl_FragColor = vec4(l + 1.596 * d.y, l - 0.3918 * d.x - 0.813 * d.y, l + 2.0172 * d.x, 1.0);"
   "}";
-
-static const char web_fragment[] =                       /* its bytes are blue, green, red, nothing */
-  "uniform sampler2D y; varying highp vec2 v;"
-  "void main() { gl_FragColor = vec4(texture2D(y, v).bgr, 1.0); }";
 
 static unsigned shader(unsigned kind, const char *text)
 {
@@ -97,9 +93,8 @@ static unsigned make(const char *fragment)
 static int set_up(void)
 {
   if (!(program = make(fragment_text))) return -1;
-  web_program = make(web_fragment);
-  glGenTextures(3, texture);
-  for (int i = 0; i < 3; i++) {
+  glGenTextures(2, texture);
+  for (int i = 0; i < 2; i++) {
     glBindTexture(TEXTURE_2D, texture[i]);
     glTexParameteri(TEXTURE_2D, MIN, LINEAR);
     glTexParameteri(TEXTURE_2D, MAG, LINEAR);
@@ -119,9 +114,8 @@ void screen_draw(void)
   unsigned char on[5];
   const u8 *uv = 0;
   if (state < 0 || w <= 0 || h <= 0) return;
-  int web = pweb;
-  const u8 *luma = web ? (const u8 *)web_take(&cw, &ch, &fresh) : video_take(&uv, &cw, &ch, &fresh);
-  if (!luma || (web && (cw != w || ch != h))) return;      /* the page's place has just changed: its next picture fits */
+  const u8 *luma = video_take(&uv, &cw, &ch, &fresh);
+  if (!luma) return;
   u32 t = GetTickCount();
 
   glGetIntegerv(VIEWPORT, view);
@@ -138,33 +132,25 @@ void screen_draw(void)
 
   int first = !state;
   if (first) state = set_up();
-  if (state > 0 && (!web || web_program)) {
-    glUseProgram(web ? web_program : program);
+  if (state > 0) {
+    glUseProgram(program);
     glPixelStorei(ALIGNMENT, 4);
-    if (web) {
-      glBindTexture(TEXTURE_2D, texture[2]);
-      if (cw != web_w || ch != web_h) glTexImage2D(TEXTURE_2D, 0, RGBA, cw, ch, 0, RGBA, UNSIGNED_BYTE, luma);
-      else if (fresh) glTexSubImage2D(TEXTURE_2D, 0, 0, 0, cw, ch, RGBA, UNSIGNED_BYTE, luma);
-      web_w = cw; web_h = ch;
-      web_taken();
-    } else {
-      int news = cw != tex_w || ch != tex_h;
-      glActiveTexture(TEXTURE0 + 1);
-      glBindTexture(TEXTURE_2D, texture[1]);
-      if (news) glTexImage2D(TEXTURE_2D, 0, LUMINANCE_ALPHA, cw / 2, ch / 2, 0, LUMINANCE_ALPHA, UNSIGNED_BYTE, uv);
-      else if (fresh) glTexSubImage2D(TEXTURE_2D, 0, 0, 0, cw / 2, ch / 2, LUMINANCE_ALPHA, UNSIGNED_BYTE, uv);
-      glActiveTexture(TEXTURE0);
-      glBindTexture(TEXTURE_2D, texture[0]);
-      if (news) glTexImage2D(TEXTURE_2D, 0, LUMINANCE, cw, ch, 0, LUMINANCE, UNSIGNED_BYTE, luma);
-      else if (fresh) glTexSubImage2D(TEXTURE_2D, 0, 0, 0, cw, ch, LUMINANCE, UNSIGNED_BYTE, luma);
-      if (news) { tex_w = cw; tex_h = ch; LOG("[screen] textures of %dx%d, OpenGL error %u", cw, ch, glGetError()); }
-    }
+    int news = cw != tex_w || ch != tex_h;
+    glActiveTexture(TEXTURE0 + 1);
+    glBindTexture(TEXTURE_2D, texture[1]);
+    if (news) glTexImage2D(TEXTURE_2D, 0, LUMINANCE_ALPHA, cw / 2, ch / 2, 0, LUMINANCE_ALPHA, UNSIGNED_BYTE, uv);
+    else if (fresh) glTexSubImage2D(TEXTURE_2D, 0, 0, 0, cw / 2, ch / 2, LUMINANCE_ALPHA, UNSIGNED_BYTE, uv);
+    glActiveTexture(TEXTURE0);
+    glBindTexture(TEXTURE_2D, texture[0]);
+    if (news) glTexImage2D(TEXTURE_2D, 0, LUMINANCE, cw, ch, 0, LUMINANCE, UNSIGNED_BYTE, luma);
+    else if (fresh) glTexSubImage2D(TEXTURE_2D, 0, 0, 0, cw, ch, LUMINANCE, UNSIGNED_BYTE, luma);
+    if (news) { tex_w = cw; tex_h = ch; LOG("[screen] textures of %dx%d, OpenGL error %u", cw, ch, glGetError()); }
     glViewport(px, view[3] - py - h, w, h);            /* OpenGL counts from the bottom */
     glBindBuffer(ARRAY_BUFFER, 0);
     glEnableVertexAttribArray(0);
     glVertexAttribPointer(0, 2, FLOAT, 0, 0, corners);
     glDrawArrays(TRIANGLE_STRIP, 0, 4);
-    if (fresh && !web) { screen_drawn++; video_drawn(); }
+    if (fresh) { screen_drawn++; video_drawn(); }
     if (first) LOG("[screen] first picture drawn at %d,%d %dx%d, window %dx%d, OpenGL error %u", px, py, w, h, view[2], view[3], glGetError());
   }
 

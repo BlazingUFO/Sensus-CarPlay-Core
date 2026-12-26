@@ -1,15 +1,13 @@
-// Lysview - a button; strong: the one to press next.
+// CarPlay Full - the button. From Lysview.
 import QtQuick 2.0
 import "Theme.js" as T
 
 Rectangle {
     id: key
     property string label: ""
-    property bool strong: false
     signal tapped()
-    height: 92; radius: 18
-    opacity: enabled ? 1 : 0.4
-    color: strong ? (press.pressed ? T.primaryDown : T.primary) : (press.pressed ? T.line : T.card)
-    Text { anchors.centerIn: parent; text: key.label; color: key.strong ? T.onPrimary : T.text; font.pixelSize: 32 }
+    radius: 18
+    color: press.pressed ? T.primaryDown : T.primary
+    Text { anchors.centerIn: parent; text: key.label; color: T.onPrimary; font.pixelSize: 40 }
     MouseArea { id: press; anchors.fill: parent; onClicked: key.tapped() }
 }

@@ -1,7 +1,10 @@
-// Lysview - the dashboard with its tiles, a browser, a game, and the place for the iPhone's picture.
+// CarPlay Full - the page: how things stand, one button, and the place for the iPhone's picture. From Lysview, with all else taken out.
 //
 // The window covers all 768 x 1024 pixels, see-through; view/shell.cpp sets the properties below. 748 x 856 of it are the app's in
 // full view. view/screen.c draws the iPhone's picture over this page.
+//
+// Opening the app is all there is to do: with an iPhone connected it asks for full view by itself, once for each opening. After the home button
+// CarPlay goes on in small in the app's place on the home screen; a tap there leads back to full view.
 import QtQuick 2.0
 import "Theme.js" as T
 
@@ -14,44 +17,52 @@ Item {
     property int safeWidth: 0
     property int safeHeight: 0
     property int freeY: 0                         // on the home screen a banner of the unit covers what is above
-    property int layoutState: 0                   // 3: a place on the home screen, 4: full view
-    property int car: 0                           // the car's CarPlay program. -2: another one than we know, -1: out of reach, 0: not found yet, 1: there, 2: with an iPhone
+    property int layoutState: 0                   // 2: closed on the home screen, 3: open there, 4: full view
+    property int car: 0                           // the car's CarPlay program. -3: Lysview runs too, -2: another one than we know, -1: out of reach, 0: not found yet, 1: there, 2: with an iPhone
     property int size: 0                          // 0: the car's own, 1: full once the iPhone is unplugged, 2: full
     property int live: 0                          // 0: no, 1: the iPhone is asked, 2: its picture is there, below 0: why it ended
     property int pictureHeight: 0                 // of the iPhone's picture while it is on the screen
     signal fullScreenAsked()
-    signal command(int what, int value)           // 1: the full size, from the iPhone's next connection on; 2: show CarPlay, 0 ends it; 3: a finger comes down on it; 10 to 18: the browser (view/web.h)
-    property int webState: 0                      // the browser's, see Browser.qml
-    property int webProgress: 0
-    property int webTyping: 0
-    property string webUrl: ""
-    property string webTitle: ""
+    signal command(int what, int value)           // 1: the full size, from the iPhone's next connection on; 2: show CarPlay, 0 ends it; 3: a finger comes down on it
     property bool large: size === 1 || size === 2 // what is wanted
     property bool full: layoutState === 4
-    property bool showing: full && live === 2
-    property date now: new Date()
-    Timer { interval: 2000; repeat: true; triggeredOnStart: true; running: true; onTriggered: plane.now = new Date() }
+    property bool shown: layoutState === 3 || layoutState === 4      // not by way of `full`, which may be a moment behind
+    property bool showing: shown && live === 2
 
-    property string page: "home"                  // what full view shows: "home" the dashboard, "game", "web"
-    onPageChanged: if (page !== "web") browser.close()
-    onShowingChanged: if (showing) page = "home"
-    function go(site) { page = "web"; browser.open(site) }
-    onFullChanged: if (!full) { page = "home"; command(2, 0) }      // so the app always opens on its dashboard
+    // ---- by itself: CarPlay in the tile and in full view, and the way from one to the other ----
+    property bool fresh: true                     // not in full view since the app was opened
+    property bool opening: false                  // just opened: goes to full view as soon as an iPhone is there
+    onLayoutStateChanged: {
+        if (layoutState === 2) { fresh = true; opening = false }
+        else if (layoutState === 3) { if (fresh && !opening) { opening = true; patience.restart(); if (car === 2) goFull.restart() } }
+        else if (layoutState === 4) { fresh = false; opening = false }
+    }
+    onShownChanged: if (shown) goLive.restart(); else { goLive.stop(); command(2, 0) }
+    onCarChanged: {
+        if (car !== 2) return
+        if (opening) goFull.restart()
+        if (shown) goLive.restart()
+    }
+    Timer { id: patience; interval: 120000; onTriggered: plane.opening = false }      // an iPhone that comes much later does not take the screen
+    Timer { id: goFull; interval: 400; onTriggered: if (plane.opening && plane.layoutState === 3) plane.toFull() }      // the unit is still moving the tile
+    Timer { id: goLive; interval: 500; onTriggered: if (plane.shown && plane.live < 1) plane.show() }
+    Timer { id: asked; interval: 1000 }           // until the answer is here, there is no button to press
+    function toFull() { opening = false; fullScreenAsked() }
+    function show() { asked.restart(); command(2, 1) }
 
-    property string why: live === -1 ? "The car's CarPlay picture was not found." : live === -2 ? "The car's CarPlay program did not answer."
-                       : live === -3 ? "The iPhone sent no picture." : live === -4 ? "The car has no second video decoder free." : ""
-    property string carplay: {
+    property string says: {
+        if (car === -3) return "Lysview is running too, and only one of the two can. Uninstall it, then restart the screen."
         if (car === -2) return "This car has another CarPlay program. Nothing was changed."
         if (car === -1) return "The car's CarPlay program is out of reach. Nothing was changed."
-        if (live === 1) return "Asking the iPhone for its picture. Tap to stop."
-        if (live < 0) return why + " Tap to try once more."
         if (car === 0) return "Looking for the car's CarPlay program."
-        if (car === 1) return waiting ? "Connect the iPhone. CarPlay opens here by itself." : "Connect the iPhone, then tap here."
-        return size === 2 ? "The iPhone is connected. Tap to open."
-             : "Opens small for now. For full view, unplug the iPhone and connect it again."
+        if (car === 1) return "Connect the iPhone."
+        if (live === -1) return "The car's CarPlay picture was not found."
+        if (live === -2) return "The car's CarPlay program did not answer."
+        if (live === -3) return "The iPhone sent no picture."
+        if (live === -4) return "The car has no second video decoder free."
+        if (live === 1 || goLive.running || asked.running) return "Opening CarPlay."
+        return "The iPhone is connected."
     }
-    property bool waiting: false                  // CarPlay was tapped before the iPhone was there
-    onCarChanged: if (car !== 1) waiting = false
 
     Rectangle {
         id: box
@@ -62,109 +73,37 @@ Item {
         clip: true
         color: T.surface
 
-        Item {
-            anchors.fill: parent
+        Column {
             visible: !plane.showing
+            anchors.centerIn: parent
+            width: parent.width - 72
+            spacing: 32
+            Image { anchors.horizontalCenter: parent.horizontalCenter; width: 64; height: 64; source: "phone.png"; opacity: plane.car === 2 ? 1 : 0.5 }
             Text {
-                objectName: "clock"
-                x: 36; y: 18; visible: !plane.full
-                text: Qt.formatTime(plane.now, "hh:mm"); color: T.text; font.pixelSize: 64
+                objectName: "says"
+                width: parent.width; horizontalAlignment: Text.AlignHCenter
+                text: plane.says; color: T.text; font.pixelSize: 32; wrapMode: Text.WordWrap
             }
-            Text {
-                objectName: "heading"
-                x: 36; y: 28; visible: plane.full && plane.page !== "web"
-                text: plane.page === "game" ? "LIGHTS OFF" : "LYSVIEW"
-                color: T.text; font.pixelSize: 38; font.bold: true
-            }
-            Text {
-                objectName: "date"
-                x: 36; y: 74; visible: plane.full && plane.page !== "web"; color: T.text2; font.pixelSize: 24
-                text: Qt.formatTime(plane.now, "hh:mm") + "   " + Qt.formatDate(plane.now, "dddd d MMMM")
-            }
-            Item {
-                id: board
-                x: 36; y: 128; width: parent.width - 72; height: parent.height - y - 36
-                visible: plane.full && plane.page === "home"
-                property real one: (width - 48) / 4     // four columns, 16 apart
-                property real two: one * 2 + 16
-                Rectangle {                             // the big one
-                    objectName: "carplayTile"
-                    property string detail: plane.carplay
-                    signal tapped()
-                    width: board.two; height: 480; radius: 18; clip: true
-                    opacity: enabled ? 1 : 0.6
-                    enabled: plane.car > 0
-                    gradient: Gradient {
-                        GradientStop { position: 0; color: carplayPress.pressed ? T.line : "#060608" }
-                        GradientStop { position: 1; color: carplayPress.pressed ? T.line : T.card }
-                    }
-                    Image { width: parent.width; height: 130; y: parent.height - height - 14; source: "car.png" }
-                    Text { x: 24; y: 20; text: "CARPLAY\nFULL VIEW"; color: T.text; font.pixelSize: 38; font.bold: true; lineHeight: 0.9 }
-                    Text { x: 24; y: 116; width: parent.width - 44; text: parent.detail; color: T.text2; font.pixelSize: 22; wrapMode: Text.WordWrap }
-                    MouseArea { id: carplayPress; anchors.fill: parent; onClicked: parent.tapped() }
-                    onTapped: {
-                        if (plane.live === 1) { plane.command(2, 0); return }
-                        if (!plane.large) plane.command(1, 1)
-                        plane.waiting = plane.car === 1
-                        plane.command(2, 1)
-                    }
+            Key {                                  // only where it does not go on by itself
+                objectName: "again"
+                visible: plane.shown && !asked.running && !goLive.running && (plane.car === 2 ? plane.live < 1 : plane.car === 1 && !plane.large)
+                width: parent.width; height: 120
+                label: plane.car === 1 ? "Use the full size" : plane.live < 0 ? "Try again" : "CarPlay"
+                onTapped: {
+                    if (!plane.large) plane.command(1, 1)
+                    if (plane.car === 2) plane.show()
                 }
-                Tile { objectName: "newsTile"; x: board.two + 16; width: board.one; height: 232; name: "News"; picture: "news.png"; onTapped: plane.go("https://www.bbc.co.uk/news") }
-                Tile { objectName: "wikiTile"; x: board.two + board.one + 32; width: board.one; height: 232; name: "Wikipedia"; picture: "wiki.png"; onTapped: plane.go("https://en.m.wikipedia.org/wiki/Main_Page") }
-                Tile { objectName: "webTile"; x: board.two + 16; y: 248; width: board.two; height: 232; look: "primary"; name: "Browser"; detail: "The web"; picture: "web.png"; onTapped: plane.page = "web" }
-                Tile { objectName: "videoTile"; y: 496; width: board.one; height: 196; name: "YouTube"; detail: "Coming soon"; picture: "video.png"; enabled: false; opacity: 0.75 }
-                Tile { objectName: "gameTile"; x: board.one + 16; y: 496; width: board.one; height: 196; name: "Lights off"; picture: "game.png"; onTapped: plane.page = "game" }
-                Tile {                                  // only says how it stands
-                    objectName: "phoneTile"
-                    x: board.two + 16; y: 496; width: board.two; height: 196; still: true
-                    look: plane.car === 2 ? "light" : "card"; name: "iPhone"; picture: plane.car === 2 ? "phone_dark.png" : "phone.png"
-                    detail: plane.car === 2 ? "Connected" : "Not connected"
-                }
-            }
-            Text {
-                objectName: "score"
-                x: 36; y: 142; width: parent.width - 72; visible: plane.full && plane.page === "game"
-                color: T.text2; font.pixelSize: 24
-                text: game.won ? "All off after " + game.moves + " taps." : "A tap also turns the lights next to it. Taps: " + game.moves
-            }
-            Lights {
-                id: game
-                objectName: "game"
-                x: 36; y: 192; width: parent.width - 72; height: 500
-                visible: plane.full && plane.page === "game"
-            }
-            Browser {
-                id: browser
-                objectName: "browser"
-                anchors.fill: parent
-                visible: plane.full && plane.page === "web"
-                state_: plane.webState; progress: plane.webProgress; typing: plane.webTyping === 1; url: plane.webUrl; title: plane.webTitle
-                onCommand: plane.command(what, value)
-                onLeaveAsked: plane.page = "home"
-            }
-            Text {
-                x: 40; y: 122; width: parent.width - 80; visible: !plane.full
-                color: T.text2; font.pixelSize: 28; wrapMode: Text.WordWrap
-                text: plane.car === 2 ? "The iPhone is connected." : plane.car < 0 ? "This car's CarPlay cannot be used." : "Connect the iPhone for CarPlay."
-            }
-            Row {
-                id: keys
-                x: 36; spacing: 16
-                anchors.bottom: parent.bottom; anchors.bottomMargin: 36
-                Key { objectName: "back"; visible: plane.full && plane.page === "game"; width: (box.width - 72 - 16) / 2; label: "Dashboard"; onTapped: plane.page = "home" }
-                Key { objectName: "newGame"; visible: plane.full && plane.page === "game"; width: (box.width - 72 - 16) / 2; label: "New game"; strong: game.won; onTapped: game.begin() }
-                Key { objectName: "open"; visible: !plane.full; width: box.width - 72; label: "Open full view"; strong: true; onTapped: plane.fullScreenAsked() }
             }
         }
 
         Text {
-            objectName: "again"
+            objectName: "small"
             x: 40; width: parent.width - 80
             anchors.bottom: parent.bottom; anchors.bottomMargin: 36
-            visible: plane.showing && plane.large && plane.pictureHeight > 0 && plane.pictureHeight < 600
+            visible: plane.full && plane.showing && plane.pictureHeight > 0 && plane.pictureHeight < 600
             color: T.text2; font.pixelSize: 24; wrapMode: Text.WordWrap
-            text: "Unplug the iPhone and connect it again for the full size."
+            text: "For the full size, unplug the iPhone and connect it again. If it stays small, restart the screen without the iPhone."
         }
-        MouseArea { objectName: "touch"; anchors.fill: parent; enabled: plane.showing; onPressed: plane.command(3, 1) }
+        MouseArea { objectName: "touch"; anchors.fill: parent; enabled: plane.showing; onPressed: if (plane.full) plane.command(3, 1); onClicked: if (!plane.full) plane.toFull() }
     }
 }

@@ -6,7 +6,6 @@
  * Built with ihu/toolchain.py and no Qt headers, so the object that receives Qt signals has its
  * meta-object written out by hand below (what moc would generate for a class with a signal and seven slots). */
 #include "view.h"
-#include "web.h"
 
 /* ---- meta-object of ViewShell ------------------------------------------------ */
 
@@ -75,7 +74,7 @@ static void describe(QIVIBuiltInSystemUI *ui, bool collapsed)
 {
   void *text[3];
   if (!register_app) return;
-  put_text(&text[0], collapsed ? L"Lysview" : L"");
+  put_text(&text[0], collapsed ? L"CarPlay Full" : L"");
   put_text(&text[1], L"");
   put_text(&text[2], collapsed ? tile_picture : L"");
   register_app(ui, &text[0], &text[1], &text[2], 0, 0, 0, 0, 0);
@@ -96,8 +95,6 @@ bool shell_plain()
   LOG("[view] anti-aliasing: %s", plain ? "off" : "on, as nothing was drawn without it");
   return plain;
 }
-
-enum { WEB_TOP = 100 };                                  /* where the page begins in the app: below qml/Browser.qml's address line */
 
 /* ---- the handshake --------------------------------------------------------------- */
 
@@ -124,7 +121,6 @@ public:
 
   QObject *root() { return reinterpret_cast<QObject *>(view->rootObject()); }
   void set(const char *name, int v) { if (root()) root()->setProperty(name, QVariant(v)); }
-  void set_text(const char *name, const u16 *s) { if (root()) root()->setProperty(name, QVariant(QString::fromWCharArray(s, (int)ihu_wcslen((const wchar_t *)s)))); }
   /* The HMI is about to change this app's place, or the user has begun to swipe to another pane: say "go
    * ahead" and stay on the screen, as Volvo's own apps do. onDid says how it ended. */
   void onWill()
@@ -170,17 +166,10 @@ public:
   {
     if (!a || !a[1] || !a[2]) return;
     int what = *(int *)a[1], v = *(int *)a[2];
-    if (what < WEB_CHAR) LOG("[view] button %d, %d", what, v);      /* not what is typed */
+    LOG("[view] command %d, %d", what, v);
     if (what == 1) carplay_resize();
     else if (what == 2) carplay_show(v);
     else if (what == 3) carplay_press();
-    else if (what >= WEB_OPEN) {
-      if (what == WEB_OPEN && v != 0) web_height = v;
-      if (what == WEB_HEIGHT) web_height = v;
-      web_command_in(what, what == WEB_OPEN && v ? 1 : v);
-      if (what == WEB_OPEN) { web_open = v != 0; web_command_in(WEB_HEIGHT, web_height); }
-      if (what == WEB_OPEN || what == WEB_HEIGHT) show();
-    }
   }
 
   /* the QML is there: show the window if the unit already gave the app its place */
@@ -214,24 +203,31 @@ public:
     render(l.layoutState == 3 || l.layoutState == 4);    /* on the home screen, full screen */
   }
 
+  /* a banner of the unit covers what is above */
+  static int tile_top(const SystemUI_LayoutInfo &l) { return l.layoutState == 3 && l.secondaryY > l.y && l.secondaryY < l.y + l.height - 100 ? l.secondaryY : l.y; }
+
   void place(const SystemUI_LayoutInfo &l)
   {
-    int top = l.layoutState == 3 && l.secondaryY > l.y && l.secondaryY < l.y + l.height - 100 ? l.secondaryY : l.y;     /* a banner of the unit covers what is above */
+    int top = tile_top(l);
     set("safeX", l.x); set("safeY", l.y); set("safeWidth", l.width); set("safeHeight", l.height); set("freeY", top); set("layoutState", (int)l.layoutState);
     show();
   }
 
-  /* the phone's picture is only there in full view */
+  bool open() { return last.layoutState == 3 || last.layoutState == 4; }
+
+  /* the phone's picture: in its own size in full view, as large as fits into the tile on the home screen */
   void show()
   {
     bool full = last.layoutState == 4;
-    carplay_full(full);
-    shown = full && carplay_live == LIVE_YES ? carplay_w * 4096 + carplay_h : 0;
-    bool web = full && !shown && web_open && web_state >= WEB_LOADING;
-    web_shown = web;
-    if (shown) screen_place(carplay_x, carplay_y, carplay_w, carplay_h, 0);
-    else if (web) screen_place(last.x, last.y + WEB_TOP, WEB_W, web_height, 1);
-    else screen_place(0, 0, 0, 0, 0);
+    carplay_full(full ? ON_FULL : open() ? ON_TILE : ON_NOTHING);
+    shown = open() && carplay_live == LIVE_YES ? carplay_w * 4096 + carplay_h : 0;
+    if (shown && full) screen_place(carplay_x, carplay_y, carplay_w, carplay_h);
+    else if (shown) {
+      int top = tile_top(last), w = last.width, h = last.y + last.height - top;
+      if (w * carplay_h > h * carplay_w) w = (int)((unsigned)(h * carplay_w) / (unsigned)carplay_h); else h = (int)((unsigned)(w * carplay_h) / (unsigned)carplay_w);
+      screen_place(last.x + (last.width - w) / 2, top + (last.y + last.height - top - h) / 2, w, h);
+    }
+    else screen_place(0, 0, 0, 0);
     set("live", carplay_live); set("pictureHeight", shown ? carplay_h : 0);
     view->quickWindow()->update();
   }
@@ -254,20 +250,13 @@ protected:
   }
 
 private:
-  /* a hundred times a second: whether what is shown has changed, and the browser, which is another program. Five times a second: how things
-   * stand. The phone's pictures do not wait for this: see onPicture */
+  /* a hundred times a second: whether what is shown has changed. Five times a second: how things stand. The phone's
+   * pictures do not wait for this: see onPicture */
   void onBeat()
   {
-    if (shown != (last.layoutState == 4 && carplay_live == LIVE_YES ? carplay_w * 4096 + carplay_h : 0)) show();
+    if (shown != (open() && carplay_live == LIVE_YES ? carplay_w * 4096 + carplay_h : 0)) show();
     if (!video_came) onPicture();                      /* only where its signal could not be connected */
-    web_beat();
-    if (web_shown != (web_open && last.layoutState == 4 && !shown && web_state >= WEB_LOADING)) show();
-    if (web_shown && allowed && web_seen != web_picture()) { web_seen = web_picture(); view->quickWindow()->update(); }
     if (beats++ % 20) return;
-    set("webState", web_state); set("webProgress", web_progress()); set("webTyping", web_typing());
-    const u16 *url = 0, *title = 0;
-    unsigned text = web_text(&url, &title);
-    if (text != web_words && url) { web_words = text; set_text("webUrl", url); set_text("webTitle", title); }
     set("car", carplay_link); set("size", carplay_size); set("live", carplay_live);
   }
 
@@ -300,9 +289,6 @@ private:
   unsigned beats, seen;
   int coming = 0;                                      /* 1: the signal of a new picture is on its way to onPicture */
   int shown;                                           /* the size of the picture that is on the screen, 0: none */
-  bool web_open = false, web_shown = false;            /* the browser's page is open; its picture is on the screen */
-  int web_height = 0;
-  unsigned web_seen = 0, web_words = 0;
   SystemUI_LayoutInfo last;
 };
 

@@ -4,7 +4,7 @@
  * (the "ring"), from where the unit's player takes it, and hands touches on. The menu tells it with one call what is on the screen.
  * So nothing of that is done again here. This
  *   1. writes a larger picture size (the unit has 748 x 480) to where DiPO.exe takes it from when an iPhone connects,
- *   2. makes the menu's call "CarPlay is on the screen" while Lysview is in full view, so that the phone sends its picture,
+ *   2. makes the menu's call "CarPlay is on the screen" while the app is on the screen, so that the phone sends its picture,
  *   3. reads along in the ring, gives the pictures to a decoder of our own (video.c), and keeps large ones from the unit's player, and
  *   4. tells DiPO.exe where the picture is, and which finger is meant for it.
  * Everything is in memory: when the unit restarts, it is as it was. No file or setting of the unit is changed.
@@ -55,6 +55,7 @@ static int poke_word(u32 at, u32 v) { return poke(at, &v, 4); }
 
 typedef struct { DWORD size, usage, id, heap, module, threads, parent; LONG priority; DWORD flags; wchar_t exe[260]; DWORD base, key; } process_entry;
 
+static int rival;                                      /* Lysview runs: it writes the same places */
 /* which programs run: gives DiPO.exe's number, and tells the log who has come and gone */
 static u32 programs(void)
 {
@@ -63,7 +64,7 @@ static u32 programs(void)
   static process_entry p;
   static struct { u32 id; int there; wchar_t exe[32]; } have[96];
   static int n, before;
-  static const wchar_t name[] = L"dipo.exe";
+  static const wchar_t name[] = L"dipo.exe", other[] = L"lysview.exe";
   u32 id = 0;
   int i;
   if (!snapshot) {
@@ -76,10 +77,13 @@ static u32 programs(void)
   HANDLE h = snapshot(2 | 0x40000000, 0);              /* programs, without their heaps */
   if (h == INVALID_HANDLE_VALUE) return 0;
   for (i = 0; i < n; i++) have[i].there = 0;
+  rival = 0;
   p.size = sizeof p;
   for (int ok = first(h, &p); ok; ok = next(h, &p)) {
     for (i = 0; name[i] && (p.exe[i] | 32) == (name[i] | 32); i++) ;
     if (!name[i] && !p.exe[i]) id = p.id;
+    for (i = 0; other[i] && (p.exe[i] | 32) == (other[i] | 32); i++) ;
+    if (!other[i] && !p.exe[i]) rival = 1;
     for (i = 0; i < n && have[i].id != p.id; i++) ;
     if (i == 96) continue;
     if (i == n) {
@@ -550,7 +554,8 @@ static DWORD worker(void *unused)
       if (!ready) {
         if (searched && now - searched < 2000) continue;
         searched = now | 1;
-        if (carplay_link < 0 || !(dipo_id = programs())) continue;
+        if ((carplay_link < 0 && carplay_link != LINK_RIVAL) || !(dipo_id = programs())) continue;
+        if (rival) { if (carplay_link != LINK_RIVAL) LOG("[car] Lysview runs too: nothing is changed"); carplay_link = LINK_RIVAL; continue; }
         dipo = open_process(0, 0, dipo_id);
         if (!dipo) dipo = open_process(0x1F0FFF, 0, dipo_id);
         LOG("[car] DiPO.exe is process %x, handle %x, error %u", dipo_id, (u32)dipo, dipo ? 0 : GetLastError());
@@ -577,14 +582,14 @@ static DWORD worker(void *unused)
       if (!open_ring()) { wanted = 0; end_live(LIVE_NO_RING); continue; }
       state = 1;
     }
-    if (!go || carplay_link != LINK_PHONE) { LOG("[car] %s", !wanted ? "stopped" : !full ? "not in full view any more" : "the iPhone is gone"); state = 0; end_live(LIVE_NO); continue; }
+    if (!go || carplay_link != LINK_PHONE) { LOG("[car] %s", !wanted ? "stopped" : !full ? "not on the screen any more" : "the iPhone is gone"); state = 0; end_live(LIVE_NO); continue; }
 
     if (taken && is.status != said) {                  /* the menu shows something else: a call, the camera, a message. It has taken the screen back itself */
       LOG("[car] the menu now says %u, it said %u", is.status, said);
       taken = 0; tries = 0; changed = now;
     }
     /* if the menu said "CarPlay" last and this page is there all the same for three seconds, that is out of date */
-    if (!taken && (is.status == SAID_MEDIA || is.status == SAID_OTHER ? now - changed > 500 : is.status == SAID_CARPLAY && now - changed > 3000)) {
+    if (!taken && (is.status == SAID_MEDIA || is.status == SAID_OTHER ? now - changed > 500 : is.status == SAID_CARPLAY && full == ON_FULL && now - changed > 3000)) {
       if (tries++ >= 3 || !take()) { LOGE("[car] given up after %u tries", tries); int how = tries > 3 ? LIVE_NO_PICTURE : LIVE_NO_ANSWER; wanted = 0; state = 0; end_live(how); continue; }
       since = decoded_at = GetTickCount(); decoded = video_pictures; need_key = 1; lost = 0; given = count.pictures;
       continue;
@@ -654,6 +659,7 @@ static DWORD fingers(void *unused)
     int n = 0, i, from = -1;
     if (carplay_live == LIVE_YES && !tried++) name_finger = finger_call();
     if (carplay_live != LIVE_YES || !name_finger) { waits = 0; done = presses; continue; }
+    if (full != ON_FULL) { waits = 0; done = presses; before = now | 1; continue; }      /* in the tile a tap is for the page, and stays so in full view */
     int pressed = done != presses;
     thread = word(is.input + 8);
     if (thread && peek(thread + 0x100, k, 16) && !k[0]) {

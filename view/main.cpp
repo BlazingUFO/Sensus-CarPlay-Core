@@ -1,11 +1,10 @@
-/* main.cpp - Lysview's page (Lysview.exe), started by QtArbiter when the tile is opened.
+/* main.cpp - the program (CarPlayFull.exe), started by QtArbiter when the tile is opened.
  *
  * It registers with the unit under the ID on its command line (args.h), shows qml\main.qml with the unit's own Qt 5.1, answers
  * the HMI (shell.cpp) and gets the phone's picture from the unit's own CarPlay programs (carplay.c).
  * The start-up is SPAppstore's, which runs on a car. */
 #include "view.h"
 #include "args.h"
-#include "web.h"
 
 void operator delete(void *) noexcept {}                 /* nothing here is ever freed */
 void operator delete(void *, unsigned int) noexcept {}
@@ -22,7 +21,7 @@ extern "C" int ihu_main(void)
   wchar_t dir[260], path[320], qdir[300];
   int n = (int)GetModuleFileNameW(0, dir, 260);
   while (n > 0 && dir[n - 1] != L'\\') n--;
-  dir[n] = 0;                                              /* ...0x000000B9/app/ */
+  dir[n] = 0;                                              /* ...0x000000DB/app/ */
   int b = n - 1;
   while (b > 0 && dir[b - 1] != L'\\') b--;
   for (int i = 0; i < b; i++) g_base[i] = dir[i];
@@ -32,7 +31,7 @@ extern "C" int ihu_main(void)
   g_data = data;
   log_start();
   args_get(&args);
-  LOG("[view] Lysview " APP_VERSION " in %S, %d arguments: %S; ihu_main at %x", dir, args.argc - 1, ihu_cmdline ? ihu_cmdline : L"(none)", (unsigned)ihu_main);
+  LOG("[view] CarPlay Full " APP_VERSION " in %S, %d arguments: %S; ihu_main at %x", dir, args.argc - 1, ihu_cmdline ? ihu_cmdline : L"(none)", (unsigned)ihu_main);
   log_run();
 
   wsprintfW(qdir, L"%sqml", dir);
@@ -61,7 +60,6 @@ extern "C" int ihu_main(void)
   LOG("[view] entering the event loop");
   int rc = QGuiApplication::exec();
   carplay_end();
-  web_command_in(WEB_OPEN, 0);
   LOG("[view] exit %d", rc);
   Sleep(400);
   return rc;

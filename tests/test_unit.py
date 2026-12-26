@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Runs Lysview.exe, the very file for the unit, in an ARM emulator.
+"""Runs CarPlayFull.exe, the very file for the unit, in an ARM emulator.
 
   python build.py && python tests/test_unit.py [story] [-v]        needs: pip install "unicorn>=2"
 
@@ -14,7 +14,7 @@ import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
 
-STORIES = ["show", "small", "menu", "jam", "silent", "nothing", "gone", "stale", "other", "closed", "refused", "back", "busy", "leave", "own", "faster", "clock", "swipes", "broken", "early", "again", "web", "nosite"]
+STORIES = ["show", "small", "menu", "jam", "silent", "nothing", "gone", "stale", "other", "closed", "refused", "back", "busy", "leave", "own", "faster", "clock", "swipes", "broken", "early", "again", "tile", "rival"]
 if len(sys.argv) < 2 or sys.argv[1] not in STORIES:
     with ThreadPoolExecutor(min(len(STORIES), os.cpu_count() or 1)) as pool:       # each story is a program of its own
         done = list(pool.map(lambda s: subprocess.run([sys.executable, __file__, s] + sys.argv[1:], text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT), STORIES))
@@ -28,8 +28,8 @@ STORY, VERBOSE = sys.argv[1], "-v" in sys.argv
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PKG = os.path.join(ROOT, "build", "pkg")
 UNIT = os.path.join(ROOT, "build", "test", STORY)
-HOME = "\\HDD3\\Qt\\0x000000B9\\"
-EXE = "Lysview.exe"
+HOME = "\\HDD3\\Qt\\0x000000DB\\"
+EXE = "CarPlayFull.exe"
 STUBS, HEAP, HEAP_SIZE, STACKS, STACK, BACK, SHARED = 0x70000000, 0x20000000, 0x08000000, 0x60000000, 0x100000, 0x700FFF00, 0x58000000
 R = [UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3]
 NEVER = float("inf")
@@ -181,24 +181,7 @@ props, links, timers, drawn, updates, tiles = {}, {}, {}, {}, 0, []
 came, out_at, late, rows = 0, None, [], []                                   # signals on their way to the window's thread; when a picture was decoded; how long each took to be drawn
 layout = (0, 0, 0, 0, 0, 0, 0)
 running, free_mb = ["nk.exe", "QtArbiter.exe", "DiPO.exe", EXE], 2000
-MAY_WRITE = re.compile(r"\\HDD3\\Qt\\0x000000B9\\data|^\\UH\d\\Lysview-logs\\view-\d+\.log$", re.I)
-
-
-class Browser:
-    """Web.exe's side of the shared memory (view/web.h). test_web.py runs the real one"""
-    SIZE, COMMANDS, STATE, URL, TITLE, LINES, PIXELS = 22772 + 2 * 4 * 748 * 760, 284, 2348, 2364, 3164, 3572, 22772
-    at, starts, killed, gone, handle, framework, listener = 0, [], 0, set(), 0, [], 0
-
-    def got():
-        """the commands that have come"""
-        b, put = Browser.at, u32(Browser.at + 276)
-        c = [struct.unpack("<2i", uc.mem_read(b + 284 + 8 * (i % 256), 8)) for i in range(u32(b + 280), put)]
-        w32(b + 280, put)
-        return c
-
-    def draw(h, colour):
-        b, n = Browser.at, u32(Browser.at + 2332) + 1
-        uc.mem_write(b + Browser.PIXELS + (n & 1) * 4 * 748 * 760, struct.pack("<I", colour) * 748 * h); w32(b + 2340 + 4 * (n & 1), h); w32(b + 2332, n)
+MAY_WRITE = re.compile(r"\\HDD3\\Qt\\0x000000DB\\data|^\\UH\d\\CarPlay-logs\\view-\d+\.log$", re.I)
 
 
 class Decoder:
@@ -257,11 +240,6 @@ def on_call(_uc, at, _size, _):
         if files[arg(0)] == "event DIPOQUEUEEVENT": events[arg(0)] = False; Car.signal()
         if files[arg(0)] == "event UI_FUNCDB_SERVER_FUNCWAIT_07": Car.signalled = True
         if files[arg(0)] == "event EVHANDLER_EVNAME_7": Car.woken = True
-    elif n == "CreateProcessW":
-        assert wstr(arg(0)) == HOME + "app\\Web.exe"; h = handle("browser"); Browser.starts.append(int(wstr(arg(1)))); Browser.handle = h; w32(arg(9), h, handle("thread"), 1, 2); r = 1
-    elif n == "TerminateProcess": assert files[arg(0)] == "browser"; Browser.killed += 1; Browser.gone.add(arg(0)); r = 1
-    elif n == "GetExitCodeProcess": w32(arg(1), 0xC0000005); r = 1
-    elif n == "WaitForSingleObject" and files[arg(0)] == "browser": assert arg(1) == 0; r = 0 if arg(0) in Browser.gone else 258
     elif n == "WaitForSingleObject":
         e, ms = arg(0), arg(1)
         if files[e] == "mutex UI_FUNCDB_QUEUE_SYNC_FUNCTION_07" and Car.locked:
@@ -279,10 +257,6 @@ def on_call(_uc, at, _size, _):
     elif n == "SetLastError": last_error = arg(0)
     elif n == "GetDiskFreeSpaceExW": uc.mem_write(arg(1), struct.pack("<Q", free_mb << 20)); r = 1
     elif n == "GetModuleFileNameW": wput(arg(1), HOME + "app\\" + EXE); r = len(HOME) + 4 + len(EXE)
-    elif n == "CreateFileMappingW" and wstr(arg(5)) == "LysviewWeb":
-        assert arg(4) == Browser.SIZE, arg(4)
-        if not Browser.at: Browser.at = 0x50000000; uc.mem_map(Browser.at, 0x500000); Car.shared["LysviewWeb"] = Browser.at
-        r = handle("LysviewWeb")
     elif n == "CreateFileMappingW": r = handle(wstr(arg(5))); last_error = 183 if files[r] in Car.shared else 0
     elif n == "MapViewOfFile": r = Car.shared[files[arg(0)]]
     elif n == "UnmapViewOfFile": assert arg(0) in Car.shared.values(); r = 1
@@ -385,11 +359,7 @@ def on_call(_uc, at, _size, _):
     elif n == "??0QVariant@@QAA@ABVQString@@@Z": w32(arg(0), u32(arg(1))); r = arg(0)
     # the unit's network framework
     elif n.startswith("?GetInstance@QVICIF"): r = 0x7000F100
-    elif n.startswith("?SetOnEventCallback@"): Browser.framework.append("on"); Browser.listener = arg(1); r = int(STORY != "nosite")
-    elif n.startswith("?SetOffEventCallback@"): Browser.framework.append("off"); r = 1
-    elif n.startswith("?RequestStreamConnection@"): assert (arg(2), arg(3)) == (1, 0); Browser.framework.append(cstr(u32(arg(1)))[:u32(arg(1) + 4)]); r = 1
-    elif n.startswith("?RequestStreamControl@"): Browser.framework.append(arg(1)); r = 1
-    elif n.startswith("?setProperty"): props[cstr(arg(1))] = wstr(u32(arg(2))) if cstr(arg(1)) in ("webUrl", "webTitle") else i32(arg(2)); r = 1
+    elif n.startswith("?setProperty"): props[cstr(arg(1))] = i32(arg(2)); r = 1
     elif n.startswith("?rootObject"): r = 0x7000F000
     elif n.startswith("?connect@"): links[cstr(arg(2))[1:]] = (arg(3), cstr(arg(4))[1:], arg(5)); w32(arg(0), 1); r = arg(0)
     elif n.startswith("?startTimer"): timers[len(timers) + 1] = [arg(1), now + arg(1), arg(0)]; r = len(timers)
@@ -695,7 +665,7 @@ def start(before=lambda: None):
     os.makedirs(real("\\HDD7\\Qt"));
     for old in ("SD2#APL#DiPO.exe", "programs.txt", "copy-0001.log"): put(HOME + "data\\out\\" + old, b"old")
     layout = (8, 320, 748, 576, 8, 499, 3)
-    cmd = alloc(256); wput(cmd, '0x00000004 0x000000B9 "" "" 0:3:1:0:0x0a:2')
+    cmd = alloc(256); wput(cmd, '0x00000004 0x000000DB "" "" 0:3:1:0:0x0a:2')
     Car.begin(); before()
     gui = Thread(base + entry, (1, 0, cmd), "first thread")
     check(EXE + " starts", run(gui) == "exec")
@@ -742,12 +712,12 @@ def show():
     Car.touch(5, *way); advance(25); press(3, 1); advance(600)
     check("a swipe of the same finger, from its very start, and nothing of the tap", Car.touches == [(int(i < 39), x - 10, y - 56) for i, (x, y) in enumerate(way)], Car.touches)
     Car.touches.clear(); press(3, 1); advance(1000); check("a press that the unit does not have does nothing", not Car.touches and len(Car.fingers) == 2)
-    place(3); advance(1500)
-    check("away from full view the car takes the screen back, and the phone stops", Car.says == [3, 6] and Car.get(Car.SCREEN + 0x1C) == 0 and not Car.stream and Car.get(0xC2ADC) == 6, Car.says)
+    place(2); advance(1500)
+    check("closed, the car takes the screen back, and the phone stops", Car.says == [3, 6] and Car.get(Car.SCREEN + 0x1C) == 0 and not Car.stream and Car.get(0xC2ADC) == 6, Car.says)
     check("the touches' place is as before", struct.unpack_from("<4I", Car.mem, Car.INPUT + 0xC) == (10, 424, 748, 480) and Decoder.freed == 1 and props["live"] == 0)
     place(4); check("back in full view it goes on by itself", until(lambda: props["live"] == 2, 5000) and Car.says == [3, 6, 3])
     os.makedirs(real("\\UH1")); place(3); advance(7000); advance(4000); check("nothing is written to a stick", not os.listdir(real("\\UH1")))
-    os.makedirs(real("\\UH2\\Lysview-logs")); put("\\UH2\\Lysview-logs\\view-0001.log", b"old" * 99999); advance(25000); check("but to one with the folder for it: this log, once, with the speed", (t := open(real("\\UH2\\Lysview-logs\\view-0001.log"), encoding="latin-1", newline="").read()) and len(t) > 2000 and the_log().startswith(t) and "large pieces" in t and re.search(r"\[delay\] a picture is decoded \d ms after it came \(at most \d+\), and drawn after \d ms", t) and re.search(r"\[speed\] a second: (59|60) came, (59|60) decoded, (59|60) drawn", t), t[-600:])
+    os.makedirs(real("\\UH2\\CarPlay-logs")); put("\\UH2\\CarPlay-logs\\view-0001.log", b"old" * 99999); advance(25000); check("but to one with the folder for it: this log, once, with the speed", (t := open(real("\\UH2\\CarPlay-logs\\view-0001.log"), encoding="latin-1", newline="").read()) and len(t) > 2000 and the_log().startswith(t) and "large pieces" in t and re.search(r"\[delay\] a picture is decoded \d ms after it came \(at most \d+\), and drawn after \d ms", t) and re.search(r"\[speed\] a second: (59|60) came, (59|60) decoded, (59|60) drawn", t), t[-600:])
     check("DiPO.exe is called with both signals, and let go at once", not Car.waits and max(int(x) for x in re.findall(r"(?:done|taken in) after (\d+) ms", the_log())) < 20, re.findall(r".* after \d+ ms", the_log()))
     Car.unplug(); advance(600)
     check("the player was let go", Car.player == "none")
@@ -909,45 +879,33 @@ def early():
 
 
 def again():
-    put(HOME + "data\\full-try"); put(HOME + "data\\plain-try"); [put(HOME + "data\\out\\view-000%d.log" % i, b"run %d" % i) for i in (1, 4, 5)]; os.makedirs(real("\\UH3\\Lysview-logs")); start(); advance(1000)
+    put(HOME + "data\\full-try"); put(HOME + "data\\plain-try"); [put(HOME + "data\\out\\view-000%d.log" % i, b"run %d" % i) for i in (1, 4, 5)]; os.makedirs(real("\\UH3\\CarPlay-logs")); start(); advance(1000)
     check("the unit went down within a minute of the last start: the size is left alone", not Car.written and props["size"] == 0, Car.written)
     check("nothing was drawn without anti-aliasing at the last start: it is on, and stays so", props.get("samples") == 8 and os.path.exists(real(HOME + "data\\plain-try")), props)
     check("but only this once", not os.path.exists(real(HOME + "data\\full-try")))
     press(1, 1); advance(600); check("and a tap sets it", picture_size() == Car.OURS)
-    advance(12000); to = real("\\UH3\\Lysview-logs"); check("the logs that are kept go to the stick, the older ones too", sorted(os.listdir(to)) == ["view-000%d.log" % i for i in (4, 5, 6)] and open(to + "/view-0005.log").read() == "run 5", os.listdir(to))
+    advance(12000); to = real("\\UH3\\CarPlay-logs"); check("the logs that are kept go to the stick, the older ones too", sorted(os.listdir(to)) == ["view-000%d.log" % i for i in (4, 5, 6)] and open(to + "/view-0005.log").read() == "run 5", os.listdir(to))
 
 
-def web():
-    B = Browser
-    start(); place(4); advance(300)
-    check("nothing of the browser is touched before it is wanted", not B.at and not B.framework and not any("QVICIF" in n for n in names))
-    press(10, 656); [press(11, ord(c)) for c in "https://bbc.co.uk"]; press(12, 0)
-    check("Web.exe is started once, with the number that is in the memory", len(B.starts) == 1 and u32(B.at) == B.starts[0] > 0, B.starts)
-    check("the address waits for it", B.got() == [(18, 656), (18, 656)] + [(11, ord(c)) for c in "https://bbc.co.uk"] + [(12, 0)])
-    advance(300); check("the page says that it starts", props["webState"] == 1, props)
-    beat = u32(B.at + 4); uc.mem_write(B.at + 20, b"bbc.co.uk\0"); w32(B.at + 8, 1); advance(300)
-    check("a site is registered with the unit as a car wants it", B.framework == ["on", "https://bbc.co.uk:443/", 0] and u32(B.at + 12) == 0 and u32(B.at + 4) > beat, B.framework)
-    advance(2200); check("no word for two seconds is a yes", (u32(B.at + 12), u32(B.at + 16)) == (1, 1))
-    uc.mem_write(B.at + 20, b"example.org\0"); w32(B.at + 8, 2); advance(100); call(u32(u32(B.listener) + 8), B.listener, 5, 0, 0); advance(100)
-    check("the next site: the first is given back, and a no is a no", B.framework[3:8] == [1, "off", "on", "https://example.org:443/", 0] and (u32(B.at + 12), u32(B.at + 16)) == (2, 0), B.framework)
-    w32(B.at + B.STATE, 3, 100, 1); wput(B.at + B.URL, "https://bbc.co.uk/"); wput(B.at + B.TITLE, "Home"); w32(B.at + 2360, 1); advance(300)
-    check("the page hears how things stand", now_is("webState", "webTyping", "webUrl", "webTitle") == (3, 1, "https://bbc.co.uk/", "Home"), props)
-    drawn.clear(); B.draw(656, 0xFF112233); advance(60)
-    check("the picture is drawn below the address line, blue first", drawn.get("at") == place_of(10, 156, 748, 656) and drawn[0x1908][:2] == (748, 656) and drawn[0x1908][2][:4] == b"\x33\x22\x11\xff", drawn)
-    check("and the browser is told, so that it makes the next", u32(B.at + 2336) == 1)
-    drawn.clear(); press(18, 380); advance(60); check("while the keyboard comes up, the old picture is not drawn over it", "at" not in drawn)
-    B.draw(380, 0xFF445566); advance(60); check("then the smaller one is", drawn.get("at") == place_of(10, 156, 748, 380), drawn)
-    uc.mem_write(B.at + B.LINES, b"hello from the browser\0"); w32(B.at + 3564, 1); advance(300); check("what it says is in the log, and no address is", "hello from the browser" in the_log() and "bbc" not in the_log() and "example" not in the_log())
-    press(10, 0); advance(100); check("leaving ends it", u32(B.at) == 0 and B.framework[-1] == "off" and not B.killed); B.gone.add(B.handle); advance(5000); check("without force", not B.killed)
-    press(10, 656); advance(100); check("another one gets another number", len(B.starts) == 2 and B.starts[1] > B.starts[0]); press(10, 0); advance(5000); check("one that does not end is ended", B.killed == 1)
-    press(10, 656); advance(300); B.gone.add(B.handle); advance(300); check("one that crashes is said, and the rest goes on", props["webState"] == -2 and "ended by itself" in the_log())
-    press(10, 656); advance(300); check("and can be started again", props["webState"] == 1)
-    Car.connect(); advance(1200); w32(B.at + B.STATE, 3); B.draw(656, 0); drawn.clear(); press(2, 1); check("CarPlay still opens over it", until(lambda: props.get("live") == 2, 6000), props)
+def tile():
+    connected(); live(); advance(1000); place(3); drawn.pop("at", None); n = len(Decoder.given); advance(3000)
+    check("on the home screen it goes on, in small: all of it, in the middle of the app's place", drawn.get("at") == place_of(8 + (748 - 346) // 2, 499, 346, 397) and now_is("live", "pictureHeight") == (2, 856), (drawn.get("at"), props))
+    check("without a new beginning", Car.says == [3] and len(Decoder.given) > n + 150 and Decoder.freed == 0, (Car.says, len(Decoder.given) - n))
+    fingers = len(Car.fingers); Car.touch(1, (300, 600), (300, 600)); advance(3); press(3, 1); advance(300)
+    Car.touch(1, *[(300, 520 + 8 * i) for i in range(40)]); advance(500)
+    check("no touch there is passed on", len(Car.fingers) == fingers and not Car.touches, Car.touches)
+    place(4); advance(600); check("nor in full view later", len(Car.fingers) == fingers, Car.touches)
+    check("full view has the full size, and touches", drawn["at"] == place_of(10, 56, 748, 856) and tap() and Car.says == [3], (drawn["at"], Car.says))
+    Car.menu(0); place(3); advance(2000); Car.menu(6); check("after the reversing camera it comes back in the tile too", until(lambda: Car.says == [3, 3], 5000), Car.says)
+    place(2); advance(1500); check("closed, the car has its screen back", props["live"] == 0 and Car.says[-1] == 6 and Decoder.freed == 1, Car.says)
+    place(3); advance(1500); Car.menu(3); advance(600); place(3); n = len(Car.says); advance(6000)
+    check("in the tile nothing is said against the unit's own CarPlay view", len(Car.says) == n, Car.says[n:])
 
 
-def nosite():
-    start(); place(4); press(10, 656); uc.mem_write(Browser.at + 20, b"a.org\0"); w32(Browser.at + 8, 1); advance(300)
-    check("the framework is in use: the browser is told, and may try without", (u32(Browser.at + 12), u32(Browser.at + 16)) == (1, 0))
+def rival():
+    running.append("Lysview.exe"); start(); place(4); press(1, 1); press(2, 1); advance(3000)
+    check("next to Lysview nothing is touched", now_is("car", "size", "live") == (-3, 0, 0) and not Car.written and not Car.says, (props, Car.written))
+    running.remove("Lysview.exe"); check("once it is gone, all is as ever", until(lambda: props["car"] == 1 and picture_size() == Car.OURS, 6000), props)
 
 
 def other():
@@ -972,5 +930,5 @@ broken = [hex(a) for a, n in sizes.items() if bytes(uc.mem_read(a + n, 16)) != b
 check("no write behind a block of memory", not broken, broken)
 errors = [x for x in the_log().splitlines() if "ERROR" in x or " there is no " in x]
 if VERBOSE: print(the_log())
-check("no errors in the log but those expected", STORY in ("web", "broken", "silent", "busy", "nothing", "gone", "stale", "other", "closed", "refused") or not errors, errors)
+check("no errors in the log but those expected", STORY in ("broken", "silent", "busy", "nothing", "gone", "stale", "other", "closed", "refused") or not errors, errors)
 sys.exit(1 if fails else 0)

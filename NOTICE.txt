@@ -1,4 +1,5 @@
-Lysview | Personal, noncommercial project
+CarPlay Full | Personal, noncommercial project
+A changed copy of Lysview (https://github.com/Lystic317/lysviewv2.0), cut down to CarPlay in full view. Changed by nis057489 in December 2026.
 Experimental. Not affiliated with Volvo or Apple.
 
 Copyright (C) 2026 Zephyre195
@@ -13,7 +14,3 @@ Credit to sls13n for Sensus Qt interface research (MIT).
 OpenIHU also showed that CarPlay can fill a Sensus screen, and what size in millimetres it needs.
 
 No vehicle software, CarPlay implementation or Qt libraries are included.
-
-ca.pem is Mozilla's list of certificate authorities, as the Python package certifi has it: Mozilla Public License 2.0, https://mozilla.org/MPL/2.0/.
-How a site is registered with the unit was found by aaayd for SPAppstore.
-JPEG pictures are decoded by stb_image by Sean Barrett and others (public domain, https://github.com/nothings/stb).

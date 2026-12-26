@@ -86,14 +86,14 @@ static DWORD log_thread(void *unused)
   return 0;
 }
 
-/* The logs, also to a USB stick on which somebody has made the folder "Lysview-logs": nothing goes to any other stick. A thread of its own,
+/* The logs, also to a USB stick on which somebody has made the folder "CarPlay-logs": nothing goes to any other stick. A thread of its own,
  * as a stick may be slow. Of this run's log only what is new is added; `whole`: the file is written anew. */
 static void to_stick(const wchar_t *stick, const wchar_t *from, int whole)
 {
   static BYTE piece[16384];
   wchar_t path[340];
   DWORD n, put;
-  wsprintfW(path, L"\\%s\\Lysview-logs\\%s", stick, from + ihu_wcslen(g_out) + 1);
+  wsprintfW(path, L"\\%s\\CarPlay-logs\\%s", stick, from + ihu_wcslen(g_out) + 1);
   HANDLE a = CreateFileW(from, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, 0, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
   if (a == INVALID_HANDLE_VALUE) return;
   HANDLE b = CreateFileW(path, GENERIC_WRITE, 0, 0, whole ? CREATE_ALWAYS : OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
@@ -111,7 +111,7 @@ static void logs_to_stick(const wchar_t *stick)
   static wchar_t last[64];                             /* the stick that has the older ones already */
   wchar_t path[340];
   int same = 1;
-  wsprintfW(path, L"\\%s\\Lysview-logs", stick);
+  wsprintfW(path, L"\\%s\\CarPlay-logs", stick);
   if (GetFileAttributesW(path) == 0xFFFFFFFFu) return;
   for (int i = 0; i < 63 && (same = last[i] == stick[i]) && stick[i]; i++) ;
   if (!same) {
