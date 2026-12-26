@@ -118,9 +118,10 @@ class Phone:
         self.log.append((ch, control, mid, len(body)))
         if self.silent: return
         if ch == 0 and mid == 1:
-            assert body[:3] == b"\0\1\0" and not crypt; self.asked = body[3]
-            self.message(0, 2, struct.pack(">HHH", 1, 7, 0), crypt=False)
-            self.stage = "tls"
+            assert body[0] == body[2] == 0 and not crypt; self.asked = body[3] if body[1] == 1 else body[1] * 10 + body[3]
+            refused = getattr(self, "oldest", 0) and self.asked > 7
+            self.message(0, 2, struct.pack(">HHH", 1, 7, 0xFFFF if refused else 0), crypt=False)
+            self.stage = "refused" if refused else "tls"
         elif ch == 0 and mid == 3:
             assert not crypt
             self.inb.write(body)
@@ -145,7 +146,7 @@ class Phone:
             assert crypt and self.stage == "encrypted", "in the clear"
             m = unpb(body) if not (ch in (7,) and mid == 0) else body
             self.got.append((ch, control, mid, m))
-            if ch == 0 and mid == 6: self.on_services(m)
+            if ch == 0 and mid == 6: self.told = body; self.on_services(m)
             elif ch == 7 and mid == 0:
                 self.mic += m[8:]
                 if not self.slow: self.message(7, 0x8004, pb((1, 0), (2, 1)))
@@ -159,11 +160,17 @@ class Phone:
 
     def on_services(self, m):
         self.head = [(f, v) for f, v in m if f != 1]
+        self.displays = {}                                 # number: [kind, channel of its picture, channels of its input]
         for f, s in m:
             if f == 1:
                 s = unpb(s)
                 (kind, body), = [(k, v) for k, v in s if k != 1]
                 self.services[one(s, 1)] = (kind, unpb(body))
+        for ch, (kind, b) in self.services.items():
+            if kind == 3 and one(b, 4): self.displays[one(b, 6, 0)] = [one(b, 7, 0), ch, []]
+        for ch, (kind, b) in self.services.items():
+            if kind == 4: self.displays[one(b, 5, 0)][2].append(ch)
+        assert all(len(d[2]) == 1 for d in self.displays.values()), "not one input for each display"
 
     # ---- what a phone does next ----
     def last(self, ch, mid):

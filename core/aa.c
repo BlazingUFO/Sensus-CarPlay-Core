@@ -197,6 +197,21 @@ static void audio_format(pbw *w, int field, int rate, int channels)
   pb_sub(w, field, &a);
 }
 
+/* What of a picture is not to be used, in the newer way. A phone that finds this no longer looks at the two margins beside it, so they are in it again. */
+static void more_of_it(pbw *v, int margin_w, int margin_h, int edge_x, int edge_top, int edge_y, int ours)     /* ours: what the phone leaves out as we show it. 1 the clock, 5 the next turn */
+{
+  u8 a[80], b[24]; pbw all, side;
+  pb_init(&all, a, sizeof a);
+  for (int i = 1; i <= (edge_x || edge_top || edge_y ? 3 : 1); i++) {      /* 1: nothing is drawn there; 2 and 3: drawn, but nothing that has to be read */
+    int x = i == 1 ? margin_w / 2 : edge_x, top = i == 1 ? margin_h / 2 : edge_top;
+    pb_init(&side, b, sizeof b);
+    pb_int(&side, 1, top); pb_int(&side, 2, i == 1 ? margin_h - top : edge_y); pb_int(&side, 3, x); pb_int(&side, 4, i == 1 ? margin_w - x : x);
+    pb_sub(&all, i, &side);
+  }
+  pb_int(&all, 5, ours);
+  pb_sub(v, 11, &all);
+}
+
 static void send_services(aa *s)
 {
   static u8 all_b[2048];
@@ -214,31 +229,28 @@ static void send_services(aa *s)
   pb_int(&v, 7, 800);                                  /* mm from the eyes to the screen, as the stock app says */
   pb_int(&v, 9, c->dpi);
   pb_int(&v, 10, 3);                                   /* H.264, for phones that look here */
+  if (c->protocol >= 43 && c->hide_clock) more_of_it(&v, c->margin_w, c->margin_h, 0, 0, 0, 1);     /* from 4.3 on the clock is left out for this, and no longer for field 13 below */
   pb_init(&w, b, sizeof b);
   pb_int(&w, 1, 3);                                    /* H.264 */
   pb_sub(&w, 4, &v);
   pb_int(&w, 5, 1);                                    /* also during a call */
+  if (c->map_dpi && c->map_beside) { pb_int(&w, 6, 0); pb_int(&w, 7, 0); }      /* screen 0, the main one */
   add_service(&all, CH_VIDEO, 3, &w);
 
   /* the map for the driver display: a second screen, of the kind "cluster", as LIVI offers it; with keys of its own, of which there are none */
   if (c->map_dpi) {
-    u8 b3[64], b4[32]; pbw ui, in;
     int side = (AA_MAP_W - c->map_w) / 2;
-    pb_init(&in, b4, sizeof b4);
-    pb_int(&in, 1, 0); pb_int(&in, 2, 0); pb_int(&in, 3, side); pb_int(&in, 4, side);
-    pb_init(&ui, b3, sizeof b3);
-    pb_sub(&ui, 1, &in);
-    pb_int(&ui, 5, 5);                                 /* the turns are shown by us: the phone need not draw them on it */
     pb_init(&v, b2, sizeof b2);
     pb_int(&v, 1, 1); pb_int(&v, 2, 2);                /* 800x480, 30 */
     pb_int(&v, 3, 2 * side); pb_int(&v, 4, 0);
     pb_int(&v, 5, c->map_dpi);
-    pb_int(&v, 8, 10000);
+    if (c->map_beside) { pb_int(&v, 7, 800); pb_int(&v, 9, c->map_dpi); } else pb_int(&v, 8, 10000);
     pb_int(&v, 10, 3);
-    pb_sub(&v, 11, &ui);
+    more_of_it(&v, 2 * side, 0, c->map_edge_x, c->map_edge_top, c->map_edge_y, 5);      /* the turns are shown by us: the phone need not draw them on it */
     pb_init(&w, b, sizeof b);
     pb_int(&w, 1, 3);
     pb_sub(&w, 4, &v);
+    if (c->map_beside) pb_int(&w, 5, 1);               /* also during a call */
     pb_int(&w, 6, 1); pb_int(&w, 7, 1);                /* screen 1; a cluster */
     add_service(&all, CH_MAP, 3, &w);
     pb_init(&w, b, sizeof b);
@@ -439,7 +451,7 @@ void aa_video_focus(aa *s, int ours)
 static void map_focus(aa *s)
 {
   u8 b[16]; pbw w;
-  int seen = s->map_on && s->n.video_frames > 0;
+  int seen = s->map_on && (s->n.video_frames > 0 || s->conf.map_beside);
   if (!s->map_set || !s->ch[CH_MAP].open || s->map_told == seen) return;
   if (s->map_told < 0 && !seen) return;
   s->map_told = seen;
@@ -773,7 +785,8 @@ void aa_feed(aa *s, const u8 *p, u32 n)
 /* ---- the rest ---- */
 static void greet(aa *s)
 {
-  const u8 wanted[4] = { 0, 1, 0, (u8)(s->conf.protocol < 1 ? 1 : s->conf.protocol) };
+  int v = s->conf.protocol;
+  const u8 wanted[4] = { 0, (u8)(v < 10 ? 1 : v / 10), 0, (u8)(v < 1 ? 1 : v % 10) };
   post(s, CH_CONTROL, 0, M_VERSION, wanted, 4);
 }
 

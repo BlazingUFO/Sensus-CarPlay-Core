@@ -6,6 +6,8 @@
  * Built with ihu/toolchain.py and no Qt headers, so the object that receives Qt signals has its
  * meta-object written out by hand below (what moc would generate for a class with seven slots). */
 #include "view.h"
+#include "graph30.h"
+extern "C" void clusterout_dare(void);                  /* clusterout.c */
 
 /* ---- meta-object of AutoShell ------------------------------------------------ */
 
@@ -101,7 +103,7 @@ public:
 
   AutoShell(QQuickView *v, QIVIBuiltInSystemUI *ui)
     : QObject(0), view(v), sysui(ui), timer(0), ticks(0), changing(false), allowed(false), loaded(false), frames(0), blank(0), beat(0), beats(0), seen(0),
-      described(0), told_keys(0), logs_seen(~0u), pressed(0), touches(false), mouse_only(-1), shown(-1), told_size(0), pages(0), top(0), smaller(false), last(), said(),
+      described(0), told_keys(0), logs_seen(~0u), pressed(0), touches(false), mouse_only(-1), shown(-1), told_size(0), plane_rows(0), pages(0), top(0), smaller(false), last(), said(),
       by_car(false), done(false), opened(false), at(0), at_since(0), since(0), last_ask(0), asked_closed(0), asked_open(0), born(GetTickCount()), tick(born), clock(wall()) { }
 
   const QMetaObject *metaObject() const override { return &shell_meta; }
@@ -135,6 +137,7 @@ public:
   {
     LOG("[view] notifyWillSetWidgetState");
     changing = true;
+    plane();
     described = 0;                                     /* given anew after every change, as the unit may have shown another app */
     watch();
     sysui->reportWillSetWidgetStateCompleted(QIVIBuiltInSystemUI::PausingResultNoCapture);
@@ -146,6 +149,7 @@ public:
     LOG("[view] notifyDidSetWidgetState");
     changing = false;
     applyLayout();
+    plane();
     sysui->reportDidSetWidgetStateCompleted(QIVIBuiltInSystemUI::DrawingResultFirstDrawCompleted);
     watch();
   }
@@ -176,7 +180,7 @@ public:
     case 8: g_set.wireless = v; break;
     case 9: video_dare(); return;
     case 11: g_set.display = v; break;
-    case 12: g_set.map = v; if (v == MAP_LIVE) plane_dare(); break;
+    case 12: g_set.map = v; if (v == MAP_LIVE) { plane_dare(); clusterout_dare(); } break;
     case 14: g_set.full = v; break;
     case 15: if (v < 60 || v > 400) return; g_set.dpi = v; break;
     case 13: if (pages != (v != 0)) { pages = v != 0; LOG("[view] %s", pages ? "the pages, with the phone's picture put away" : "back to the phone's picture"); set("pages", pages); show(); } return;
@@ -271,10 +275,10 @@ public:
 
   /* The phone's picture: in full screen, all of the place. In the small view all that is free there, at the same scale: the upper part of
    * the picture, into which the phone is asked to fit itself (session_part), and two buttons of the page on it, at the top right.
-   * Otherwise the phone is told that the screen is not its own. */
+   * Otherwise the phone is told that the screen is not its own. An IHU 3.0 draws the picture on its video plane, and that only in full screen so far. */
   void show()
   {
-    bool small = last.layoutState == 3, open = (small || last.layoutState == 4) && !pages;
+    bool small = last.layoutState == 3, open = ((small && !video_plane()) || last.layoutState == 4) && !pages;
     int on = open && said.projecting && !said.video_bad, x = last.x, y = last.y, w = last.width, h = last.height, part = 10000;
     const int knob = 76, edge = 12;
     if (small) {
@@ -294,6 +298,16 @@ public:
     if (on) screen_place(x, y, w, h, part); else screen_place(0, 0, 0, 0, 10000);
     if (small != smaller) { smaller = small; if (on) { LOG("[view] the phone's picture is now %dx%d at %d,%d", w, h, x, y); view->quickWindow()->update(); } }
     if (on != shown) { shown = on; LOG("[view] the phone's picture is %s", on ? "on the screen" : "not shown"); view->quickWindow()->update(); }
+    plane();
+  }
+
+  /* An IHU 3.0: the picture lies on the unit's own video plane, under this window. It is taken away before the HMI changes anything,
+   * and put back when the place is the app's again. On other units this only notes the place. */
+  void plane()
+  {
+    bool on = shown == 1 && !changing && allowed;
+    graph30_place(last.x, last.y, on ? last.width : 0, on ? last.height : 0);
+    if (graph30_rows() != plane_rows) set("planeRows", plane_rows = graph30_rows());
   }
 
 protected:
@@ -402,6 +416,7 @@ private:
     bool other = u.projecting != said.projecting || u.video_bad != said.video_bad;
     said = u;
     if (other) show();
+    else if (graph30_rows() != plane_rows) plane();
     if (shown != 1 && logs_seen != log_count) { logs_seen = log_count; log_tail(lines, sizeof lines, 14); set("lines", lines); }
   }
 
@@ -423,9 +438,10 @@ private:
     if (on == allowed || (on && !loaded)) return;
     allowed = on;
     LOG("[view] window %s", on ? "shown" : "hidden");
-    if (!on) { view->window()->hide(); return; }
+    if (!on) { plane(); view->window()->hide(); return; }
     view->window()->show();
     view->window()->requestActivate();
+    plane();
   }
 
   QIVIBuiltInSystemUI *sysui;
@@ -438,7 +454,7 @@ private:
   unsigned told_keys, logs_seen;
   int pressed;
   bool touches;
-  int mouse_only, shown, told_size;
+  int mouse_only, shown, told_size, plane_rows;
   int pages;                                           /* 1: the settings are open although the phone's picture could be shown */
   int top;                                             /* where the part of the place begins that no banner of the unit covers */
   bool smaller;

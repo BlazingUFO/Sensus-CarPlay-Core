@@ -2,10 +2,14 @@
  * uses it, and the pictures it makes, of which only the part inside the phone's margins is kept.
  *
  *   core -> queue -> [decoder thread] -> OMX -> [picture thread]: copy -> one of three pictures -> the drawing thread
- * An IHU 3.0 has no such library: there the pictures come from vdp.c, on the decoder thread, and end in the same place.
+ * An IHU 3.0 has no such library. There the unit's own filters make the picture and put it on the unit's video plane (graph30.c):
+ * no picture comes back here, and the window is left see-through. Only with the setting decoder_30 = 1 do the pictures come from
+ * vdp.c instead, on the decoder thread, and end in the same place as those of OMX; never by itself, as a decoder that fails there
+ * may restart the unit.
  *
  * The parameter numbers and structures were read out of the unit's DLLs. Structures are arrays of 32-bit words here. */
 #include "unit.h"
+#include "graph30.h"
 
 enum { STATE_LOADED = 1, STATE_IDLE = 2, STATE_RUN = 3, CMD_STATE = 0 };
 enum { P_VIDEO_INIT = 0x01000004, P_PORT = 0x02000001, P_FORMAT = 0x06000001, P_STORE_UNIT = 0x7F005000 };
@@ -71,6 +75,7 @@ static struct {
 } lib;
 static omx *dec;
 static int other;                                      /* the 3.0's decoder is the one that is open */
+static int plane;                                      /* the 3.0's own filters are: the picture is on the unit's video plane */
 static volatile u32 at_state;
 static volatile int broken;                            /* errors since the last picture */
 #define PORT_WORDS 24
@@ -116,6 +121,7 @@ static void show_port(const char *when, const u32 *p)
 
 static int shut(void)
 {
+  if (plane) { plane = 0; LOG("[video] letting the unit's filters go, %u pictures were given to them, %u kB", fed, fed_bytes >> 10); graph30_close(); return 0; }
   if (other) { other = 0; LOG("[video] closing the decoder, %u pictures were given to it, %u kB", fed, fed_bytes >> 10); vdp_close(); return 0; }
   if (!dec) return 0;
   LOG("[video] closing the decoder, %u pictures were given to it, %u kB", fed, fed_bytes >> 10);
@@ -135,23 +141,44 @@ static int shut(void)
   return 0;
 }
 
+/* 1: the library of OMX is there with what is needed from it. Without the library this is an IHU 3.0. */
+static int omx_library(void)
+{
+  static int none;
+  if (none) return 0;
+  if (!lib.dll) {
+    HANDLE d = dll_load("libomxr_core.dll");
+    if (!d) { none = 1; return 0; }
+    lib.init = dll_function(d, "OMX_Init"); lib.deinit = dll_function(d, "OMX_Deinit");
+    lib.get = dll_function(d, "OMX_GetHandle"); lib.release = dll_function(d, "OMX_FreeHandle"); lib.log_mode = dll_function(d, "OMXR_SetLogMode");
+    __sync_synchronize();                              /* the window's thread asks as well */
+    lib.dll = d;
+  }
+  return lib.init && lib.get && lib.release;
+}
+static unsigned plane_seen;
+int video_plane(void) { return !g_set.decoder_30 && !omx_library() && !lib.dll; }
+
 #define TRY(what, call) do { int e_ = (call); LOGD("[video] " what ": %x", e_); if (e_) { LOGE("[video] " what " failed: %x", e_); return 0; } } while (0)
 
 /* 1: it runs, 0: it does not, -1: the car itself has it */
 static int open_decoder(int w, int h)
 {
   u32 init[4] = { 16, 0 }, unit[4] = { 16, 0 };
-  if (!lib.dll) {
-    if (!(lib.dll = dll_load("libomxr_core.dll"))) {
-      LOG("[video] so this may be an IHU 3.0: its own decoder is tried");
-      broken = 0; fed = fed_bytes = ready_told = 0;
-      int r = vdp_open(w, h, 30);
-      other = r > 0;
+  if (!omx_library()) {
+    if (lib.dll) { lib.dll = 0; return 0; }
+    broken = 0; fed = fed_bytes = ready_told = 0;
+    if (video_plane()) {
+      LOG("[video] an IHU 3.0: the unit's own filters and its video plane");
+      if (usb_phone() == PHONE_CARS) { LOG("[video] the car's own Android Auto has a phone: its decoder is left alone"); return -1; }
+      int r = graph30_open(w, h, now.x, now.cw, g_set.full_w, g_set.full_h);
+      plane = r > 0; plane_seen = 0;
       return r;
     }
-    lib.init = dll_function(lib.dll, "OMX_Init"); lib.deinit = dll_function(lib.dll, "OMX_Deinit");
-    lib.get = dll_function(lib.dll, "OMX_GetHandle"); lib.release = dll_function(lib.dll, "OMX_FreeHandle"); lib.log_mode = dll_function(lib.dll, "OMXR_SetLogMode");
-    if (!lib.init || !lib.get || !lib.release) { lib.dll = 0; return 0; }
+    LOG("[video] so this may be an IHU 3.0: its own decoder is tried");
+    int r = vdp_open(w, h, 30);
+    other = r > 0;
+    return r;
   }
   if (lib.log_mode) lib.log_mode(0);
   broken = 0; at_state = STATE_LOADED;
@@ -221,6 +248,7 @@ static int give(const u8 *a, u32 an, const u8 *b, u32 bn, u32 ts)
   u32 at = 0, all = an + bn;
   u64 us = (u64)ts * 1000u;
   if (other) { if (!give_other(a, an, b, bn)) return 0; fed++; fed_bytes += all; return 1; }
+  if (plane) { if (an) graph30_give(a, an); graph30_give(b, bn); fed++; fed_bytes += all; return 1; }
   while (at < all) {
     omx_buffer *q = free_input();
     if (!q) return 0;
@@ -250,7 +278,7 @@ static int give(const u8 *a, u32 an, const u8 *b, u32 bn, u32 ts)
 /* ---- care: this decoder is shared with the car's own programs, and a unit has restarted before while an app was at it ----
  * A small file is written before it is opened, straight to the disk, and taken away when it has run for a while. Is it still there at
  * the next start, then the decoder is left alone until the user wants it all the same: no unit restarts again and again. */
-static volatile int hold;
+static volatile int hold, ending, closed;               /* closed: what `asked` was when the decoder was last shut */
 static int marked;
 static void marker(wchar_t *w) { wsprintfW(w, L"%sdecoder.try", g_data); }
 static void mark(int on)
@@ -271,12 +299,26 @@ static void mark(int on)
 void video_check(void)
 {
   wchar_t w[320];
+  graph30_check();
   marker(w);
   if (!ihu_file_exists(w)) return;
   hold = marked = 1;
   LOGE("[video] the last run ended while the decoder was starting: it is left alone until \"Try anyway\" is pressed");
 }
 void video_dare(void) { LOG("[video] the user wants the decoder all the same"); hold = 0; }
+
+/* The unit's own filters did not do it: all of it is let go, and after a pause it is tried once more in this session. Then it is
+ * said, and left at that: no rounds. Gives what `open` is from now on. */
+static int plane_fails(int *tries)
+{
+  LOGE("[video] the unit's filters: %s", graph30_error());
+  if (plane) shut(); else graph30_close();
+  mark(0);
+  if (!(*tries)++) { LOG("[video] all of it is let go; one more try in a moment"); return -4; }
+  LOGE("[video] the second try failed as well: no picture until the phone is plugged in again");
+  ui_video_bad(3);
+  return -5;
+}
 
 static u32 gave_at, given;                                      /* pictures that the 3.0's decoder has given since it was opened */
 static int collect_other(int patient);
@@ -286,7 +328,7 @@ static DWORD decoder(void *unused)
 {
   static u8 config[1024];
   u32 config_n = 0, config_all = 0;
-  int seen = 0, open = 0, bad = 0;                     /* open: 1 it runs, -1 it does not work, -2 it is left alone, -3 the car has it */
+  int seen = 0, open = 0, bad = 0, tries = 0;          /* open: 1 it runs, -1 it does not work, -2 it is left alone, -3 the car has it, -4 and -5: see plane_fails */
   u32 opened = 0, pictures = 0;
   (void)unused;
   touch_stack(16);
@@ -297,8 +339,9 @@ static DWORD decoder(void *unused)
     if (seen != asked) {
       seen = asked;
       shut();
+      closed = seen;
       if (!hold) mark(0);
-      config_n = config_all = 0; open = 0; bad = 0;
+      config_n = config_all = 0; open = 0; bad = 0; tries = 0;
       lock_in(&lk);
       if (!wanted) { newest = showing = -1; slot_out = slot_in; }
       lock_out(&lk);
@@ -306,8 +349,17 @@ static DWORD decoder(void *unused)
     }
     if (open == -2 && !hold) { open = 0; config_n = config_all; ui_video_bad(0); session_video_again(); }
     if (open == -3 && GetTickCount() - opened > 3000) { open = 0; config_n = config_all; session_video_again(); }
+    if (open == -4 && GetTickCount() - opened > 2000) { open = 0; config_n = config_all; session_video_again(); }
+    if (open > 0 && plane) {
+      int s = graph30_state();
+      unsigned n = graph30_shown();
+      video_pictures += n - plane_seen; plane_seen = n;
+      if (s == G30_FAILED || s == G30_HUNG) { open = plane_fails(&tries); opened = GetTickCount(); }
+      else if (graph30_wants_key()) { LOG("[video] the phone is asked for a whole picture"); session_video_again(); }
+      else if (marked && graph30_idle() && GetTickCount() - opened > 5000) mark(0);
+    }
     if (open > 0 && marked && video_pictures - pictures >= 30 && GetTickCount() - opened > 5000) mark(0);
-    if (open > 0 && fed >= 10 && video_pictures == pictures && GetTickCount() - opened > 6000) {
+    if (open > 0 && !plane && fed >= 10 && video_pictures == pictures && GetTickCount() - opened > 6000) {
       LOGE("[video] %u pictures went in and none has come out", fed);
       open = -1; ui_video_bad(1); shut(); mark(0); session_smaller();
     }
@@ -326,6 +378,7 @@ static DWORD decoder(void *unused)
           open = r > 0 ? 1 : r < 0 ? -3 : -1;
           if (open == -3) { ui_video_bad(1); mark(0); }
           if (open > 0) ui_video_bad(0);
+          if (open == -1 && video_plane()) open = plane_fails(&tries);
           if (open == -1) { LOGE("[video] there will be no picture in this session"); ui_video_bad(1); shut(); mark(0); session_smaller(); }
         }
       }
@@ -470,6 +523,7 @@ static void threads(void)
 
 void video_start(int w, int h, int x, int y, int cw, int ch)
 {
+  if (ending) return;
   threads();
   lock_in(&lk);
   want.w = w; want.h = h; want.x = x; want.y = y; want.cw = cw; want.ch = ch;
@@ -483,4 +537,17 @@ void video_stop(void)
   if (!work) return;
   lock_in(&lk); wanted = 0; asked++; lock_out(&lk);
   SetEvent(work);
+}
+
+/* The app is leaving. The decoder is closed first, and that is waited for: the second processor of an IHU 3.0 keeps a decoder open that the
+ * program which opened it has not closed, for the car's own programs to stumble over. */
+void video_end(u32 ms)
+{
+  graph30_end();                                       /* the picture off the unit's video plane first, and the display as it was */
+  if (!work) return;
+  ending = 1;
+  video_stop();
+  u32 t = GetTickCount();
+  while (closed != asked && GetTickCount() - t < ms) Sleep(10);
+  LOG("[video] the app leaves: the decoder %s after %u ms", closed == asked ? "is closed" : "IS STILL OPEN", GetTickCount() - t);
 }

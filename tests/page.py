@@ -126,6 +126,7 @@ put(pages=1); commands.clear(); tap(*find("Reconnect now")); check("now: connect
 put(pages=0, connected=0); check("the settings again", leaf(1) == 1)
 commands.clear(); f = root.findChild(QObject, "flip7"); c = f.mapToScene(QPointF(f.width() - 60, f.height() / 2)); tap(int(c.x()), int(c.y())); put(mic=0); tap(int(c.x()), int(c.y())); shot("2-settings-off"); put(mic=1)
 check("the microphone's switch: off, and on again", commands == [(7, 0), (7, 1)], commands)
+f = root.findChild(QObject, "note12"); check("what Live needs is said in full", f.property("visible") and "driver display application to Map" in f.property("text") and not f.property("truncated"), (f.property("text"), f.width()))
 commands.clear(); f = root.findChild(QObject, "flip14"); c = f.mapToScene(QPointF(f.width() - 60, f.height() / 2)); tap(int(c.x()), int(c.y())); check("the switch for full screen by itself", commands == [(14, 0)], commands)
 check("and the log", leaf(2) == 2); shot("3-log")
 check("and home", leaf(0) == 0)

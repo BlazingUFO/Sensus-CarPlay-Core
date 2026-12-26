@@ -26,7 +26,8 @@ Item {
     property int got: 0                            // the last step reached, kept when it fails there
     property int connected: 0
     property int projecting: 0
-    property int videoBad: 0                       // 1: the decoder does not work, 2: it is left alone until the user wants it
+    property int videoBad: 0                       // 1: the decoder does not work, 2: it is left alone until the user wants it, 3: an IHU 3.0's did not start, twice
+    property int planeRows: 0                      // an IHU 3.0: the unit itself draws the picture under this window, so many rows from the top of the place
     property int stockApp: 0
     property int stick: 0
     property int identity: 0                       // 1: the certificate is good, 2: it cannot be used, 3: there is none, 0: not looked yet
@@ -73,7 +74,7 @@ Item {
 
     property bool full: layoutState === 4
     property bool small: layoutState === 3
-    property bool showing: (full || small) && projecting === 1 && videoBad === 0 && pages === 0
+    property bool showing: (full || (small && planeRows === 0)) && projecting === 1 && videoBad === 0 && pages === 0
     property int leaf: 0                           // 0 home, 1 settings, 2 log
     function openSettings() { leaf = 1; command(13, 1); fullScreenAsked(); }
     function openPhone() { if (pages) command(13, 0); else command(2, 0); }
@@ -101,7 +102,7 @@ Item {
 
     Rectangle {                                    // everything outside of the app's place stays see-through
         x: plane.safeX; y: plane.safeY; width: plane.safeWidth; height: plane.safeHeight
-        color: plane.showing && plane.full ? "black" : plane.back
+        color: plane.showing && plane.full ? (plane.planeRows > 0 ? "transparent" : "black") : plane.back
     }
 
     // ---- above the small view ----
@@ -111,8 +112,8 @@ Item {
     Item {
         id: glass
         visible: plane.showing
-        x: plane.viewX; y: plane.viewY; width: plane.viewWidth; height: plane.viewHeight
-        Rectangle { anchors.fill: parent; color: "black" }
+        x: plane.viewX; y: plane.viewY; width: plane.viewWidth; height: plane.planeRows > 0 ? plane.planeRows : plane.viewHeight
+        Rectangle { anchors.fill: parent; color: "black"; visible: plane.planeRows === 0 }
         function tell(kind, id, x, y) {
             plane.finger(kind, id, Math.round(x * 10000 / Math.max(1, width)), Math.round(y * 10000 / Math.max(1, height)));
         }
@@ -202,6 +203,7 @@ Item {
                     x: 28; y: 160; width: parent.width - 56; height: 104; visible: !plane.lacking
                     wrapMode: Text.WordWrap; maximumLineCount: 3; elide: Text.ElideRight; textFormat: Text.PlainText
                     text: plane.videoBad === 2 ? "The last run ended while the car's video decoder was starting, so it is left alone. Try it only when parked."
+                        : plane.videoBad === 3 ? "The car's video decoder did not start, twice. Unplug the phone, wait ten seconds and plug it in again."
                         : plane.videoBad ? "The car's video decoder could not be used. The log says at which step." : plane.detail
                     color: plane.soft; font.pixelSize: 25
                 }
@@ -273,7 +275,7 @@ Item {
         // -- settings: they count from the next connection on --
         Column {
             objectName: "settings"; visible: plane.leaf === 1
-            width: parent.width; spacing: 5
+            width: parent.width; spacing: 3
             Item {
                 width: parent.width; height: 56
                 Text { anchors.verticalCenter: parent.verticalCenter; text: "Settings"; color: plane.ink; font.pixelSize: 38 }
@@ -287,7 +289,8 @@ Item {
             Choice { width: parent.width; name: "Microphone"; flip: true; now: plane.mic; what: 7 }
             Choice { width: parent.width; name: "Full screen by itself"; hint: "Also when the car starts"; flip: true; now: plane.fullScreen; what: 14 }
             Choice { width: parent.width; name: "Driver display"; hint: "Turns replace the cover"; values: [0, 1, 2]; texts: ["Off", "Music", "+ Turns"]; now: plane.display; what: 11 }
-            Choice { width: parent.width; name: "Map on it"; hint: "Live: a test"; values: [0, 1, 2, 3]; texts: ["Off", "No route", "Always", "Live"]; now: plane.map; what: 12 }
+            Choice { width: parent.width; name: "Map on it"; hint: "Live: a test"; values: [0, 1, 2, 3]; texts: ["Off", "No route", "Always", "Live"]; now: plane.map; what: 12
+                     note: "Live only shows if you change the driver display application to Map." }
             Text { width: parent.width; wrapMode: Text.WordWrap; color: plane.soft; font.pixelSize: 22; text: "Colours, full screen and the driver display change at once, the rest with the next connection: Home, then Try again." }
         }
 

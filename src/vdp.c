@@ -25,6 +25,16 @@ static struct { u32 order, waiting, first, last; } piece[PIECES];
 static struct { u32 frame, fields, x, matrix, y; } ready[FRAMES];
 static u32 ready_n, ready_got, told;
 static int busy;
+
+/* A program that ends with the decoder open leaves it open on the second processor: one unit took pictures at half their width after that, and
+ * restarted. So a file says "open" for as long as it is, in \Temp, which is memory and empty after a restart. If it is there before the decoder is
+ * opened, a program has died with it since the unit started, this one or another, and the decoder is left alone until the unit has restarted. */
+static void left_open(int on)
+{
+  if (!on) { DeleteFileW(LEFT_OPEN); return; }
+  HANDLE h = CreateFileW(LEFT_OPEN, GENERIC_WRITE, 0, 0, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
+  if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+}
 typedef char ready_check[sizeof ready == 660 ? 1 : -1];
 
 #define VIRT(p) (mem + ((p) - phys))
@@ -209,7 +219,7 @@ void vdp_close(void)
 {
   u32 in[2] = { handle, 0 }, r[2] = { 0, 0 };
   DWORD got;
-  if (handle && cpm != INVALID_HANDLE_VALUE) { int ok = ask(CLOSE, in, 8, r, 8); LOG("[vdp] closed: %s, %x", ok ? "answered" : "no answer", r[0]); }
+  if (handle && cpm != INVALID_HANDLE_VALUE) { int ok = ask(CLOSE, in, 8, r, 8); LOG("[vdp] closed: %s, %x", ok ? "answered" : "no answer", r[0]); if (ok) left_open(0); }
   handle = 0;
   if (cpm != INVALID_HANDLE_VALUE) CloseHandle(cpm);
   if (mem) DeviceIoControl(vdp, VDP_UNMAP, 0, 0, 0, 0, &got, 0);
@@ -225,11 +235,18 @@ static int open_all(int w, int h, int fps)
   static u32 r[60];
   typedef char r_check[sizeof r == 0xF0 ? 1 : -1];
   (void)sizeof(r_check);
+  static int told;
   u32 at = 0;
+  if (ihu_file_exists(LEFT_OPEN)) { busy = 1; if (!(told & 1)) LOGE("[vdp] a program has ended with the decoder open: it is left alone until the unit has restarted"); told |= 1; return 0; }
+  /* The unit's own decoder library answers to events of these names. Are they there already, then it is at work in another program, the car's own
+   * Android Auto or its film player, and two that listen to one name take each other's answers: nothing is opened. */
+  wsprintfW(answer_name, L"AVCDECResEvent");
+  SetLastError(0);
+  if (!(answer = CreateEventW(0, 0, 0, answer_name))) return 0;
+  if (GetLastError() == 183) { busy = 1; if (!(told & 2)) LOGE("[vdp] the car's own decoder is at work (its events are there): it is left alone until it has let go"); told |= 2; return 0; }
+  told &= ~2;
   cpm = CreateFileW(L"CPM1:", 0xC0000000u, 0, 0, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
   if (cpm == INVALID_HANDLE_VALUE) { LOGE("[vdp] CPM1: cannot be opened, error %u", GetLastError()); return 0; }
-  wsprintfW(answer_name, L"AVCDECResEvent");
-  if (!(answer = CreateEventW(0, 0, 0, answer_name))) return 0;
   for (int i = 0; i < PIECES; i++) { wsprintfW(freed_name[i], L"AVCDECStreamEvent%d", i); if (!(freed[i] = CreateEventW(0, 0, 0, freed_name[i]))) return 0; }
   vdp = CreateFileW(L"VDP1:", 0xC0000000u, 0, 0, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
   if (vdp == INVALID_HANDLE_VALUE) { busy = 1; LOGE("[vdp] VDP1: cannot be opened, error %u: the car itself may be showing something", GetLastError()); return 0; }
@@ -240,7 +257,9 @@ static int open_all(int w, int h, int fps)
 
   u32 in[7] = { phys, all, (u32)w, (u32)h, (u32)fps, 0, 1 };
   memset(r, 0, sizeof r);
-  if (!ask(OPEN, in, sizeof in, r, sizeof r)) return 0;
+  left_open(1);
+  if (!ask(OPEN, in, sizeof in, r, sizeof r)) return 0;                  /* no answer: whether it is open is not known, and the file stays */
+  if (r[0]) left_open(0);
   LOG("[vdp] opened for %dx%d: %d, handle %x, %u buffers, %x %x, first at %x; list %u at %x, ring %u at %x; code %x", w, h, (int)r[0], r[1], r[2], r[3], r[4], r[5], r[38], r[39], r[40], r[41], r[58]);
   if (r[0]) return 0;
   handle = r[1]; frame_n = r[2]; list_n = r[38]; list_at = r[39]; ring_n = r[40]; ring_at = r[41];

@@ -155,7 +155,7 @@ class Ihu:
 
     def link(self, exe_name, objs, libnames):
         crt = []
-        for path in [os.path.join(self.sdk, "crt", s) for s in ("crt0.c", "ihulib.c", "entry.s")] + [os.path.join(HERE, "divide.s")]:
+        for path in [os.path.join(self.sdk, "crt", s) for s in ("crt0.c", "ihulib.c", "entry.s")] + [os.path.join(HERE, "divide.s"), os.path.join(HERE, "thread.s")]:
             obj = os.path.join(self.lib, os.path.basename(path).replace(".", "_") + ".o")
             flags = [] if path.endswith(".s") else self.cflags
             subprocess.check_call(self.cc + flags + ["-c", path, "-o", obj])

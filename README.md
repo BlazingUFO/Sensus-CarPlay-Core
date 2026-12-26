@@ -22,7 +22,7 @@ It is an app of its own and changes nothing in the car's system.
 You need a Sensus **IHU 3.2** that has the car's own Android Auto, and an Android phone with Android Auto set up.
 
 1. Install Android Auto+ with [Homebrew](https://github.com/aaayd/SPAppstore).
-2. Turn off auto-launch of the car's own Android Auto.
+2. Turn off auto-launch of the car's own Android Auto. On an IHU 3.0 there is [a build that does without this](docs/DETAILS.md#beside-the-cars-own-android-auto).
 
 **By cable:** plug the phone in with a data cable, in the socket that the car's own Android Auto uses, unlock it, and open Android Auto+. If nothing happens, try the car's other USB socket. Accept what the phone asks the first time.
 

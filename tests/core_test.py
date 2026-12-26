@@ -2,6 +2,7 @@
 """The protocol core, built for the PC, against the stand-in phone (phone.py). Run by tests/run.py."""
 import ctypes as C
 import glob
+import hashlib
 import os
 import random
 import struct
@@ -53,7 +54,7 @@ class Host(C.Structure):
 
 
 class Config(C.Structure):
-    _fields_ = [(n, C.c_int) for n in "width height fps margin_w margin_h dpi touch_w touch_h unacked rhd mic hide_clock map_dpi map_w silence".split()] + \
+    _fields_ = [(n, C.c_int) for n in "width height fps margin_w margin_h dpi touch_w touch_h unacked rhd mic hide_clock map_dpi map_w map_beside map_edge_x map_edge_top map_edge_y silence".split()] + \
                [("bluetooth", C.c_char * 20), ("protocol", C.c_int), ("name", C.c_char * 40), ("version", C.c_char * 24), ("seed", C.c_ubyte * 32)]
 
 
@@ -346,6 +347,23 @@ def main():
     # ---- nonsense must not bring it down ----
     for i in range(400):
         p = phone(trusts=own); u.start(C.byref(u.config(map_dpi=240 * (i % 2), map_w=480)))
+    # ---- the live map of an IHU 3.0: beside the big picture, and the next turn is ours to show ----
+    def told(**k): p = phone(trusts=own); u.start(C.byref(u.config(**k))); talk(u, p); return p
+    before = told(bluetooth=b"00:11:22:33:44:55", hide_clock=1).told
+    live = dict(map_dpi=140, map_w=640, map_beside=1, map_edge_x=80, map_edge_top=140, map_edge_y=44)
+    p = told(protocol=43, hide_clock=1, **live); o, m = (dict(unpb(one(p.services[k][1], 4))) for k in (11, 1))
+    sides = lambda k: tuple(dict(unpb(one(unpb(o[11]), k)))[i] for i in (1, 2, 3, 4))      # top, bottom, left, right
+    check("4.3 is asked for, from which on the phone leaves its card out of the map", p.asked == 43 and one(unpb(o[11]), 5) == 5, (p.asked, o))
+    check("the phone is told what the gauges cover: the margins anew, and what is covered inside them", (sides(1), sides(2), sides(3)) == ((0, 0, 80, 80), (140, 44, 80, 80), (140, 44, 80, 80)), o)
+    check("from 4.3 on the clock is left out of the big picture the newer way, its margins told anew", one(unpb(m[11]), 5) == 1 and dict(unpb(one(unpb(m[11]), 1))) == {1: 0, 2: 0, 3: 326, 4: 326}, m)
+    check("two screens, each with its own input", p.displays == {0: [0, 1, [2]], 1: [1, 11, [12]]}, p.displays)
+    p.open_all(); talk(u, p); check("it does not wait for the big picture", p.last(11, 0x8008) == [(1, 1)] and p.last(11, 0x8003) == [(1, 2), (2, 2), (3, 0)], (p.last(11, 0x8008), p.last(11, 0x8003)))
+    p = told(protocol=6, **live); check("a phone that is asked for 1.6 is asked for 1.6", p.asked == 6, p.asked)
+    check("and without it, all is as before", told(bluetooth=b"00:11:22:33:44:55", hide_clock=1).told == before)
+
+    # ---- nonsense must not bring it down ----
+    for i in range(400):
+        p = phone(trusts=own); u.start(C.byref(u.config(cluster=i & 1)))
         if i % 4: talk(u, p)
         for _ in range(12):
             if i % 4 and p.stage == "encrypted" and u.stage in (CHANNELS, RUNNING):

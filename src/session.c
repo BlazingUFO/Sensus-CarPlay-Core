@@ -1,6 +1,8 @@
 /* session.c - one connection to a phone: the protocol core (core/aa.c) with the picture, the sound, the car and the screen tied to
  * it. One lock is around the core; what it calls back only takes over what it is given. */
-#include "unit.h"
+#include "cluster.h"
+#include "strip.h"
+#include "graph30.h"
 
 static aa *core;
 static lock lk, ui_lk;
@@ -8,6 +10,8 @@ static ui_state ui;
 static int restricted = 1, at_night, on_screen, crop_x, crop_y, used_w, used_h, by_air;
 static int part = 10000, part_h, look;                 /* session_part; the lines shown; look: tell the log whether the phone took the new layout */
 static u32 stats_at, started_at, part_at;
+static int map_ours, map_over;                         /* an IHU 3.0: this session's map goes to cluster.c; over: not in this session any more */
+static u32 map_quiet;                                  /* since when the phone has stopped it, 0: it has not */
 static aa_counts before;
 
 /* ---- what the screen shows ---- */
@@ -74,16 +78,27 @@ static u32 on_ms(void *c) { (void)c; return GetTickCount(); }
 static void on_wake(void *c) { (void)c; usb_wake(); }
 static void on_video(void *c, const u8 *p, u32 n, u32 ts, int config) { (void)c; video_push(p, n, ts, config); }
 static volatile int map_wide;                          /* this session's map has the live one's size */
-static void on_map(void *c, const u8 *p, u32 n, int config) { (void)c; map_push(p, n, config); }
+static void on_map(void *c, const u8 *p, u32 n, int config)
+{
+  (void)c;
+  if (!map_ours) map_push(p, n, config);
+  else if (map_over) aa_map_done(core, 1);
+  else cluster_push(p, n, 0, config);
+}
 static void on_cover(void *c, const u8 *p, u32 n) { (void)c; dim_cover(p, n); }
 static void on_audio(void *c, int stream, const u8 *p, u32 n) { (void)c; sound_data(stream, p, n); }
+
+static int turn_ours, turn_refused, turn_proven;                    /* the next turn on the driver display's map is ours to show; the phone would not have it */
+int session_turn_ours(void) { return turn_ours; }
 
 static void on_event(void *c, int e, int a, int b, const char *t)
 {
   (void)c;
   switch (e) {
   case AA_EV_STAGE:
-    if (a == AA_ENDED || a == AA_FAILED) { video_stop(); map_start(0); sound_quiet(); mic_open(0); }
+    if (a == AA_ENDED || a == AA_FAILED) { video_stop(); map_start(0); cluster_stop(); sound_quiet(); mic_open(0); }
+    if (a == AA_RUNNING) turn_proven = 1;              /* what goes wrong after that has another cause */
+    if (a == AA_FAILED && turn_ours && !turn_proven) { turn_refused = 1; LOGE("[session] it failed with version 4.3: from now on 1.6 is asked for, and the phone draws the next turn itself"); }
     show_stage(a, t);
     break;
   case AA_EV_PHONE: lock_in(&ui_lk); put(ui.phone, sizeof ui.phone, t); lock_out(&ui_lk); break;
@@ -92,7 +107,13 @@ static void on_event(void *c, int e, int a, int b, const char *t)
     LOG("[session] %s", a ? "the phone wants the screen" : "the user leaves Android Auto");
     if (a) aa_video_focus(core, on_screen); else { aa_video_focus(core, 0); lock_in(&ui_lk); ui.projecting = 0; lock_out(&ui_lk); }
     break;
-  case AA_EV_MAP: LOG("[session] the map %s", a ? "starts" : "stops"); map_start(a && g_set.map); break;
+  case AA_EV_MAP:
+    LOG("[session] the map %s", a ? "starts" : "stops");
+    if (!map_ours) { map_start(a && g_set.map); break; }
+    if (map_over) break;
+    map_quiet = a ? 0 : GetTickCount() | 1;            /* session_tick ends it: when a whole picture is asked for, it stops and starts at once */
+    if (a) cluster_start(AA_MAP_W, AA_MAP_H, (AA_MAP_W - CLUSTER_W) / 2, 0, CLUSTER_W, CLUSTER_H);
+    break;
   case AA_EV_AUDIO: sound_stream(a, b); break;
   case AA_EV_AUDIO_FOCUS: sound_focus(a); break;
   case AA_EV_MIC: mic_open(a); break;
@@ -172,18 +193,27 @@ void session_start(void)
   if (!core) LOGE("[session] no memory");
 }
 
+/* An IHU 3.0 is the one without libomxr_core.dll. Its driver display is reached in another way than that of a 3.2: clusterout.c, not plane.c */
+int old_unit(void)
+{
+  static int old = -1;
+  if (old < 0) old = !LoadLibraryW(L"libomxr_core.dll");
+  return old;
+}
+
 /* the picture the phone is asked for, and the part of it that is shown */
 static void shape(int *pw, int *ph, int *uw, int *uh)
 {
-  int h = g_set.resolution, w = h == 480 ? 800 : h == 1080 ? 1920 : 1280, used_w, used_h;
-  if (g_set.portrait && h != 480) {                    /* 480 lines are what is left when nothing else works: always lying */
+  int h = g_set.resolution, w = h == 480 ? 800 : h == 1080 ? 1920 : 1280, used_w, used_h, plane = video_plane();
+  if (plane) w = 1280, h = 720;                        /* an IHU 3.0: the one size, and the part of it, seen on its video plane in a car */
+  if (g_set.portrait && h != 480 && !plane) {          /* 480 lines are what is left when nothing else works: always lying */
     w = 720; h = 1280;
     used_w = w;
     used_h = (w * g_set.full_h / g_set.full_w + 2) & ~3;
     if (used_h > h) used_h = h;
   } else {
     used_h = h;
-    used_w = (h * g_set.full_w / g_set.full_h + 2) & ~3;
+    used_w = plane ? 640 : (h * g_set.full_w / g_set.full_h + 2) & ~3;
     if (used_w > w) used_w = w;
   }
   *pw = w; *ph = h; *uw = used_w; *uh = used_h;
@@ -204,7 +234,7 @@ void session_open(int wireless)
   by_air = wireless; silent = 0;
   shape(&w, &h, &used_w, &used_h);
   memset(&c, 0, sizeof c);
-  c.width = w; c.height = h; c.fps = g_set.fps;
+  c.width = w; c.height = h; c.fps = video_plane() ? 30 : g_set.fps;
   c.margin_w = w - used_w; c.margin_h = h - used_h;
   part_h = used_h * part / 10000 & ~1;
   crop_x = c.margin_w / 2; crop_y = c.margin_h / 2;
@@ -217,6 +247,16 @@ void session_open(int wireless)
   c.map_dpi = g_set.map && g_set.display ? g_set.map_dpi : 0;
   map_wide = g_set.map == MAP_LIVE;
   c.map_w = map_wide ? AA_MAP_LIVE_W : AA_MAP_H;
+  map_ours = c.map_dpi && map_wide && old_unit();
+  map_over = 0; map_quiet = 0; turn_ours = 0;
+  if (map_ours) {                                      /* seen in a car */
+    c.map_beside = 1;
+    c.map_dpi = 140;
+    c.map_edge_x = 80; c.map_edge_top = c.map_edge_y = 44;     /* the gauges lie over both sides, and the car cuts some rows off above and below: measured on photographs */
+    turn_ours = !g_set.map_card && !turn_refused;
+    if (turn_ours) { c.map_edge_top = STRIP_Y + STRIP_H + 6; c.protocol = 43; }      /* the lowest that leaves the card out. From 5.0 on other things change as well */
+    else if (c.protocol < 6) c.protocol = 6;           /* 1.1 knows nothing of displays; aasdk, which has their fields, asks for 1.6 */
+  }
   put(c.bluetooth, sizeof c.bluetooth, g_set.bluetooth);
   put(c.name, sizeof c.name, "Android Auto+");
   put(c.version, sizeof c.version, APP_VERSION);
@@ -240,14 +280,21 @@ void session_open(int wireless)
 void session_feed(const u8 *p, u32 n) { lock_in(&lk); aa_feed(core, p, n); lock_out(&lk); }
 int session_out(u8 *p, int cap) { lock_in(&lk); int n = aa_next_out(core, p, cap); lock_out(&lk); return n; }
 void session_drop(const char *why) { lock_in(&lk); aa_drop(core, why); lock_out(&lk); }
-void session_bye(void) { lock_in(&lk); aa_bye(core); lock_out(&lk); }
+void session_bye(void) { cluster_stop(); lock_in(&lk); aa_bye(core); lock_out(&lk); }
 int session_crossed(void) { aa_counts c; if (!core) return 0; lock_in(&lk); aa_get_counts(core, &c); lock_out(&lk); return c.foreign != 0; }
 int session_stage(void) { return core ? aa_stage_of(core) : AA_IDLE; }
 void session_video_done(int frames) { lock_in(&lk); aa_video_done(core, frames); lock_out(&lk); }
 int session_map_wide(void) { return map_wide; }
 void session_map_done(int frames) { lock_in(&lk); aa_map_done(core, frames); lock_out(&lk); }
-void session_map(int on) { if (!core) return; lock_in(&lk); aa_map(core, on); map_start(on); lock_out(&lk); }
-void session_map_again(void) { lock_in(&lk); aa_map_again(core); lock_out(&lk); }
+void session_map(int on)
+{
+  if (!core) return;
+  lock_in(&lk);
+  if (!map_ours) { aa_map(core, on); map_start(on); }  /* the one on an IHU 3.0: session_tick */
+  lock_out(&lk);
+}
+void session_map_again(void) { lock_in(&lk); if (!map_over) aa_map_again(core); lock_out(&lk); }
+void session_map_over(void) { lock_in(&lk); map_over = 1; aa_map(core, 0); lock_out(&lk); }
 void session_audio_focus(int state, int by_itself) { if (state == AA_FOCUS_GAIN) dim_again(); lock_in(&lk); aa_audio_focus(core, state, by_itself); lock_out(&lk); }
 void session_mic(const short *pcm, int samples) { lock_in(&lk); aa_mic(core, pcm, samples); lock_out(&lk); }
 void session_driving(int r) { restricted = r; if (!core) return; lock_in(&lk); aa_driving(core, r ? AA_DRIVE_RESTRICTED : AA_DRIVE_FREE); lock_out(&lk); }
@@ -309,6 +356,8 @@ void session_tick(void)
     int l = video_brightest(part_h + 12, used_h);
     if (l >= 0) { look--; LOG("[session] small view, %d of %d lines: the phone %s (brightest point below: %d)", part_h, used_h, l < 24 ? "has laid itself out for it" : "still draws below it", l); }
   }
+  if (map_ours && !map_over && (g_set.map != MAP_LIVE || !g_set.display)) { LOG("[session] the driver display's map is switched off"); map_over = 1; cluster_stop(); aa_map(core, 0); }
+  if (map_quiet && (int)(now - map_quiet) >= 1000) { map_quiet = 0; cluster_stop(); }
   if (now - stats_at >= 5000 && aa_stage_of(core) >= AA_TLS) {
     static unsigned decoded, drawn;
     aa_counts c;

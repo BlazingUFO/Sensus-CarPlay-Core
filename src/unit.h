@@ -39,7 +39,7 @@ typedef struct {
   int fps, size;                                       /* size of what is shown, in percent */
   int mic, night;                                      /* night 0: as the car, 1: day, 2: night */
   int hide_clock, unacked, right_hand_drive;
-  int take_over;                                       /* 1: put a phone into accessory mode ourselves, 0: leave that to the car's own app */
+  int take_over;                                       /* 1: put a phone into accessory mode ourselves, 0: leave that to the car's own app, 2: as 1, and forget that a take-over went wrong */
   int radio_guidance;                                  /* 1: try to speak over the radio */
   int sample;                                          /* 1: the start of the pictures is kept beside the log, for looking at it on a PC */
   int full_w, full_h;                                  /* the full-screen place, as last seen */
@@ -47,12 +47,15 @@ typedef struct {
   int display;                                         /* the driver display. 0: left alone, 1: the song, 2: the next turn in its place while the phone guides */
 #define MAP_LIVE 3
   int map, map_dpi;                                    /* a small map there, drawn by the phone, 1: when no route runs, 2: always, MAP_LIVE: a live one instead, see plane.c; how large things are on it */
-  int protocol;                                        /* version 1.x is asked for */
+  int protocol;                                        /* version 1.x is asked for; with the live map on an IHU 3.0 it is 4.3, see session_open */
   char bluetooth[20], phone_address[20];
   int portrait;                                        /* 1: an upright picture is asked for, 720x1280, of which more fits this screen. Not tried in a car */
   int small_layout;                                    /* 1: the phone is asked to lay itself out for the small view */
   int full;                                            /* 1: full screen by itself when it is opened and when the car starts */
   int dpi;                                             /* what the phone is told, whatever the picture is; 0: as size says */
+  int from_car_start;                                  /* the service that keeps the car's own Android Auto from the phone while the app is closed. 0: on an IHU 3.0 only, 1: on, 2: off */
+  int decoder_30;                                      /* an IHU 3.0. 0: the unit's own filters and video plane (graph30.c), 1: vdp.c, a test */
+  int map_card;                                        /* an IHU 3.0. 1: the phone draws the next turn into its live map itself, as a large card */
 } settings;
 extern settings g_set;
 void settings_load(void);
@@ -61,8 +64,11 @@ int settings_text(const char *text, u32 n);            /* takes over what is in 
 
 /* ---- usb.c ---- */
 void usb_start(void);
+void usb_end(void);                                    /* the app leaves */
 void usb_retry(void);                                  /* the user wants another try */
 void usb_wake(void);                                   /* there is something to send */
+enum { PHONE_NONE, PHONE_OURS, PHONE_CARS, PHONE_COMING };
+int usb_phone(void);                                   /* the phone on the cable: none as an accessory, ours, the car's own Android Auto has it, or it is on its way from that one to us */
 
 /* ---- net.c: the same without a cable; firewall.c, permit.cpp: the leave for it ---- */
 int firewall_permit(int port);
@@ -102,6 +108,8 @@ void session_video_again(void);
 void session_map(int on);
 void session_map_again(void);
 void session_map_done(int frames);
+void session_map_over(void);                           /* it cannot be shown: the phone need not send it any more in this session */
+int old_unit(void);                                    /* 1: an IHU 3.0 */
 int session_map_wide(void);                            /* 1: the phone was offered the live map's size */
 void touch_stack(int pages);                           /* before a function with large frames runs on a thread */
 void session_screen(int ours);                         /* the picture can be seen */
@@ -111,8 +119,11 @@ enum { ID_GOOD = 1, ID_UNUSABLE, ID_MISSING };         /* 0: not looked yet */
 typedef struct { int stage, video_bad, connected, projecting, stock_app, stick, identity, sign, guiding, playing;
                  char head[80], detail[260], turn[170], distance[60], title[170], artist[170], album[170], phone[120], lanes[64]; } ui_state;
 void session_ui(ui_state *u);
+int session_turn_ours(void);                            /* 1: the phone leaves the next turn out of its map on the driver display, and we show it */
 void ui_video_bad(int bad);                            /* 1: the decoder does not work, 2: it is left alone, see video_check */
 void ui_link(int connected, const char *head, const char *detail);     /* what the cable is doing, while there is no session */
+
+#define LEFT_OPEN L"\\Temp\\AAProdigy-decoder.open"     /* there while a program has the 3.0's decoder open: vdp.c, graph30.c */
 
 /* ---- vdp.c: the decoder of an IHU 3.0. All on one thread. ---- */
 int vdp_open(int w, int h, int fps);                     /* 1: it runs, 0: it does not, -1: the car itself has it */
@@ -125,6 +136,7 @@ void vdp_close(void);
 void video_start(int width, int height, int crop_x, int crop_y, int crop_w, int crop_h);     /* a new stream; once per session */
 void video_push(const u8 *p, u32 n, u32 ts, int config);
 void video_stop(void);
+void video_end(u32 ms);                                /* the app is leaving: stops, and waits this long at most until the decoder is closed */
 void video_check(void);                                /* at the start: did the last run end while the decoder was being opened? Then it is left alone */
 void video_dare(void);                                 /* until the user wants it all the same */
 extern volatile unsigned video_pictures;               /* how many have been decoded */

@@ -1,19 +1,31 @@
 # Android Auto+ in detail
 
 ## The IHU 3.0 and 3.1
-The 3.2 decodes the phone's video with `libomxr_core.dll`. The 3.0 does not have it: there a second processor decodes, reached through the drivers `VDP1:` and
-`CPM1:`. The app has a second decoder for that, `src/vdp.c`, which is used only when `libomxr_core.dll` is missing. Everything else is the same as on the 3.2.
+The 3.2 decodes the phone's video with `libomxr_core.dll` and the app draws the pictures itself. The 3.0 does not have that library. There the app joins two parts
+of the unit itself, its H.264 decoder filter and its video renderer, and the renderer draws on the unit's video plane, under the app's window, which is left
+see-through there (`src/graph30.c`). The phone is asked for 1280x720 at 30 and uses the middle 640 columns, shown as 748x840.
 
-**Tested on a PC:** the 3.0's own decoder library and this app were given the same video, and told the second processor the same, message for message
-(`tests/vdp_same.py`). The whole app also runs against a stand-in for that processor, with one that is busy, fails, or says nothing.
+**Seen in a car (one S90 of 2018 with an IHU 3.0, by cable, December 2026), with this code on top of 1.2.1-beta:** the picture sharp and in full screen, the
+finger where the picture is, music, back to the tile and to full screen again, a phone that was plugged in before the app was there, and
+the [live map](#the-driver-display) on the driver display at the same time, also with the app closed to its tile. The app was a media app there (`Category = 1`, as in the 3.0 build below), and so
+in the car's media place. The longest look at the log was three minutes with a phone: 4849 pictures came and 4848 were drawn. **Not seen in a car:** the same code on top of 1.12.0, a long drive, the reversing camera with this app, a call, and Wi-Fi.
+The small view does not show Android Auto on a 3.0 yet, but the page: the unit's video plane has only been tried in full screen. `portrait`, `fps` and `resolution` do
+nothing there. What a 3.1 has inside is not known.
 
-**Not tested:** a real 3.0. The stand-in answers as the library expects it, but the real processor may do something else, and how fast its pictures can be read is
-not known. What a 3.1 has inside is not known either: the app takes whichever of the two decoders is there.
+The app does without the leave that the car's own program asks the car for before it decodes. Instead it opens nothing while the display says that a picture of the
+car's is up, while the car's decoder is at work, or after a program has ended with the decoder open. If the filters do not join, everything is let go, it is tried
+once more, and then the page says so.
+
+**Tested on a PC:** `tests/graph30.py` runs `graph30.c` against stand-ins for the filters and the display, and stories 101 to 114 of `tests/emulate.py` the whole app
+on a 3.0. The stand-ins do what was read out of the unit's files; a car may do something else.
+
+`src/vdp.c` is a second way for the 3.0, straight to its second processor through the drivers `VDP1:` and `CPM1:`, tested on a PC only (`tests/vdp_same.py`). It
+is used only with `decoder_30 = 1` in the [settings](#settings-from-a-stick), never by itself.
 
 Only one program at a time can use the 3.0's decoder. While Android Auto+ shows the phone, the car cannot play a film from a stick, and the other way round.
 
 **If you try it:** in Homebrew, add the repository `aaayd/SPAppstore-Repo@beta`; the main one offers the app for the 3.2 only. Parked, with the engine on. Send the [log](#logs) in an [issue](https://github.com/aaayd/SensusAndroidAutoPlus/issues), whether it works or not: the
-lines with `[vdp]` and `[video]` tell what the decoder said. If the unit restarts while the decoder starts, the app leaves it alone the next time and says so.
+lines with `[graph]` and `[video]` tell what the unit's filters and its display said. If the unit restarts while the decoder starts, the app leaves it alone the next time and says so.
 
 ## Wi-Fi: once, on the phone
 Open Android Auto's settings, tap *Version* ten times and accept the developer mode. After that the menu at the top right has *Start head unit server*.
@@ -23,7 +35,21 @@ If the phone takes the connection but does not answer, stop its head unit server
 ## Beside the car's own Android Auto
 While Android Auto+ is open, the car's own Android Auto is kept off the phone. To use that one again, close the app and plug the phone in anew.
 
-Its auto-launch has to be off, because the unit closes this app when the car's own one comes to the screen.
+**On an IHU 3.1 or 3.2** its auto-launch has to be off, because the unit closes this app when the car's own one comes to the screen.
+
+**On an IHU 3.0** the same holds for the package that everyone gets. There is a build for the 3.0 only (`python build.py car <XX> 3.0`, see `app-3.0.conf`), which is a media app, in the
+car's media place, and comes with a small service (`service/service.c`) that the unit starts with the car, long before the tile is opened. It is a build of its own because a
+service that crashes would take the unit down at every start, and it has run in one car only. The car's
+own Android Auto begins when the USB driver tells it of a phone; the service hears that in its place, as the app does while it is open. So the car's own
+one never has the phone, and it asks for the screen only once it has one: its auto-launch can stay on. A phone that it got first, because it was plugged
+in while the car started, is reset once, which to the car's own Android Auto is a phone being unplugged. The phone then waits until you open
+Android Auto+; the app does not open by itself.
+
+Nothing of the car is changed and no program is ended. To have the car's own Android Auto back on a 3.0, set `from_car_start = 2`
+([settings from a stick](#settings-from-a-stick)) or uninstall the app. On a 3.2 that build's service does nothing.
+
+**Seen in one car:** with auto-launch left on, a phone that was in before the service began was reset once and then came to this app, without a restart of the unit.
+If the car's own Android Auto comes to the screen all the same, turn its auto-launch off and send the [log](#logs) with `view-service.log`: it says what the service did.
 
 ## The voice button
 Hold the voice button on the steering wheel for about a second, and the phone's assistant listens, as with the car's own Android Auto. A short press is
@@ -46,13 +72,19 @@ screen with the next connection after it is switched on. Its pictures are decode
 or fewer on a slow unit. Off, the phone is not told of it and nothing of it runs. If the phone draws nothing there, the cover or the sign stays. `map_dpi` in the settings file (120 to 480, usually 240)
 makes things on it larger or smaller. In the log: `[map]`.
 
-**The live map** (*Map on it: Live*, `driver_display_map = 3`): **an experiment, off unless you choose it.** It has run for minutes in a car, but once the head unit restarted a few seconds after it began, and whether the live map was the reason is not known. Choose it only if you accept that; the still map (*No route*, *Always*) does not use this way. For the 12.3-inch driver display. The phone's second picture is drawn as a moving
+**The live map** (*Map on it: Live*, `driver_display_map = 3`): **an experiment, off unless you choose it.** A 3.0 goes another way, see below. On a 3.2 it has run for minutes in a car, but once the head unit restarted a few seconds after it began, and whether the live map was the reason is not known. Choose it only if you accept that; the still map (*No route*, *Always*) does not use this way. For the 12.3-inch driver display. The phone's second picture is drawn as a moving
 map, 640x480, on the plane that the unit's own navigation uses for that display (`src/plane.c`; how it is reached was read in the code of a 3.2). It is still decoded on the processor,
 which gets half of one core at most; how many pictures a second that gives on the unit is not known. Anything unexpected (another kind of display, another size, an OpenGL error) and the small still map is shown
 instead, when no route runs. If the app ends while the live map is starting, it is left alone until *Live* is chosen anew. What to know:
 - The navigation draws into the same place. With its own map live, the two may take turns. `[plane]` in the log says how many frames were not seen on the display.
-- The display probably shows that place only with the navigation chosen in the car's settings (My Car, Displays).
+- **It only shows if you change the driver display application to Map** in the car.
 - When the phone draws nothing, the live map is switched off or the phone is gone, the place is wiped, and the navigation's map is back when it draws next.
+
+**The live map on an IHU 3.0** goes another way, and has been seen in a car. The picture is decoded by FFmpeg's H.264 decoder (`src/clusterdec.c`), whose ARM code makes it
+about 12 pictures a second there, and drawn on the surface that the unit has for that display (`src/clusterout.c`), by a thread that everything else goes before. The
+phone is told which part the gauges cover. The app asks it for protocol version 4.3, the lowest from which on the phone leaves its large card with the next turn out
+of the map when it is told so; sign, distance and street are drawn by the app instead, small, over the upper edge (`src/strip.c`). If the phone refuses 4.3, or with
+`map_card = 1`, 1.6 is asked for and the phone draws its card. If the map cannot be shown, the log says why in lines with `[cluster]` and `[surface]`, and the rest goes on without it.
 
 ## The small view
 Above the phone's picture, where the car itself takes the touches, stands the next turn while the phone guides (sign, distance, road), otherwise the song with its cover, otherwise the name of the app.
@@ -74,11 +106,14 @@ folder named `AAProdigy`; the app takes them over and they override the built-in
 ## Settings from a stick
 `AAProdigy/settings.txt`, lines `name = value`: `resolution` 480/720/1080, `portrait` 0/1 (1: the phone is asked for 720x1280, of which
 720x824 is shown instead of 628x720; a phone with Android Auto 18.2 does it, no car's decoder has been tried; if it fails the app goes back to 0 by itself), `fps` 30/60, `size` 60-180, `dpi` 60-400 (instead of `size`; 0: by `size`), `wireless` 0/1, `driver_display` 0/1/2, `driver_display_map` 0/1/2/3, `phone_address` (if the phone is not
-the network's gateway), `night` 0 car/1 day/2 night, `microphone` 0/1 (0: the phone gets silence; it does not work with a unit that has none), `take_over` 0/1 (0: never switch the phone over ourselves), `guidance_over_radio` 0/1,
-`pictures_ahead` 1-10, `protocol` 1-7 (version 1.x), `hide_clock` 0/1, `right_hand_drive` 0/1, `bluetooth_address`, `keep_pictures` 0/1, `full_screen` 0/1, `small_layout` 0/1 (0: the phone is not asked to fit into the small view)
+the network's gateway), `night` 0 car/1 day/2 night, `microphone` 0/1 (0: the phone gets silence; it does not work with a unit that has none),
+`take_over` 0/1/2 (0: never switch the phone over ourselves, 2: dare it once more after a take-over from the car's own Android Auto went wrong; take the stick out afterwards), `guidance_over_radio` 0/1,
+`from_car_start` 0/1/2 (only the [build for the 3.0](#beside-the-cars-own-android-auto): the service that keeps the car's own Android Auto from the phone while the app is closed. 0: on an IHU 3.0 only, 1: on, 2: off),
+`pictures_ahead` 1-10, `decoder_30` 0/1 (an IHU 3.0; 1: the test decoder `vdp.c`), `protocol` 1-7 (version 1.x; with the live map on an IHU 3.0 see above), `map_card` 0/1 (an IHU 3.0; 1: the phone draws the next turn into the live map itself),
+`hide_clock` 0/1, `right_hand_drive` 0/1, `bluetooth_address`, `keep_pictures` 0/1, `full_screen` 0/1, `small_layout` 0/1 (0: the phone is not asked to fit into the small view)
 
 ## Logs
-`\HDD3\homebrew\logs\AAProdigy\view.log`, the folder all homebrew apps share, and a copy in `AAProdigy` on any USB stick. No names, numbers, titles,
+`\HDD3\homebrew\logs\AAProdigy\view.log`, the folder all homebrew apps share, and a copy in `AAProdigy` on any USB stick. The service writes a few lines per drive to `view-service.log`, which goes to the stick with them. No names, numbers, titles,
 streets or addresses are in them.
 
 ## Names
@@ -86,7 +121,7 @@ Up to 0.1.3 this app was called AAProdigy, and its files and folders still are. 
 Windows CE 7 and Qt 5.1, so its protocol and pages are written anew here.
 
 ## Building and testing
-`python build.py car <XX>` makes `build/car/*.vbf`. `python tests/run.py` runs every test (`tests/vdp_same.py` only with a ROM image of your own, see there; needs `pip install "unicorn>=2" pillow PySide6-Essentials ziglang`, and OpenSSL).
+`python build.py car <XX>` makes `build/car/*.vbf`, `python build.py car <XX> 3.0` the 3.0 build in `build/car-3.0`. `python tests/run.py` runs every test (`tests/vdp_same.py` only with a ROM image of your own, see there; needs `pip install "unicorn>=2" pillow PySide6-Essentials ziglang`, and OpenSSL).
 
-`core/` is the protocol and has nothing of the unit in it; `src/usb.c` and `src/net.c` are the two links, `video.c`, `vdp.c` (the 3.0's decoder) and `screen.c` the picture, `sound.c` and `mic.c`
-the sound, `car.c` driving and night, `wheel.c` the voice button, `shell.cpp` the window.
+`core/` is the protocol and has nothing of the unit in it; `src/usb.c` and `src/net.c` are the two links, `video.c`, `graph30.c` (the 3.0's picture), `vdp.c` and `screen.c` the picture, `cluster.c` the map on the driver display, `sound.c` and `mic.c`
+the sound, `car.c` driving and night, `wheel.c` the voice button, `shell.cpp` the window. `service/service.c` is the second program of the 3.0 build, there from the start of the car.

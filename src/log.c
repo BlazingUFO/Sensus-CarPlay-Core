@@ -5,6 +5,7 @@
  * it may be sent away, so nothing private belongs into a line: no name, title, street, number, address. */
 #include "unit.h"
 #include "../ihu/applog.h"
+#include "../ihu/thread.h"
 
 #define ROOM (512 * 1024u)
 #define FILE_MOST (6u * 1024 * 1024)                   /* then only what matters, and nothing after twice that */
@@ -274,7 +275,7 @@ void *(*copy_fast)(void *, const void *, size_t) = memcpy;
 HANDLE thread_start(const char *name, DWORD (*fn)(void *), void *arg, DWORD stack, int priority)
 {
   DWORD id = 0;
-  HANDLE th = CreateThread(0, stack, fn, arg, stack ? 0x10000 /* STACK_SIZE_PARAM_IS_A_RESERVATION */ : 0, &id);
+  HANDLE th = ihu_thread(stack, fn, arg, stack ? 0x10000 /* STACK_SIZE_PARAM_IS_A_RESERVATION */ : 0, &id);
   if (!th) { LOGE("[thread] %s cannot be started, error %u", name, GetLastError()); return 0; }
   static int (*set)(HANDLE, int);
   if (!set) { HANDLE core = LoadLibraryW(L"coredll.dll"); if (core) set = GetProcAddressW(core, L"CeSetThreadPriority"); }

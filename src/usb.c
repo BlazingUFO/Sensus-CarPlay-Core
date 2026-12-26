@@ -74,7 +74,8 @@ static DWORD keep_car_out(void *unused)
 {
   (void)unused;
   for (;;) {
-    DWORD k = WaitForMultipleObjects(3, car_events, 0, 0xFFFFFFFFu);
+    while (!g_set.take_over) Sleep(500);               /* switched off by a stick's settings: the car's own app hears of the next phone again */
+    DWORD k = WaitForMultipleObjects(3, car_events, 0, 1000);
     if (k == 0) attached++;
     else if (k == 1) kept++;
     else if (k == 2) {
@@ -83,7 +84,7 @@ static DWORD keep_car_out(void *unused)
       if (control(RESULT, 0, 0, &r, sizeof r, &got)) { answer = (int)r.type; LOG("[usb] the driver has asked the phone to switch over: answer %d (0 is good), vendor %04x product %04x", r.type, r.vendor, r.product); }
       else LOG("[usb] the driver has asked the phone to switch over, but does not tell how it went, error %u", GetLastError());
     }
-    else Sleep(1000);
+    else if (k != WAIT_TIMEOUT) Sleep(1000);
   }
 }
 static void keep_car_out_start(void)
@@ -99,6 +100,16 @@ static void keep_car_out_start(void)
   if (!car_events[0] || !car_events[1] || !car_events[2]) { LOGE("[usb] the driver's events cannot be opened, errors %u %u: the car's own Android Auto may take the phone", a, b); return; }
   LOG("[usb] the driver's events are heard here first from now on (%u %u, 183 is good)", a, b);
   thread_start("keep car out", keep_car_out, 0, 0, 100);
+}
+
+/* While the app is closed its service (service/service.c) listens in its place, if it runs. It sets this event when it has kept a phone from
+ * the car's app: that one is an accessory already, and was never the car's. Each such phone is told once. */
+static HANDLE held_event;
+static int held_by_service(void)
+{
+  if (!held_event || WaitForSingleObject(held_event, 0) != WAIT_OBJECT_0) return 0;
+  ResetEvent(held_event);
+  return 1;
 }
 
 /* ---- what is plugged in ---- */
@@ -299,6 +310,63 @@ static int reconnect(void)
 
 /* ---- one session ---- */
 static int crossed;                                    /* it ended because another program was reading as well */
+
+/* ---- a phone that the car's own Android Auto has ----
+ * It is reset, and comes back to this app. The car's app is busy with it at that moment, and a unit has restarted when a phone was taken from it
+ * (in another way than this one). So a small file is written before the reset, straight to the disk, and taken away a minute later. Is it still
+ * there at the next start, then no phone is taken from the car's app any more, and the driver is asked to plug it in anew; take_over = 2 dares it again.
+ * Only on an IHU 3.0. A 3.2 has taken it over many times without harm, and a drive that ends within that minute must not cost the user the take-over. */
+enum { LET_GO = 3000 };
+static volatile int whose;
+static int burnt;
+static u32 took_at;
+int usb_phone(void) { return whose; }
+static HANDLE ours, burnt_event;                       /* what the service is told, and what it tells: a phone here is ours; a reset has gone wrong before */
+static void now_is(int w) { whose = w; if (ours) { if (w == PHONE_OURS) SetEvent(ours); else ResetEvent(ours); } }
+static void took(int on)
+{
+  wchar_t w[320];
+  DWORD put;
+  if (!old_unit()) return;
+  wsprintfW(w, L"%stakeover.try", g_data);
+  took_at = on ? GetTickCount() | 1 : 0;
+  if (!on) { DeleteFileW(w); return; }
+  log_flush();
+  HANDLE h = CreateFileW(w, GENERIC_WRITE, 0, 0, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL | 0x80000000u, 0);     /* FILE_FLAG_WRITE_THROUGH */
+  if (h == INVALID_HANDLE_VALUE) return;
+  WriteFile(h, "1", 1, &put, 0);
+  FlushFileBuffers(h);
+  CloseHandle(h);
+}
+void usb_end(void) { if (took_at) took(0); }           /* the app leaves in good order: nothing has gone wrong */
+static void took_check(void) { if (took_at && GetTickCount() - took_at > 60000) took(0); }
+static void took_before(void)
+{
+  wchar_t w[320];
+  wsprintfW(w, L"%stakeover.try", g_data);
+  if (g_set.take_over == 2) {                          /* once: from here on it is 1 again */
+    LOG("[usb] take_over = 2: the phone may be taken from the car's own Android Auto again");
+    DeleteFileW(w);
+    wsprintfW(w, L"%sservice.try", g_data);
+    DeleteFileW(w);
+    if (burnt_event) ResetEvent(burnt_event);
+    g_set.take_over = 1;
+    settings_save();
+    return;
+  }
+  if (!old_unit()) return;
+  if (!ihu_file_exists(w) && (!burnt_event || WaitForSingleObject(burnt_event, 0))) return;
+  burnt = 1;
+  LOGE("[usb] the last run ended within a minute of taking a phone from the car's own Android Auto: that is not done again (take_over = 2 dares it)");
+}
+static void ask_for_plug(void)
+{
+  now_is(PHONE_CARS);
+  ui_link(0, "Phone found", "The car's own Android Auto has it. Unplug the phone and plug it in again.");
+  while (cable()) Sleep(200);
+  now_is(PHONE_NONE);
+  again = 0;
+}
 static int talk(void)                                  /* 1: the connection broke, 0: the session came to an end of its own */
 {
   static u8 b[65536];
@@ -339,7 +407,7 @@ static int talk(void)                                  /* 1: the connection brok
         Sleep(5);
       }
     }
-    if (now - tick >= 100) { tick = now; session_tick(); }
+    if (now - tick >= 100) { tick = now; session_tick(); took_check(); }
     /* a new start: the phone is told, and gets half a second to say goodbye */
     if (again && !leaving) { again = 0; leaving = 1; left = now; LOG("[usb] a new start is wanted"); session_bye(); }
     if (leaving && now - left > 500) session_drop("started again");
@@ -365,10 +433,18 @@ static DWORD reader(void *unused)
   int mine = 0, crossings = 0, listed = 0;            /* mine: this connection was made while the car's app was kept out */
   (void)unused;
   memset(&before, 0, sizeof before);
+  /* The car's own Android Auto asks for the screen once it has a phone, and the unit closes this app when it gets it. So it is kept out from the
+   * first moment, not after the wait below. The service stops listening when it sees the first of these two. */
+  CreateEventW(0, 1, 0, L"AAProdigy_view");
+  held_event = CreateEventW(0, 1, 0, L"AAProdigy_held");
+  ours = CreateEventW(0, 1, 0, L"AAProdigy_ours");
+  burnt_event = CreateEventW(0, 1, 0, L"AAProdigy_burnt");
+  if (session_ready() && open_driver()) keep_car_out_start();
   Sleep(1500);                                         /* the unit's libraries set themselves up while the window comes up */
   open_driver();
   LOG("[usb] at the start: %s", cable() ? "a phone is connected as an accessory" : "no accessory");
   registered(known, 20);
+  took_before();
   thread_start("usb writer", writer, 0, 0, 245);
   for (;;) {
     if (!session_ready()) {                            /* without it no phone talks to us; until then all is left to the car's own app */
@@ -381,13 +457,20 @@ static DWORD reader(void *unused)
     if (aoa != INVALID_HANDLE_VALUE) keep_car_out_start();
     if (cable()) {
       if (!mine) for (int i = 0; i < 5 && attached == mark; i++) Sleep(50);      /* the event comes a moment after the state */
+      if (!mine && attached == mark && held_by_service()) { mine = 1; LOG("[usb] this phone was kept for the app while it was closed: the car's own Android Auto has not had it"); }
       if (!mine && attached == mark && g_set.take_over) {
+        if (burnt) { ask_for_plug(); since = GetTickCount(); continue; }
         LOG("[usb] this phone was connected before this app listened: it is connected anew, so that the car's own Android Auto lets go of it");
         ui_link(0, "Phone found", "Taking it over from the car ...");
+        took(1);
+        now_is(PHONE_COMING);
+        u32 asked = GetTickCount();
         reconnect();
-        if (!cable()) { mine = 0; since = GetTickCount(); continue; }
+        if (!cable()) { mine = 0; now_is(PHONE_NONE); since = GetTickCount(); continue; }
+        /* to the car's app that was a phone being unplugged: it puts its picture and the decoder away by itself, and gets the time for it */
+        while (old_unit() && cable() && GetTickCount() - asked < LET_GO) Sleep(100);
       }
-      mine = 1; mark = attached; listed = 1;
+      mine = 1; mark = attached; listed = 1; now_is(PHONE_OURS);
       ui_link(1, "Phone connected", "");
       u32 began = GetTickCount();
       stuck = 0;
@@ -396,8 +479,10 @@ static DWORD reader(void *unused)
       if (GetTickCount() - began > 60000) failed = 0;  /* it went well for long: the next failure is a first one again */
       failed = stage == AA_FAILED || stuck ? failed + 1 : 0;
       LOG("[usb] kept from the car's own Android Auto so far: %u connections, %u times data", attached, kept);
-      if (!cable()) { mine = 0; tries = 0; since = GetTickCount(); looked = since - 500; memset(&before, 0, sizeof before); continue; }     /* what is there now is judged anew */
+      if (!cable()) { mine = 0; now_is(PHONE_NONE); tries = 0; since = GetTickCount(); looked = since - 500; memset(&before, 0, sizeof before); continue; }     /* what is there now is judged anew */
       if (!crossed) crossings = 0;
+      if (crossed && burnt) { ask_for_plug(); mine = 0; since = GetTickCount(); continue; }
+      if (crossed) took(1);
       /* still there: once more by itself after a failure, otherwise when the user says so or the phone is plugged in anew */
       if (crossed && crossings < 3) { crossings++; LOG("[usb] two programs on one phone: connected anew, %d of 3", crossings); Sleep(300); }
       else if (failed == 1) { Sleep(1500); }
@@ -406,7 +491,8 @@ static DWORD reader(void *unused)
       if (cable()) { reconnect(); if (cable()) mark = attached; }
       continue;
     }
-    mine = 0;
+    mine = 0; now_is(PHONE_NONE);
+    took_check();
     if (GetTickCount() - looked >= 500) {
       looked = GetTickCount();
       look(&now);

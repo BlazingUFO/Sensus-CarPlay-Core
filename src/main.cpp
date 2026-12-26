@@ -4,6 +4,9 @@
  * the HMI (shell.cpp), and runs everything else on threads of its own. The start-up is Homebrew's (SPAppstore), which runs on a car. */
 #include "view.h"
 #include "args.h"
+extern "C" {
+#include "cluster.h"
+}
 
 void operator delete(void *) noexcept {}                 /* nothing here is ever freed */
 void operator delete(void *, unsigned int) noexcept {}
@@ -75,8 +78,11 @@ extern "C" int ihu_main(void)
   int rc = QGuiApplication::exec();
   LOG("[view] exit %d", rc);
   permit_stop();
+  usb_end();
   session_bye();
   map_end();
+  cluster_end(1000);                                       /* the driver display is given back by the thread that has it */
+  video_end(2500);
   Sleep(400);
   log_flush();
   return rc;

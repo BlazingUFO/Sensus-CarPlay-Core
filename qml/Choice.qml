@@ -5,6 +5,7 @@ Card {
     id: me
     property string name: ""
     property string hint: ""
+    property string note: ""                       // a line of its own under the rest
     property variant values: []
     property variant texts: []
     property bool flip: false
@@ -12,12 +13,13 @@ Card {
     property int what: 0
     property bool own: false                       // true: the page itself sees to what is chosen
     signal picked(int value)
-    height: 62
-    Text { x: 24; height: parent.height - (me.hint === "" ? 0 : 24); verticalAlignment: Text.AlignVCenter; text: me.name; color: plane.ink; font.pixelSize: 26 }
+    height: note === "" ? 62 : 90
+    Text { x: 24; height: 62 - (me.hint === "" ? 0 : 24); verticalAlignment: Text.AlignVCenter; text: me.name; color: plane.ink; font.pixelSize: 26 }
     Text { x: 24; y: 35; text: me.hint; color: plane.soft; font.pixelSize: 19 }
+    Text { objectName: "note" + me.what; visible: me.note !== ""; x: 24; y: 62; width: parent.width - 48; elide: Text.ElideRight; text: me.note; color: plane.soft; font.pixelSize: 19 }
     Rectangle {
         visible: !me.flip
-        anchors { right: parent.right; rightMargin: 14; verticalCenter: parent.verticalCenter }
+        y: 4; anchors { right: parent.right; rightMargin: 14 }
         width: 420; height: 54; radius: 27; color: "transparent"; border.color: plane.line; border.width: 2
         Repeater {
             model: me.values.length
