@@ -47,6 +47,8 @@ static int built, opened, shown, view_built[2], view_open[2];
 static u32 phys[2];
 static u8 *mem[2];
 static u32 opened_at, pictures, skipped, slow;
+static struct { u32 n, paint, paint_most, flip, flip_most, others; } sum;     /* of the last 300 pictures. others: somebody else had changed the buffers since ours */
+static u32 ours;                                       /* the buffer we showed last */
 
 /* ---- care ---- */
 static volatile int hold;
@@ -168,6 +170,7 @@ int clusterout_open(void)
   LOG("[surface] the driver display is asked for");
   if (!proven) mark(1);
   pictures = skipped = slow = 0;
+  memset(&sum, 0, sizeof sum);
   fresh(&surface); fresh(&window[0]); fresh(&window[1]);
   f.make(surface.body); built = 1;
   int ok = f.open(surface.body, 1, 1);
@@ -233,11 +236,11 @@ static struct {
   int pw, ph, cx, cy, cw, ch;                          /* what it was worked out for */
   int ox, oy, ow, oh;                                  /* where on the display the part goes: all of it, in its own shape */
   u32 step_x, step_y;                                  /* of the source per point of the display, in 1/65536 */
-  int exact;
+  int exact, by_16;                                    /* point for point; and so that convert.c can do it, sixteen at a time */
   u16 sx[W]; u8 fx[W];
   u32 turn, done[2];                                   /* the edges beside the picture are made black once per buffer */
 } g;
-static u32 line[W];
+static u32 line[W] __attribute__((aligned(64)));
 
 static u32 place(u32 i, u32 step, int most, u32 *part)  /* the source point for point i of the display, and how far towards the next, in 1/256 */
 {
@@ -259,6 +262,7 @@ static void lay_out(const cluster_picture *p, int cx, int cy, int cw, int ch)
   g.ox = (W - g.ow) / 2; g.oy = (H - g.oh) / 2;
   g.step_x = ((u32)cw << 16) / (u32)g.ow; g.step_y = ((u32)ch << 16) / (u32)g.oh;
   g.exact = g.step_x == 65536 && g.step_y == 65536;
+  g.by_16 = g.exact && !(cx & 1) && !(g.ow & 15);
   for (int x = 0; x < g.ow; x++) { u32 part; g.sx[x] = (u16)(cx + (int)place((u32)x, g.step_x, cw, &part)); g.fx[x] = (u8)part; }
   g.turn++;
   LOG("[surface] a part of %dx%d at %d,%d of a picture of %dx%d goes to %dx%d at %d,%d%s", cw, ch, cx, cy, p->w, p->h, g.ow, g.oh, g.ox, g.oy, g.exact ? ", point for point" : "");
@@ -274,7 +278,8 @@ static void paint(const cluster_picture *p, u8 *to, int edges)
     const u8 *y0 = p->y + sy * p->y_row, *y1 = fy ? y0 + p->y_row : y0;
     const u8 *u = p->u + (sy >> 1) * p->uv_row, *v = p->v + (sy >> 1) * p->uv_row;
     u32 *out = line + g.ox;
-    if (g.exact) {
+    if (g.by_16) row_to_bgra(out, y0 + g.cx, u + (g.cx >> 1), v + (g.cx >> 1), g.ow);
+    else if (g.exact) {
       for (int x = 0; x < g.ow; x++) { int s = g.cx + x; out[x] = POINT(y0[s], u[s >> 1], v[s >> 1]); }
     } else {
       for (int x = 0; x < g.ow; x++) {
@@ -318,10 +323,13 @@ int clusterout_draw(const cluster_picture *p, int crop_x, int crop_y, int crop_w
     return 1;
   }
   skipped = 0;
+  if (pictures && f.front(surface.body) != ours) sum.others++;
+  u32 t = GetTickCount(), painted;
   paint(p, mem[i], g.done[i] != g.turn);
+  painted = GetTickCount() - t;
   g.done[i] = g.turn;
   if (!shown) { f.show(surface.body, 0); shown = 1; }
-  u32 t = GetTickCount();
+  t = GetTickCount();
   f.flip(surface.body, 0, 0);
   f.flipped(surface.body);
   t = GetTickCount() - t;
@@ -329,6 +337,14 @@ int clusterout_draw(const cluster_picture *p, int crop_x, int crop_y, int crop_w
   if (t < SLOW_MS) slow = 0;
   else if (++slow >= SLOW_MOST) return surprise("the display takes too long to change buffers: another program may be drawing there", (int)t, (int)slow);
   if (!pictures++) LOG("[surface] the first picture is on the driver display, %u ms to change buffers", t);
+  ours = hidden;
+  sum.paint += painted; sum.flip += t;
+  if (painted > sum.paint_most) sum.paint_most = painted;
+  if (t > sum.flip_most) sum.flip_most = t;
+  if (++sum.n == 300) {
+    LOGD("[surface] the last 300 pictures: painting %u ms on average, %u at most; changing buffers %u, %u; %u times somebody else had changed them", sum.paint / 300, sum.paint_most, sum.flip / 300, sum.flip_most, sum.others);
+    memset(&sum, 0, sizeof sum);
+  }
   if (!proven && pictures >= PROOF_PICTURES && GetTickCount() - opened_at >= PROOF_MS) { proven = 1; mark(0); LOG("[surface] %u pictures in %u s: the driver display works here", pictures, PROOF_MS / 1000); }
   return 1;
 }

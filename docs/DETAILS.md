@@ -32,6 +32,8 @@ Open Android Auto's settings, tap *Version* ten times and accept the developer m
 
 If the phone takes the connection but does not answer, stop its head unit server in the same menu and start it again.
 
+**The network.** The car and the phone have to share one Wi-Fi network. The simplest way is to make a hotspot on the phone and join the car to it (the car's *Wi-Fi* settings); the phone is then the network's gateway, and the app looks for the head unit server there. The unit reaches that gateway through its connectivity module, so its own gateway in `GetAdaptersInfo` is the module, not the phone. When the module is in the way the app finds the phone by itself — it is the unit's second hop to the internet, so a short traceroute (an echo towards 8.8.8.8 that ends at the second hop) names it, and failing that it tries, one in each round of a few seconds, the addresses an Android hotspot hands out (`192.168.43.1`, then `.44.1`, `.45.1`). You should not need to set anything; but if your phone cannot be found this way, put its address in `phone_address` (see [below](#settings-from-a-stick)), which you can read by joining the phone's hotspot with a laptop and looking at its gateway (`ip route`).
+
 ## Beside the car's own Android Auto
 While Android Auto+ is open, the car's own Android Auto is kept off the phone. To use that one again, close the app and plug the phone in anew.
 
@@ -85,8 +87,10 @@ instead, when no route runs. If the app ends while the live map is starting, it 
 - **It only shows if you change the driver display application to Map** in the car.
 - When the phone draws nothing, the live map is switched off or the phone is gone, the navigation's map is back at once.
 
-**The live map on an IHU 3.0** goes another way, and has been seen in a car. The picture is decoded by FFmpeg's H.264 decoder (`src/clusterdec.c`), whose ARM code makes it
-about 12 pictures a second there, and drawn on the surface that the unit has for that display (`src/clusterout.c`), by a thread that everything else goes before. The
+**The live map on an IHU 3.0** goes another way, and has been seen in a car. The picture is decoded by FFmpeg's H.264 decoder (`src/clusterdec.c`), with its ARM code,
+and drawn on the surface that the unit has for that display (`src/clusterout.c`), by a thread that everything else goes before. Up to 3.0.0 that made about 12 pictures a second in the car, 53 to 91 ms each.
+Since 3.1.0 the colours are worked out sixteen points at a time here too (`src/convert.c`), the phone has its answer as soon as a picture is decoded, and what is late is not drawn. How many a second that makes in the car is not known yet:
+the log says it every five seconds (`[cluster] last ...`), and how often somebody else, such as the car's navigation, drew on the same surface (`[surface] the last 300 pictures ...`). The
 phone is told which part the gauges cover. The app asks it for protocol version 4.3, the lowest from which on the phone leaves its large card with the next turn out
 of the map when it is told so; sign, distance and street are drawn by the app instead, small, over the upper edge (`src/strip.c`). If the phone refuses 4.3, or with
 `map_card = 1`, 1.6 is asked for and the phone draws its card. **A 3.1 and a 3.2 have the same look**: the same is asked of the phone, and `src/plane.c` lays our card into the
@@ -111,8 +115,8 @@ folder named `AAProdigy`; the app takes them over and they override the built-in
 
 ## Settings from a stick
 `AAProdigy/settings.txt`, lines `name = value`: `resolution` 480/720/1080, `portrait` 0/1 (1: the phone is asked for 720x1280, of which
-720x824 is shown instead of 628x720; a phone with Android Auto 18.2 does it, no car's decoder has been tried; if it fails the app goes back to 0 by itself), `fps` 30/60, `size` 60-180, `dpi` 60-400 (instead of `size`; 0: by `size`), `wireless` 0/1, `driver_display` 0/1/2, `driver_display_map` 0/1/2/3, `phone_address` (if the phone is not
-the network's gateway), `night` 0 car/1 day/2 night, `microphone` 0/1 (0: the phone gets silence; its switch, and that of `wireless`, is on the settings page only while it is off; it does not work with a unit that has none),
+720x824 is shown instead of 628x720; a phone with Android Auto 18.2 does it, no car's decoder has been tried; if it fails the app goes back to 0 by itself), `fps` 30/60, `size` 60-180, `dpi` 60-400 (instead of `size`; 0: by `size`), `wireless` 0/1, `driver_display` 0/1/2, `driver_display_map` 0/1/2/3, `phone_address` (rarely needed: the phone's address, for a
+phone the app cannot find on its own — not the network's gateway, not a usual Android hotspot one, and not reached by the traceroute), `night` 0 car/1 day/2 night, `microphone` 0/1 (0: the phone gets silence; its switch, and that of `wireless`, is on the settings page only while it is off; it does not work with a unit that has none),
 `take_over` 0/1/2 (0: never switch the phone over ourselves, 2: dare it once more after a take-over from the car's own Android Auto went wrong; take the stick out afterwards), `guidance_over_radio` 0/1,
 `from_car_start` 0/1/2 (only the [build for the 3.0](#beside-the-cars-own-android-auto): the service that keeps the car's own Android Auto from the phone while the app is closed. 0: on an IHU 3.0 only, 1: on, 2: off),
 `pictures_ahead` 1-10, `decoder_30` 0/1 (an IHU 3.0; 1: the test decoder `vdp.c`), `protocol` 1-7 (version 1.x; with the live map see above), `map_card` 0/1 (1: the phone draws the next turn into the live map itself),

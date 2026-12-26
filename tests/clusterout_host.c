@@ -26,6 +26,8 @@ static const char *knob_text(const char *name)
 /* ---- the unit ---- */
 const wchar_t *g_data = L"data\\", *g_app = L"app\\";
 void *(*copy_fast)(void *, const void *, size_t) = memcpy;
+static int rows;                                       /* how many were painted by it. The real one is tests/convert.py's */
+void row_to_bgra(u32 *to, const u8 *y, const u8 *u, const u8 *v, int n) { rows++; if (n & 15) printf("WRONG: a row of %d points\n", n); for (int i = 0; i < n; i++) to[i] = POINT(y[i], u[i >> 1], v[i >> 1]); }
 static u32 now = 1000;
 static int file;                                       /* the marker is there */
 void log_line(int level, const char *f, ...) { char t[400]; va_list ap; va_start(ap, f); fmt_v(t, sizeof t, f, ap); va_end(ap); printf("log %d %s\n", level, t); }
@@ -183,6 +185,6 @@ int main(int argc, char **argv)
   for (int i = 0; i < 2; i++) for (int k = 0; k < PAD; k++) if (buffer[i][-1 - k] != 0xA5 || buffer[i][BYTES + k] != 0xA5) { printf("OVERRUN of buffer %d\n", i); break; }
   int dark = 1;
   for (int i = 0; i < 2; i++) for (int k = 0; k < BYTES; k += 4) if (*(u32 *)(buffer[i] + k) != 0xFF000000u) dark = 0;
-  printf("left: objects %d, open %d, shown %d, views made %d, views open %d, marker %d, flips %d, shows %d, dark %d\n", made, is_open, is_shown, views_made, views_open, file, flips, shows, dark);
+  printf("left: objects %d, open %d, shown %d, views made %d, views open %d, marker %d, flips %d, shows %d, dark %d, rows %d\n", made, is_open, is_shown, views_made, views_open, file, flips, shows, dark, rows);
   return 0;
 }

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Runs build/pkg/AAProdigy.exe, the very file for the unit, in an ARM emulator, with the stand-in phone (phone.py) on its cable.
 
-  python tests/emulate.py <1..40, 101..118> [-v]     one of the stories below; tests/run.py runs them all at once
+  python tests/emulate.py <1..40, 101..119> [-v]     one of the stories below; tests/run.py runs them all at once
   on the processor of an IHU 3.0; with CPU=A15 in the environment on that of a 3.2
   needs: pip install unicorn
 
@@ -28,7 +28,7 @@ import second  # noqa: E402
 STORY = sys.argv[1] if len(sys.argv) > 1 else "1"
 VERBOSE = "-v" in sys.argv
 PKG = os.path.join(HERE, "build", "pkg")
-TEST = os.path.join(HERE, "build", "ihu", "test.exe") if STORY in ("106", "107", "113") else None      # python build.py test: with stand-ins for the map's decoder and surface
+TEST = os.path.join(HERE, "build", "ihu", "test.exe") if STORY in ("106", "107", "113", "119") else None      # python build.py test: with stand-ins for the map's decoder and surface
 CPU = os.environ.get("CPU", "A9")                        # A9: the processor of an IHU 3.0; A15: of a 3.2
 OUT = os.path.join(HERE, "build", "emulate", CPU + "-" + STORY)
 CERTS = os.path.join(HERE, "build", "host", "certs")
@@ -233,6 +233,8 @@ class Usb:                                             # aoap.dll and the bus, a
 class Air:                                             # the Wi-Fi network: what the phone's address answers
     gateway, server, phone, open, tried, blocked, silent = "", False, None, False, 0, False, False
     rule, wants, registered, urls = False, None, "", []    # the rule in the firewall; what has to be registered; what is
+    server_ip = ""                                     # the address that answers when it is not the gateway (a module in between)
+    hop2 = ""                                          # what a time-to-live-2 echo finds (the phone behind the module); "" = no reply
 
 
 class Decoder:
@@ -501,6 +503,12 @@ def on_call(_uc, at, _size, _):
         Usb.resets += 1; r = 1; bus_reset()
     # the network
     elif n in ("WSAStartup", "ioctlsocket", "setsockopt"): pass
+    elif n == "IcmpCreateFile": r = 0xA00
+    elif n == "IcmpSendEcho":                            # a time-to-live-limited echo: the hop that drops it names itself in the reply
+        ttl = uc.mem_read(arg(4), 1)[0]                  # IP_OPTION_INFORMATION.Ttl
+        hop = Air.gateway if ttl == 1 else Air.hop2 if ttl == 2 else ""
+        if hop: uc.mem_write(arg(5), bytes(int(x) for x in hop.split("."))); w32(arg(5) + 4, 11013); r = 1   # ICMP_ECHO_REPLY: Address, then IP_TTL_EXPIRED_TRANSIT
+    elif n == "IcmpCloseHandle": r = 1
     elif n == "WSAGetLastError": r = Air.error
     elif n == "socket": r = 0x900
     elif n == "closesocket": Air.open = False
@@ -510,7 +518,7 @@ def on_call(_uc, at, _size, _):
             uc.mem_write(at_ + 0x10C, b"WLAN1"); uc.mem_write(at_ + 0x1B0, ip.encode()); uc.mem_write(at_ + 0x1D8, gw.encode()); w32(at_ + 0x1A0, 71)
     elif n == "connect":
         fam, port, *ip = struct.unpack(">HH4B", uc.mem_read(arg(1), 8)); Air.tried += 1; assert fam == 0x200 and port == 5277
-        Air.ok = ".".join(map(str, ip)) == Air.gateway and Air.server
+        Air.ok = ".".join(map(str, ip)) == (Air.server_ip or Air.gateway) and Air.server
         need = Air.wants is None or Air.registered == Air.wants
         Air.ok = Air.ok and need and Air.rule and not Air.blocked
         r = 0xFFFFFFFF; Air.error = 10035 if need and Air.rule and not Air.blocked else 10013
@@ -677,7 +685,7 @@ def on_call(_uc, at, _size, _):
         v = Map.answers.pop(0) if Map.answers else 1
         return pause("the map's decoder", now + Map.takes, lambda: False, lambda: v)
     elif n == "test_out_open": assert Map.by is current and not Map.out; Map.out = r = 1
-    elif n == "test_out_draw": assert Map.out and Map.by is current; Map.drawn.append([arg(i) for i in range(4)]); r = int(Map.can_draw)
+    elif n == "test_out_draw": assert Map.out and Map.by is current; Map.drawn.append([arg(i) for i in range(4)]); Map.last.append(len(Map.got)); v = int(Map.can_draw); return pause("the driver display", now + Map.draws, lambda: False, lambda: v)
     elif n == "test_out_close": assert Map.out and Map.by is current; Map.out = 0; Map.log.append("out closed")
     # QtVictoriaIF, AppSettingLib
     elif n.startswith("?GetInstance@QVICIF"): r = 0x7000F100
@@ -698,7 +706,7 @@ def on_call(_uc, at, _size, _):
     uc.reg_write(R[0], r & 0xFFFFFFFF)
 
 
-class Map: dec, out, can_open, can_draw, takes, got, drawn, answers, log, by = 0, 0, True, True, 5, [], [], [], [], None
+class Map: dec, out, can_open, can_draw, takes, draws, got, drawn, last, answers, log, by = 0, 0, True, True, 5, 0, [], [], [], [], [], None
 class Dim: ready, takes, asked, shown, image, points, freed = False, True, [], [], None, None, 0
 
 
@@ -1187,7 +1195,15 @@ def story_7():
     Air.silent = False; Air.open = False; emit("command(int,int)", 1, 0); ok = until(lambda: Air.open, 8000); check("after that it goes on", ok and session(Air.phone))
     Air.open = Air.server = False; advance(5000); p = new_phone(); plug(p); check("a cable goes first when there is one", until(lambda: Usb.connected) and session(p))
     unplug(); Air.blocked = True; advance(9000); check("a firewall is named", "firewall" in the_log() and Air.urls[:2] == ["https://192.168.43.1:443/", "http://192.168.43.1:5277/"], Air.urls)
-    check("no address in the log", "192.168" not in the_log() and "WLAN1" not in the_log())
+    Air.blocked = False; Air.open = Air.server = False; Air.urls = []
+    Air.gateway, Air.server_ip, Air.hop2, Air.server = "198.18.32.1", "10.60.134.80", "10.60.134.80", True   # a module: its gateway is all the unit sees; the phone is two hops out, at an address no guess would find
+    check("a module hides the phone: the unit discovers it two hops out", until(lambda: Air.open, 9000) and session(Air.phone), the_log()[-800:])
+    Air.open = Air.server = False; advance(6000)                                      # the session ends; nothing reconnects in the gap
+    Air.server_ip, Air.hop2, Air.server = "192.168.43.1", "", True                    # next time the trace finds nothing, but a known hotspot gateway still reaches it
+    check("and if the trace finds nothing, a known hotspot gateway still reaches it", until(lambda: Air.open, 20000) and session(Air.phone))
+    Air.open = Air.server = False; unplug(); advance(20000); n, t0 = Air.tried, now; advance(20000); check("nobody there: one guess in a round, so no more than one address in 3 s", 2 <= Air.tried - n <= 7, Air.tried - n)
+    p = new_phone(); plug(p); t0 = now; check("and a cable is seen as soon as before", until(lambda: Usb.connected, 6500) and session(p), now - t0); unplug()
+    check("no address in the log", "192.168" not in the_log() and "198.18" not in the_log() and "10.60" not in the_log() and "WLAN1" not in the_log())
 
 
 def story_8():
@@ -2123,6 +2139,31 @@ def story_115():
 def story_117():
     """the live map on a 3.2 looks as it does on a 3.0: our small card in place of the phone's, and room for the gauges"""
     live_map(7)
+
+
+def story_119():
+    """a display that is slow to draw on, on an IHU 3.0: every picture is decoded, and what is late is passed over"""
+    want_map(); s = make_30(); start(); place(4); advance(4000); p = new_phone(); plug(p); check("up", session(p)); with_map(p); advance(500)
+    def send(ms, step=33):                               # as a phone: a picture every 33 ms, and never more than two without an answer
+        n, t, end = 0, now, now + ms
+        while now < end:
+            if now >= t and sent[0] - p.acks[11] < 2: map_part(p, n); sent[0] += 1; n += 1; t = max(t + step, now)
+            advance(3)
+        return n
+    sent, Map.draws, a, d = [p.acks[11]], 60, len(Map.got), len(Map.drawn); n = send(3000); advance(300)
+    got, drawn_, at = len(Map.got) - a, len(Map.drawn) - d, Map.last[d:]
+    check("the phone can send nearly all of its 30 a second: %d in 3 s" % n, n >= 75, n)
+    check("all are decoded, one after the other, and each is answered for once", got == n and p.acks[11] == sent[0], (got, n, p.acks[11], sent[0]))
+    check("about as many are drawn as the display takes, never one twice: %d" % drawn_, 38 <= drawn_ <= 50 and at == sorted(set(at)), (drawn_, at[:20]))
+    check("the newest is on the display at the end", Map.last[-1] == len(Map.got), (Map.last[-1], len(Map.got)))
+    Map.draws, a, d = 0, len(Map.got), len(Map.drawn); n = send(2000); advance(200)
+    check("a quick one shows them all", len(Map.drawn) - d == len(Map.got) - a == n >= 55, (n, len(Map.got) - a, len(Map.drawn) - d))
+    Map.takes, Map.draws, a, d = 45, 15, len(Map.got), len(Map.drawn); n = send(3000); advance(300)
+    check("a slow decoder: nothing is won by leaving pictures out, so all are drawn: %d in 3 s" % (len(Map.drawn) - d), len(Map.drawn) - d == len(Map.got) - a == n >= 44, (n, len(Map.got) - a, len(Map.drawn) - d))
+    Map.takes = 5; map_part(p, 0); sent[0] += 1; advance(300)
+    Map.can_draw, Map.draws = False, 20; a = p.acks[11]; map_part(p, 1); map_part(p, 2); advance(600); map_part(p, 3); advance(300)
+    check("it cannot be drawn any more: given up, and still one answer for each", p.acks[11] == a + 3 and not Map.out and not Map.dec, (p.acks[11] - a, Map.out, Map.dec))
+    check("the log says how it went", "passed over" in the_log())
 
 
 def story_118():
