@@ -590,7 +590,16 @@ static DWORD worker(void *unused)
     if (!opened && carplay_link == LINK_PHONE) { opened = 1; open_ring(); }
     if (!state) {
       if (!go) { if (carplay_live > 0) carplay_live = LIVE_NO; continue; }
-      if (carplay_link != LINK_PHONE) continue;
+      /* An iPhone that is still connecting (3) is not asked yet: its connection then takes the screen anew, and DiPO.exe has the menu switch to its
+       * own CarPlay page, which ends this app (seen once in a car). After 5 seconds it is asked all the same. */
+      static u32 connecting;
+      if (carplay_link != LINK_PHONE) { connecting = 0; if (carplay_live > 0) carplay_live = LIVE_NO; continue; }
+      if (is.session != 4) {
+        if (!connecting) { connecting = now | 1; LOG("[car] the iPhone is still connecting: it is asked after that"); }
+        carplay_live = LIVE_ASKED;
+        if ((int)(now - connecting) < 5000) continue;
+      }
+      connecting = 0;
       LOG("[car] CarPlay is to be shown; size %d", carplay_size);
       tries = 0; changed = now - 1000; taken = 0;
       carplay_live = LIVE_ASKED;

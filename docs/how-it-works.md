@@ -41,6 +41,9 @@ The iPhone sends video only while CarPlay is on the screen. The menu says so wit
 (`UI_FUNCDB_QUEUE_FUNCTION_nn`, a lock and two events), and `say()` makes the same call. After its answer `DiPO.exe` waits for the first
 event once more, **without a limit**. Whoever makes this call has to set that event again, or the car has no CarPlay any more until it restarts.
 
+An iPhone that is still connecting (3 at `SESSION`, connected is 4) is not asked. Asked then, once in a car, the menu switched to the car's own CarPlay
+page all the same, which ended the app.
+
 Before the call, `take()` notes the screen as the phone's already. Then `DiPO.exe` asks the iPhone, but does not ask the menu to switch to
 the car's own CarPlay page, which would end the app.
 
@@ -63,6 +66,8 @@ first picture. Pictures in the car's own size are left to it.
 * **Copying.** The decoder's memory is slow to read. `copy_large()` reads 64 bytes with each access. As this may differ between head units,
   the first 60 pictures are copied in both ways in turn, and the faster way is kept.
 * **Skipping.** If a newer picture has come out of the decoder already, the older one is not copied at all.
+* **Three textures in turn.** The graphics may still be reading the last picture when the next one is written over it. Whether turns are faster is
+  tried out with the first 480 pictures, and the faster way is kept. The `[draw]` lines of the log say how long each step takes. Not measured in a car yet.
 * **Colours** are converted by the graphics chip, from two textures (brightness, and colour in pairs).
 * **Anti-aliasing** is off in the example, as it costs a lot of drawing. If no picture was drawn at the last start, it is on again.
 

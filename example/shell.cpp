@@ -153,7 +153,7 @@ public:
   /* On the decoder's thread. One signal at a time is on its way: where the window is slower than the phone, it draws the newest picture. */
   void came() { if (!__atomic_exchange_n(&coming, 1, __ATOMIC_SEQ_CST)) QMetaObject::activate(this, &shell_meta, 0, 0); }
 
-  void onFrame() { if (!frames++) { LOG("[view] first frame drawn"); if (plain) DeleteFileW(plain_mark); } }
+  void onFrame() { screen_swapped(); if (!frames++) { LOG("[view] first frame drawn"); if (plain) DeleteFileW(plain_mark); } }
 
   void onFull()
   {

@@ -26,5 +26,6 @@ void video_push(const u8 *p, u32 n, u32 ts, int config);
 int video_room(void);                                  /* how many more video_push takes now */
 void video_stop(void);
 void video_drawn(void);                                /* the picture that video_take gave has been drawn: for the log */
+u32 video_waited(void);                                /* how long ago, in ms, that picture came out of the decoder and was copied */
 /* the newest picture: planes of w x h bytes and w/2 x h/2 pairs; 0: none. Drawing thread only; it stays valid until the next call. */
 const u8 *video_take(const u8 **uv, int *w, int *h, int *fresh);

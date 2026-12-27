@@ -8,6 +8,7 @@
  *   core_start(&app);                    the log. First of all, as everything else writes into it
  *   carplay_start();                     as early as you can, before Qt: the iPhone may connect meanwhile
  *   screen_start();                      then connect screen_draw to QQuickWindow::afterRendering, as a direct connection
+ *                                        and screen_swapped to QQuickWindow::frameSwapped
  *   video_came = f;                      f: have the window drawn again
  *   carplay_show(1);                     you want CarPlay on the screen
  *   carplay_place(PLACE_FULL, ...);      each time that your app's place on the screen, or carplay_live, has changed
@@ -58,6 +59,7 @@ enum { PLACE_NONE, PLACE_TILE, PLACE_FULL };           /* not on the screen, ope
 int carplay_place(int place, int x, int y, int w, int h);
 int screen_start(void);                                /* 0: OpenGL ES cannot be had */
 void screen_draw(void);                                /* on the drawing thread, with Qt's context: draws over what Qt has drawn, and leaves its settings alone */
+void screen_swapped(void);                             /* from QQuickWindow::frameSwapped: what was drawn is on the screen. For the times in the log, and to find the faster way */
 void screen_hole(int x, int y, int r);                 /* a round place left out of the picture, for a button of yours; r 0: none */
 extern void (*volatile video_came)(void);              /* called for each decoded picture, on the decoder's thread: only pass a signal on */
 extern volatile unsigned video_pictures, screen_drawn; /* how many have been decoded, and drawn */

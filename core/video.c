@@ -42,6 +42,7 @@ static u32 slot_in, slot_out, slots_full;
 /* ---- the pictures ---- */
 static u8 *picture[4];
 static u32 picture_room;
+static u32 pic_ready[4];                               /* when each was copied out of the decoder */
 static u32 pic_came[4];                                /* when each came from the phone */
 static int pic_w, pic_h, newest = -1, showing = -1, looking = -1, is_fresh, picture_mode;
 
@@ -327,6 +328,7 @@ void video_drawn(void)
   LOG("[delay] a picture is decoded %u ms after it came (at most %u), and drawn after %u ms (at most %u); %u were left out for newer ones", age.n ? age.decoded / age.n : 0, age.most, age_drawn.drawn / age_drawn.n, age_drawn.most, skipped);
   memset(&age, 0, sizeof age); memset(&age_drawn, 0, sizeof age_drawn); skipped = 0;
 }
+u32 video_waited(void) { lock_in(&lk); u32 a = showing >= 0 ? GetTickCount() - pic_ready[showing] : 0; lock_out(&lk); return a; }
 static u32 came_at(const omx_buffer *b)               /* give() has put it there, and the decoder hands it on */
 {
   u32 now = GetTickCount();
@@ -365,7 +367,7 @@ static void keep(const omx_buffer *b)
     for (u32 i = 0; i < h / 2; i++, uv += row, o += w) copy_fast(o, uv, w);
   }
   lock_in(&lk);
-  pic_w = (int)w; pic_h = (int)h; newest = to; is_fresh = 1; pic_came[to] = came_at(b);
+  pic_w = (int)w; pic_h = (int)h; newest = to; is_fresh = 1; pic_came[to] = came_at(b); pic_ready[to] = GetTickCount();
   lock_out(&lk);
   video_pictures++;
   if (video_came) video_came();
@@ -422,7 +424,7 @@ static void threads(void)
   lock_init(&lk);
   room = CreateEventW(0, 0, 0, 0); state_event = CreateEventW(0, 0, 0, 0); filled_event = CreateEventW(0, 0, 0, 0); work = CreateEventW(0, 0, 0, 0);
   thread_start("decoder", decoder, 0, 256 * 1024, 246);
-  thread_start("pictures", taker, 0, 128 * 1024, 246);
+  thread_start("pictures", taker, 0, 128 * 1024, 250);   /* after carplay.c's thread (249): Lysview's author saw copying at 246, 60 times a second, keep that one from the ring until the stream was lost */
 }
 
 void video_start(int w, int h, int x, int y, int cw, int ch)
