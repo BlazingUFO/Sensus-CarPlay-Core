@@ -24,6 +24,8 @@ extern u32 dipo_ui;                                    /* see places.ui */
 int has_mark(const wchar_t *name);                     /* a file of that name in data */
 void keep_mark(const wchar_t *name, int on);
 void map_mark(int rate);                               /* remembers it for the next start; 0: off */
+void map_asking(int on);                               /* the same while an iPhone is asked for a whole picture of the map */
+u32 carplay_keys(void);                                /* whole pictures of the middle screen so far */
 void map_trying(int on);                               /* a mark while an iPhone connects: does the unit go down with it? */
 
 /* ---- map.c ---- */

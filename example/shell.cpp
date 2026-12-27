@@ -255,7 +255,7 @@ private:
     if (!video_came) onPicture();                      /* only where its signal could not be connected */
     if (beats++ % 20) return;
     set("car", carplay_link); set("size", carplay_size); set("live", carplay_live);
-    set("dim", dim_state); set("dimRate", dim_rate); set("dimChip", dim_chip);
+    set("dim", dim_state); set("dimRate", dim_rate); set("dimChip", dim_chip); set("route", carplay_route);
   }
 
   void watch()

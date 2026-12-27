@@ -140,9 +140,14 @@ HERE static int more(inside *p)                         /* waits for the next on
   for (;;) {
     u32 set[2] = { 1, p->conn }, time[2] = { 0, 200000 };
     if (p->key_wanted) {
-      u32 d = dictionary(p);
+      u32 d = dictionary(p), params = dictionary(p);   /* which screen is meant is said in "params": beside the type it is not read, and the iPhone sends one of the middle screen */
       p->key_wanted = 0;
-      if (d) { FN(f3, LIB(DICT_SET))(d, LIB(K_TYPE), LIB(K_FORCE_KEY)); word(p, d, LIB(K_UUID), p->id); FN(f4, LIB(SEND_COMMAND))(p->session, d, 0, 0); drop(p, d); }
+      if (d && params) {
+        FN(f3, LIB(DICT_SET))(d, LIB(K_TYPE), LIB(K_FORCE_KEY)); word(p, params, LIB(K_UUID), p->id);
+        FN(f3, LIB(DICT_SET))(d, LIB(K_PARAMS), params);
+        FN(f4, LIB(SEND_COMMAND))(p->session, d, 0, 0);
+      }
+      drop(p, params); drop(p, d);
     }
     if (FN(f5, p->does[DO_SELECT])(0, (u32)set, 0, 0, (u32)time)) return all(p, p->head, 128);
   }
@@ -168,7 +173,7 @@ HERE u32 inside_reader(inside *p)
   p->conn = FN(f3, p->does[DO_ACCEPT])(p->listener, 0, 0);
   FN(f1, p->does[DO_CLOSESOCKET])(p->listener);
   p->listener = (u32)NO_SOCKET;
-  if (p->conn == (u32)NO_SOCKET) { p->ended++; return 0; }
+  if (p->conn == (u32)NO_SOCKET) return 0;             /* it never came, so it has not ended either */
   FN(f3, p->does[DO_IOCTL])(p->conn, FIONBIO, (u32)&no);
   p->start = p->put;
   p->came++;

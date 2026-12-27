@@ -113,8 +113,14 @@ the changes below it has not been in one yet.
 * **Drawing** (`display.c`). The driver display's map is a layer of the unit's display chip. Its two addresses are led to memory of our own, and
   back at the end. The car goes on drawing its map, unseen.
 
-**No picture may be left out.** The iPhone sends one whole picture, the first; asked for another it sends one of the middle screen, and CarPlay ends.
-So all are decoded, and only the drawing can be skipped.
+**No picture may be left out.** The iPhone sends one whole picture by itself, the first. If it is gone, as when the app is opened while the iPhone is
+connected, `ask_for_key()` in `map.c` asks for another with `forceKeyFrame`. The screen's `uuid` has to be in `params`: beside the type, as
+Lysview 2.0 has it, the iPhone sends one of the middle screen, and CarPlay ended with that in a car
+([reported here](https://github.com/Zephyre195/lysviewv2.0/issues/1)). It is asked three times at most, and never again if the middle screen's comes
+or CarPlay ends. Not tried in a car yet.
+
+**Only one route.** `carplay_route` says who guides one: the iPhone or the car's own navigation. The one that starts ends the other's: DiPO.exe
+tells the iPhone (`notifyRouteGuideStatus`). So the driver display has to show the car's map, without a route in it.
 
 **The middle screen comes first.** It is still asked for at 60 a second (Lysview goes down to 30), and the map's threads are less urgent than all of
 its own. When ten of its pictures wait for the decoder for a tenth of a second, or two times five seconds in a row are bad (`dim_watch`), the map is not

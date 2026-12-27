@@ -79,6 +79,7 @@ enum {
   DIM_LIVE
 };
 extern volatile int dim_state, dim_rate, dim_chip;
+extern volatile int carplay_route;                     /* who guides a route: 0 nobody, 1 the iPhone, 2 the car's own navigation. Only one can: the one that starts ends the other's */
 void dim_map(int rate);                                /* pictures a second, 30 or 60; 0: off. Remembered for the next starts */
 void dim_way(int chip);                                /* what decodes it. 0: the processor, so that the video chip is the middle screen's alone; 1: the video chip. Remembered too */
 

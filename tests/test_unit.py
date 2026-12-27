@@ -17,7 +17,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 
 STORIES = ["show", "small", "menu", "jam", "silent", "nothing", "gone", "stale", "other", "closed", "refused", "back", "busy", "leave", "own", "faster", "clock", "swipes", "broken", "early", "again", "tile", "smalltile", "rival", "connecting", "wrongplaces", "show_new", "menu_new", "leave_new", "tile_new", "other_new", "connecting_new", "wrongplaces_new",
-           "map", "mapchip", "mapkeys", "mapslow", "mapother", "map_new", "mapdown", "maptries"]
+           "map", "mapchip", "mapkeys", "mapslow", "mapother", "map_new", "mapdown", "maptries", "mapback", "mapwrong", "mapdeaf", "maptaken"]
 if len(sys.argv) < 2 or sys.argv[1] not in STORIES + ["speed"]:              # speed: for test_speed.py
     with ThreadPoolExecutor(min(len(STORIES), os.cpu_count() or 1)) as pool:       # each story is a program of its own
         done = list(pool.map(lambda s: subprocess.run([sys.executable, __file__, s] + sys.argv[1:], text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT), STORIES))
@@ -434,6 +434,7 @@ class Car:
     CLIENT, SCREEN, INPUT, THREAD, LIST, TOLD = 0x200000, 0x201000, 0x202000, 0x203000, 0x204000, 0x205000
     UNIT, OURS = (748, 480, 134, 86, 8, 60), (748, 856, 134, 153, 8, 60)
     mem, lives, written, says, asked_menu, asked_phone, fingers, sent, lost = bytearray(HIGH), True, [], [], [], [], [], [], 0
+    whole = False                                                            # a whole picture is sent next
     signalled, woken, locked, waits, todo, busy, slow = False, False, False, False, [], 0, 0
     answers, plays, phone_sends, stream, size, touches = True, True, True, False, None, []
     interface, event_set, player, played = 0, False, "none", 0      # player: "waits" for the ring's event, "reads", "failed", "none"
@@ -522,7 +523,8 @@ class Car:
         def picture():
             if not c.stream: return
             n = sent[0]; sent[0] += 1
-            units = (settings(*c.size) if not n else []) + [(b"\x21" if n else b"\x25") + bytes([1 + (len(c.sent) * 7 + i) % 255 for i in range(200)]) * (n % 7 * 9 + 1 if n else 150) + b"\7" * (n % 4)]
+            whole = not n or c.whole; c.whole = False
+            units = (settings(*c.size) if whole else []) + [(b"\x25" if whole else b"\x21") + bytes([1 + (len(c.sent) * 7 + i) % 255 for i in range(200)]) * (n % 7 * 9 + 1 if n else 150) + b"\7" * (n % 4)]
             wait = c.write(struct.pack("<Q", 0), b"".join(struct.pack(">I", len(u)) + u for u in units))      # each with its length in front
             if not wait: c.sent.append(b"".join(b"\0\0\0\1" + u for u in units))
             soon_done.append((now + (wait or 1000 / (c.get(c.TOLD + 0x10) or 60)), picture))
@@ -676,12 +678,17 @@ class Dim:
         elif n == "CHACHA_ALSO": assert a[2] == 128
         elif n in ("CHACHA_RUN", "AES_RUN"): uc.mem_write(a[3], bytes(x ^ 0x5A for x in uc.mem_read(a[1], a[2]))); r = a[2] if n[0] == "C" else 0
         elif n == "CHACHA_END": error(a[3], 0 if bytes(uc.mem_read(a[2], 16)) == b"S" * 16 else 9)
-        elif n == "SEND_COMMAND": d.commands.append(dict(th[a[1]][0]))
+        elif n == "SEND_COMMAND": d.commands.append(dict(th[a[1]][0])); d.asked(d.commands[-1])
         elif n in ("COPY", "SETUP", "SESSION"): d.went_on.append((n, a[:3]))
         elif n in ("LIST_TYPE", "DICT_TYPE", "AES_BEGIN", "AES_END"): pass
         else: raise AssertionError(n)
         uc.reg_write(R[0], r & 0xFFFFFFFF)
-    went_on, strayed = [], []
+    went_on, strayed, answers = [], [], "map"            # what an iPhone does when it is asked for a whole picture: "map", "middle", "nothing"
+    def asked(c):
+        """as iOS has it: the screen is read from params, and is the middle one without that"""
+        if c["type"] != "forceKeyFrame" or Dim.answers == "nothing": return
+        if c.get("params", {}).get("uuid") == Dim.told["displays"][-1]["uuid"] and Dim.answers == "map": Dim.given = 0      # the stream's first picture is a whole one
+        else: Car.whole = True
 
     def enter(fn, args, stack=(), **regs):
         """the library calls one of its pointers. stack: { place from the stack's start: word }"""
@@ -726,9 +733,11 @@ class Dim:
         stream = open(os.path.join(ROOT, "tests", "data", "map.h264"), "rb").read()
         units, last = [u for u in re.split(b"\0\0\0?\1", stream) if u], []
         sps, pps, frames = next(u for u in units if u[0] & 31 == 7), next(u for u in units if u[0] & 31 == 8), [u for u in units if u[0] & 31 in (1, 5)]
-        d.send(1, b"\1" + sps[1:4] + b"\xFF\xE1" + struct.pack(">H", len(sps)) + sps + b"\1" + struct.pack(">H", len(pps)) + pps)
+        d.settings = (b"\1" + sps[1:4] + b"\xFF\xE1" + struct.pack(">H", len(sps)) + sps + b"\1" + struct.pack(">H", len(pps)) + pps)
+        d.send(1, d.settings)
         def picture():
-            if not d.alive or d.given >= min(len(frames), pictures): return
+            if not d.alive: return
+            if d.given >= min(len(frames), pictures): soon_done.append((now + 50, picture)); return      # until it is asked for a whole one
             d.send(0, struct.pack(">I", len(frames[d.given])) + frames[d.given]); d.given += 1; soon_done.append((now + 1000 / screens[0]["maxFPS"], picture))
         soon_done.append((now + 100, picture))
     def send(kind, b):
@@ -1231,8 +1240,58 @@ def mapdown():
     check("the unit went down twice as the iPhone connected: the map is left off", now_is("dim") == (-1,) and Dim.room_at == Dim.ROOM and not os.path.exists(real(HOME + "data\\dim-60")), props)
 
 
+def lose():
+    """the app is behind by more than the ring has: the pictures in between are gone"""
+    at = Dim.ROOM + bytes(uc.mem_read(Dim.ROOM, 8192)).index(Dim.settings) + 512; w32(at, u32(at) + 0x200000)
+def lost_one(answers):
+    map_on(60); advance(1200); live(); until(lambda: props["dim"] == 5, 3000); advance(1500)
+    Dim.answers = answers; lose(); check("a picture of the map is gone: that is noticed", until(lambda: "a whole one is needed" in the_log(), 500), the_log()[-600:])
+def asked_for(): return [c for c in Dim.commands if c["type"] == "forceKeyFrame"]
+
+
+def mapback():
+    lost_one("map")
+    check("the map comes back, without a new connection", until(lambda: props["dim"] == 5, 4000) and Dim.shown() in (Dim.PIECE, Dim.PIECE + 0x12C000), props)
+    check("asked once, and for the map's screen", asked_for() == [{"type": "forceKeyFrame", "params": {"uuid": Dim.told["displays"][-1]["uuid"]}}] and "a whole picture came" in the_log(), Dim.commands)
+    check("the code that asks never left its own memory and the library's", not Dim.strayed, Dim.strayed[:5])
+    advance(1500); lose(); check("and a second time", until(lambda: len(asked_for()) == 2, 5000) and (advance(500), props["dim"])[1] == 5, (props, Dim.commands))
+    check("CarPlay goes on, and nothing is left behind", props["live"] == 2 and "a picture is lost" not in the_log() and not os.path.exists(real(HOME + "data\\key-try")), props)
+    lose(); advance(50); Dim.alive = False; Car.unplug(); n = len(asked_for()); advance(5000); check("an iPhone that is gone is not asked", len(asked_for()) == n, asked_for())
+
+
+def mapwrong():
+    lost_one("middle")
+    check("a picture of the middle screen comes instead: it says to connect again", until(lambda: props["dim"] == 2, 4000) and "of the middle screen instead" in the_log(), props)
+    advance(8000); check("it was asked once, and never again", len(asked_for()) == 1, len(asked_for()))
+    check("the car has its display back, and CarPlay goes on", bytes(uc.mem_read(Dim.DU, 0x70000)) == Dim.before and props["live"] == 2, props)
+
+
+def mapdeaf():
+    lost_one("nothing")
+    check("no whole picture comes: it says to connect again", until(lambda: props["dim"] == 2, 9000), props)
+    advance(8000); check("it was asked three times, and no more", len(asked_for()) == 3 and props["live"] == 2, len(asked_for()))
+    Dim.answers = "map"; Dim.alive = False; Car.unplug(); advance(1000); Dim.server(); advance(200); Dim.connect(); Car.connect()
+    check("the next connection has the map again", until(lambda: props["dim"] == 5, 6000), props)
+
+
+def maptaken():
+    map_on(30); advance(1200); live(); until(lambda: props["dim"] == 5, 3000); advance(500)
+    slowest = 0
+    for i in range(130):
+        w32(Dim.DU + 0x220, *Dim.CAR); then = now
+        while Dim.shown() in Dim.CAR and now - then < 500: advance(5)
+        slowest = max(slowest, now - then); advance(150)
+    check("the car takes its layer back, again and again: each time it is ours within a moment", slowest <= 20 and props["dim"] == 5, slowest)
+    check("which the log says, but not every time", 5 <= len(re.findall("the car has set the layer up again", the_log())) <= 12, len(re.findall("the car has set the layer up again", the_log())))
+    check("the car's own pictures were not drawn in", all(Dim.screen(a) == b"\x77" * (640 * 480 * 4) for a in Dim.CAR))
+    Car.put(0xD03B0, 0x206000); Car.put(0x206008, 1); advance(300); check("the iPhone guides a route", now_is("route") == (1,), props)
+    Car.put(0x206008, 2); advance(300); check("the car's own navigation has taken over", now_is("route") == (2,) and "guided by the car's own navigation" in the_log(), props)
+    press(4, 0); advance(500); check("off: the display is as it was", bytes(uc.mem_read(Dim.DU, 0x70000)) == Dim.before, hex(Dim.shown()))
+
+
 def maptries():
-    put(HOME + "data\\dim-60"); Dim.begin(); start(); place(4); Dim.server(); advance(1000)
+    put(HOME + "data\\key-try"); put(HOME + "data\\dim-60"); Dim.begin(); start(); place(4); Dim.server(); advance(1000)
+    check("the last start ended while it asked for a whole picture: noted, so it does not ask", os.path.exists(real(HOME + "data\\key-bad")) and not os.path.exists(real(HOME + "data\\key-try")))
     check("it is remembered from the last start", now_is("dim", "dimRate") == (1, 60) and u32(Dim.SERVER + 0x1C) >= Dim.ROOM, props)
     for _ in range(5):
         if len(Dim.info()["displays"]) < 2: break
@@ -1267,5 +1326,5 @@ broken = [hex(a) for a, n in sizes.items() if bytes(uc.mem_read(a + n, 16)) != b
 check("no write behind a block of memory", not broken, broken)
 errors = [x for x in the_log().splitlines() if "ERROR" in x or " there is no " in x]
 if VERBOSE: print(the_log())
-check("no errors in the log but those expected", STORY in ("mapslow", "mapother", "mapdown", "maptries", "broken", "silent", "busy", "nothing", "gone", "stale", "other", "wrongplaces", "closed", "refused") or CASE == "map_new" or not errors, errors)
+check("no errors in the log but those expected", STORY in ("mapslow", "mapwrong", "mapdeaf", "mapother", "mapdown", "maptries", "broken", "silent", "busy", "nothing", "gone", "stale", "other", "wrongplaces", "closed", "refused") or CASE == "map_new" or not errors, errors)
 sys.exit(1 if fails else 0)

@@ -190,12 +190,12 @@ static int buffer_of(const plane *p, u32 at)
  * first picture of layer 7, or 6, which the unit keeps ready but has never drawn in (blank in every copy from a car).
  * Behind them is noted where the layer was led to before, for a start after this program was ended by force. The library does not take such a piece back then. */
 enum { NOTE = 0x4E4F5445 };
-static struct { int on, slot, layer, shows; volatile u32 *reg; void *piece; u8 *va; u32 at, room, was[2], *note, led, again; } aside;      /* layer 0: the memory is `piece`; shows: how often the layer was hidden and is shown by us */
+static struct { int on, slot, layer, shows, tries, leads; volatile int let_go; volatile u32 *reg; void *piece; u8 *va; u32 at, room, was[2], *note, led, again; } aside;      /* layer 0: the memory is `piece`; shows: how often the layer was hidden and is shown by us */
 static int aside_never;
 
 static int ours(u32 at) { return at == aside.at || at == aside.at + aside.room; }
 static void lead(volatile u32 *reg, u32 first, u32 second) { reg[0] = first; reg[1] = second; }      /* DSA0R, DSA1R: taken over by the chip between two pictures */
-void display_crashed(void) { if (aside.on) lead(aside.reg, aside.was[0], aside.was[1]); }
+void display_crashed(void) { if (aside.on) { lead(aside.reg, aside.was[0], aside.was[1]); aside.let_go = 1; } }      /* if the program goes on after all, show_thread() leads it aside again */
 
 static int in_use(int layer)
 {
@@ -231,7 +231,7 @@ static void *piece_of(u32 stride, u32 all, u32 *at)
 static int aside_from(const plane *p, u8 *va, u32 at, u32 room, int layer, void *piece)
 {
   aside.va = va; aside.at = at; aside.room = room; aside.note = (u32 *)(va + room * 2); aside.layer = layer; aside.piece = piece;
-  aside.slot = 0; aside.again = 0; aside.shows = 0; aside.led = GetTickCount();
+  aside.slot = 0; aside.again = 0; aside.shows = aside.tries = aside.leads = aside.let_go = 0; aside.led = GetTickCount();
   aside.reg = &REG((u32)p->n * 0x100 + 0x20);
   aside.was[0] = p->at; aside.was[1] = p->also;
   aside.note[1] = p->at; aside.note[2] = p->also; aside.note[3] = p->at ^ p->also; aside.note[0] = NOTE;
@@ -317,9 +317,10 @@ static void aside_show(const plane *p)                 /* what is ready goes whe
   go_over(p, to);
   (void)*(volatile u32 *)(to + p->bytes - 4);          /* read back: all has arrived there */
   lead(aside.reg, aside.at + (aside.slot ? aside.room : 0), aside.at + (aside.slot ? aside.room : 0));
-  aside.led = GetTickCount();
-  if (p->hidden && aside.shows < 20 && !REG(ORDER[1])) {      /* shown only now that our picture is there. A car that hides it again and again has its reason */
-    if (!aside.shows++) LOG("[screen] the car had hidden the layer: shown");
+  aside.led = GetTickCount(); aside.leads++;
+  if (p->hidden && aside.tries < 20 && !REG(ORDER[1])) {      /* shown only now that our picture is there. A car that hides it again and again has its reason */
+    aside.shows++; aside.tries++;
+    if (aside.shows <= 10 || aside.shows % 100 == 0) LOG("[screen] the car had hidden the layer: shown, time %d", aside.shows);
     REG(ORDER[1]) = (u32)p->n << (p->n - 1) * 4;
   }
 }
@@ -338,15 +339,15 @@ static void put_back(void)
 static DWORD show_thread(void *unused)
 {
   static plane p[MOST_PLANES];
-  u32 before[MOST_PLANES] = { 0 }, began = GetTickCount(), drawn = 0, changed = 0, spent = 0, number = 1, seen = 0, last = 0, cost = 0, shown = 0;
-  int what = wanted, there = 0, end = DISPLAY_OFF;
-  (void)unused;
+  u32 window = 0, taken = 0, before[MOST_PLANES] = { 0 }, began = GetTickCount(), drawn = 0, changed = 0, spent = 0, number = 1, seen = 0, last = 0, cost = 0, shown = 0;
+  int what = (int)(u32)unused, there = 0, end = DISPLAY_OFF;      /* not `wanted`, which may be another by now */
   touch_stack(8);
   ready_plane = -1;
   planes(p, 1);
   for (;;) {
     u32 t = GetTickCount();
     if (wanted != what) break;
+    if (t - window >= 10000) { window = t; aside.again = 0; aside.tries = 0; }      /* only a car that does it all the time is given way to */
     const u8 *y = 0, *uv = 0;
     unsigned newest = map_pictures;
     int w = 0, h = 0;
@@ -356,19 +357,22 @@ static DWORD show_thread(void *unused)
     for (int i = 0; i < n; i++) {
       if (p[i].middle || !p[i].kind || (p[i].hidden && aside_never)) continue;      /* a hidden one painted over would show the car's own map at every change */
       there = 1;
-      if (aside.on && (taken_back() || p[i].bytes > aside.room || aside.again > 20)) { LOG("[screen] layer %d is given back: %u bytes, set up again %u times", aside.layer, p[i].bytes, aside.again); aside_never = 1; put_back(); break; }      /* with the next look the other way */
+      if (aside.on && (taken_back() || p[i].bytes > aside.room || aside.again > 100)) { LOG("[screen] layer %d is given back: %u bytes, set up again %u times", aside.layer, p[i].bytes, aside.again); aside_never = 1; put_back(); break; }      /* with the next look the other way */
       int was_on = aside.on;
       if (aside_begin(&p[i])) {
         if (!was_on) shown = 0;
         if (aside.reg != &REG((u32)p[i].n * 0x100 + 0x20)) continue;      /* one layer is led aside; a car has no second one there */
         int again = 0;
-        if (shown && t - aside.led >= 100) for (int j = 0; j < 2; j++) {      /* after the unit has slept, say: the addresses are the car's again */
+        if (aside.let_go) { aside.let_go = 0; again = 1; }
+        /* The chip may give the old addresses until its next picture: after the first time those are the car's, later on our own */
+        else if (shown && (aside.leads > 1 || t - aside.led >= 100)) for (int j = 0; j < 2; j++) {      /* after the unit has slept, say: the addresses are the car's again */
           u32 at = aside.reg[j] & ~15u;
           if (!ours(at)) { again = 1; if (in_ram(at, p[i].bytes)) aside.note[1 + j] = aside.was[j] = at; }
         }
-        if (again) { aside.note[3] = aside.was[0] ^ aside.was[1]; aside.again++; LOG("[screen] the car has set the layer up again: %x, %x", aside.was[0], aside.was[1]); }
+        if (again) { aside.note[3] = aside.was[0] ^ aside.was[1]; aside.again++; aside.leads = 0;
+          if (++taken <= 10 || taken % 100 == 0) LOG("[screen] the car has set the layer up again: %x, %x, time %u", aside.was[0], aside.was[1], taken); }
         if (before[i] != 1u + (u32)p[i].shown) { before[i] = 1u + (u32)p[i].shown; changed++; }      /* unseen now */
-        if (shown == number && !again && !(p[i].hidden && aside.shows < 20)) continue;
+        if (shown == number && !again && !(p[i].hidden && aside.tries < 20)) continue;
         u32 s = GetTickCount();
         if (!make_ready(&p[i], y, uv, w, h)) continue;
         aside_show(&p[i]);
@@ -399,7 +403,7 @@ static DWORD show_thread(void *unused)
     Sleep(5);
   }
   put_back();
-  LOG("[screen] over: drawn %u times in %u ms, the car's own picture changed %u times in %u ms", drawn, spent, changed, GetTickCount() - began);
+  LOG("[screen] over: drawn %u times in %u ms, the car's own picture changed %u times in %u ms; it took the layer back %u times", drawn, spent, changed, GetTickCount() - began, taken);
   display_state = end;
   return 0;
 }
@@ -411,5 +415,5 @@ void display_show(int what)                            /* 0: off, 1: the iPhone'
   if (!dll_load("libomxr_core.dll")) { display_state = DISPLAY_NONE; return; }      /* an IHU 3.0: another chip, whose addresses are not these. Nothing of it is touched */
   wanted = what;
   display_state = what;
-  if (!thread_start("driver display", show_thread, 0, 0, 252)) display_state = DISPLAY_NONE;
+  if (!thread_start("driver display", show_thread, (void *)what, 0, 252)) display_state = DISPLAY_NONE;
 }

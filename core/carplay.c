@@ -14,7 +14,7 @@
 #include "internal.h"
 #include "h264.h"
 
-volatile int carplay_link, carplay_size, carplay_live, carplay_x, carplay_y, carplay_w, carplay_h;
+volatile int carplay_route, carplay_link, carplay_size, carplay_live, carplay_x, carplay_y, carplay_w, carplay_h;
 static volatile int wanted, full, new_size, presses, ending;      /* from the page. ending 1: the app is being closed, 2: all is put back */
 
 /* ---- DiPO.exe's memory. It is always loaded at 0x10000 ---- */
@@ -294,6 +294,9 @@ static int look(void)                                  /* 0: DiPO.exe is not the
   is.screen = word(build->screen); is.input = word(build->input);
   is.session = word(build->session); is.status = word(build->status); is.owner = is.screen ? word(is.screen + 0x1C) : 0;
   peek(build->stream, &stream, 1); is.stream = stream;
+  u32 turns = word(build->input + 4), route = turns ? word(turns + 8) : 0;      /* DiPOAppAppState: who guides. A route in the car's own navigation ends the iPhone's, and the other way round */
+  if (route <= 2 && (int)route != carplay_route) LOG("[car] a route is guided by %s", !route ? "nobody" : route == 1 ? "the iPhone" : "the car's own navigation, which ends one of the iPhone's");
+  if (route <= 2) carplay_route = (int)route;
   if (guarded && !is.stream && (player_gets == ALL || !*guarded)) player_gets = FIRST;
   if (told[0] != is.session || told[1] != is.status || told[2] != is.owner || told[3] != is.stream)
     LOG("[car] iPhone %u, on the screen %u, owner %u, stream %u", told[0] = is.session, told[1] = is.status, told[2] = is.owner, told[3] = is.stream);
@@ -374,6 +377,8 @@ static u32 at, seen, was_behind;                       /* where we are; `put` a 
 static u32 first_seen, got_before, got_moved;
 static int begun, need_key, lost;
 static struct { u32 pictures, bytes, keys, most, freed; } count;
+static u32 keys_all;
+u32 carplay_keys(void) { return keys_all; }
 static u32 came;                                       /* when the last picture did */
 static h264_sps stream_is;
 
@@ -469,7 +474,7 @@ static void show_picture(u32 n, u32 now)
     }
     need_key = 0;
   }
-  if (i.types & 1 << 5) count.keys++;
+  if (i.types & 1 << 5) { count.keys++; keys_all++; }
   if (need_key) return;                                /* nothing to begin with yet */
   video_push(picture, n, now, i.body == ~0u);          /* settings alone go in front of the next picture */
 }
@@ -542,8 +547,10 @@ void keep_mark(const wchar_t *name, int on) { if (on) leave_mark(name); else no_
 /* the map for the driver display: whether it was on, and whether the unit went down with it (map.c) */
 void map_mark(int rate) { keep_mark(L"dim-30", rate == 30); keep_mark(L"dim-60", rate == 60); }
 void map_trying(int on) { if (on) leave_mark(L"map-try"); else { no_mark(L"map-try"); no_mark(L"map-try-2"); } }
+void map_asking(int on) { static int is; if (is != on) keep_mark(L"key-try", is = on); }
 static void map_remembered(void)
 {
+  if (there(L"key-try")) { LOGE("[map] the last start ended while the iPhone was asked for a whole picture of the map: not asked any more"); no_mark(L"key-try"); leave_mark(L"key-bad"); }
   int rate = there(L"dim-60") ? 60 : there(L"dim-30") ? 30 : 0;
   dim_chip = there(L"dim-chip");
   if (there(L"soft-try")) { LOGE("[map] the last start ended while the processor's decoder began: the unit's own is used"); no_mark(L"soft-try"); dim_chip = 1; leave_mark(L"dim-chip"); }
