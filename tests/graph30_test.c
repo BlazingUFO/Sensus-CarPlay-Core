@@ -38,16 +38,23 @@ BOOL ihu_file_exists(LPCWSTR path) { (void)path; return file_there; }
 void *ihu_read_file(LPCWSTR path, DWORD *size) { int *v = ihu_alloc(4); (void)path; *v = file_word; *size = 4; return v; }
 
 /* ---- the display ---- */
-static volatile int the_mode = 2, surfaces;
+static volatile int the_mode = 2, surfaces, show_delay, surface_busy, surface_race;
 static void *d_make(void *o) { return o; }
 static void d_end(void *o) { (void)o; }
 static int d_get(void *o) { (void)o; return the_mode; }
 static int d_set(void *o, int m) { (void)o; called("set %d;", m); the_mode = m; return 1; }
-static void *d_surface(void *o) { surfaces++; return o; }
-static void d_surface_end(void *o) { (void)o; surfaces--; }
-static void d_show(void *o, int x, int y, int w, int h, int a, int b, int c, int d) { (void)o; called("show %d,%d,%d,%d,%d%d%d%d;", x, y, w, h, a, b, c, d); }
-static void d_hide(void *o, int how) { (void)o; called("hide %d;", how); }
-static void d_disp(void *o, int n) { (void)o; called("disp %d;", n); }
+static void *d_surface(void *o) { if (InterlockedExchange((LONG *)&surface_busy, 1)) surface_race++; surfaces++; InterlockedExchange((LONG *)&surface_busy, 0); return o; }
+static void d_surface_end(void *o) { (void)o; if (InterlockedExchange((LONG *)&surface_busy, 1)) surface_race++; surfaces--; InterlockedExchange((LONG *)&surface_busy, 0); }
+static void d_show(void *o, int x, int y, int w, int h, int a, int b, int c, int d)
+{
+  (void)o;
+  if (InterlockedExchange((LONG *)&surface_busy, 1)) surface_race++;
+  if (show_delay > 0) Sleep((DWORD)show_delay);
+  called("show %d,%d,%d,%d,%d%d%d%d;", x, y, w, h, a, b, c, d);
+  InterlockedExchange((LONG *)&surface_busy, 0);
+}
+static void d_hide(void *o, int how) { (void)o; if (InterlockedExchange((LONG *)&surface_busy, 1)) surface_race++; called("hide %d;", how); InterlockedExchange((LONG *)&surface_busy, 0); }
+static void d_disp(void *o, int n) { (void)o; if (InterlockedExchange((LONG *)&surface_busy, 1)) surface_race++; called("disp %d;", n); InterlockedExchange((LONG *)&surface_busy, 0); }
 static void d_init(void *o) { (void)o; called("init;"); }
 
 /* ---- COM and the filters: every object is one of these, and every method goes through method() ---- */
@@ -263,6 +270,16 @@ int main(void)
   graph30_close();
   check("events that our own filters left behind do not keep us out", graph30_open(1280, 720, 320, 640, 748, 856) == 1 && strstr(said, "stay behind"));
   graph30_close(); CloseHandle(W.events); W.events = 0;
+
+  /* 4b: hiding while show() is slow must not touch NVideoSurface concurrently */
+  fresh(); surface_race = 0; show_delay = 250;
+  check("opens for show/hide race test", graph30_open(1280, 720, 320, 640, 748, 856) == 1);
+  n = settings_of(1280, 720); graph30_give(stream, (u32)n); picture(1);
+  graph30_place(10, 56, 748, 856);
+  check("show enters slow display call", until(&surface_busy, 1, 2000));
+  graph30_place(0, 0, 0, 0);
+  check("hide waits for show to unwind without racing on surface", until(&surfaces, 0, 2000) && until((volatile int *)&the_mode, 2, 2000) && until((volatile int *)&on, 0, 2000) && !surface_race && !surfaces && the_mode == 2 && !lit && !on && graph30_close());
+  show_delay = 0;
 
   /* 5: a filter that never answers */
   fresh(); W.hang = REN;

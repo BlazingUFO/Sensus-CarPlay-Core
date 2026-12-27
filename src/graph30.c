@@ -583,10 +583,12 @@ static int hide(void)                                  /* any thread. The gate f
   int was = gate || lit || on;                         /* what waits for its place is kept: the phone is often faster than the window */
   gate = 0; lit = 0; FENCE();
   if (state == G30_PICTURE) state = G30_READY;
-  if (on) {
-    int mine = take(pm, 150);                          /* a thread that is stuck in show is not waited for */
-    if (on) { on = !plane_hide(mode); LOG("[graph] the picture is taken off the screen: the display %s", on ? "does NOT leave its mode yet" : "is as it was"); if (!on) note(JOINED); }
-    if (mine) ReleaseMutex(pm);
+  if (on && pm) {
+    if (take(pm, 150)) {
+      gate = 0; lit = 0;
+      if (on) { on = !plane_hide(mode); LOG("[graph] the picture is taken off the screen: the display %s", on ? "does NOT leave its mode yet" : "is as it was"); if (!on) note(JOINED); }
+      ReleaseMutex(pm);
+    } else LOGE("[graph] the display is busy while hiding: waiting for show to finish");
   }
   if (was && qm && take(qm, 50)) { old = take_all(); need_key = 1; ReleaseMutex(qm); drop_list(old); }
   return !on;
@@ -596,14 +598,17 @@ static int show(int old)
   int ok = 0;
   if (!take(pm, 150)) return 0;
   if (!on && gate) {
-    mode = old; on = 1; FENCE();
-    up_x = want_x; up_y = want_y; up_w = want_w; up_h = want_h;
-    note(old);
-    ok = plane_show(old, up_x, up_y, up_w, up_h);
-    LOG("[graph] the picture is put on the screen at %d,%d %dx%d, the mode was %d: %s", up_x, up_y, up_w, up_h, old, ok ? "up" : "refused, and undone");
-    if (!ok || !gate) { on = !plane_hide(old); if (!on) note(JOINED); ok = 0; }     /* a hide that came meanwhile wins */
+    up_w = want_w; FENCE();
+    up_x = want_x; up_y = want_y; up_h = want_h; FENCE();
+    if (up_w > 0 && up_w == want_w && up_h > 0 && gate) {
+      mode = old; on = 1; FENCE();
+      note(old);
+      ok = plane_show(old, up_x, up_y, up_w, up_h);
+      LOG("[graph] the picture is put on the screen at %d,%d %dx%d, the mode was %d: %s", up_x, up_y, up_w, up_h, old, ok ? "up" : "refused, and undone");
+      if (!ok || !gate) { on = !plane_hide(old); if (!on) note(JOINED); ok = 0; }     /* a hide that came meanwhile wins */
+    }
   }
-  if (ok) { lit = 1; up_at = GetTickCount(); up_fed = I.fed; }
+  if (ok && gate) { lit = 1; up_at = GetTickCount(); up_fed = I.fed; }
   ReleaseMutex(pm);
   return ok;
 }
@@ -647,8 +652,8 @@ int graph30_wants_key(void)
 }
 void graph30_place(int x, int y, int w, int h)
 {
-  if (w <= 0 || h <= 0) { want_w = 0; aside = 0; hide(); return; }
-  want_w = 0; want_x = x; want_y = y; want_h = h; want_w = w;
+  if (w <= 0 || h <= 0) { want_w = 0; aside = 0; FENCE(); hide(); return; }
+  want_w = 0; FENCE(); want_x = x; want_y = y; want_h = h; FENCE(); want_w = w; FENCE();
   if (qev) SetEvent(qev);
 }
 

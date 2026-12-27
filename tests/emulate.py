@@ -570,7 +570,7 @@ def on_call(_uc, at, _size, _):
         assert Decoder.state == 1, "buffers freed in state %d" % Decoder.state
         b = arg(2); Decoder.buffers[arg(1)].remove(b)
         spare.setdefault(sizes.pop(u32(b + 8)), []).append(u32(b + 8)); spare.setdefault(sizes.pop(b), []).append(b)
-    elif n == "omx.fill": assert u32(arg(1) + 0x10) == 0; Decoder.free_out.append(arg(1)); decode()
+    elif n == "omx.fill": assert u32(arg(1) + 0x10) == 0 and Decoder.state == 3, "fill in state %d" % Decoder.state; Decoder.free_out.append(arg(1)); decode()
     elif n == "omx.empty":
         b = arg(1); assert Decoder.state == 3
         Decoder.inputs.append((bytes(uc.mem_read(u32(b + 8), u32(b + 0x10))), u32(b + 0x38) | u32(b + 0x3C) << 32, u32(b + 0x40), b)); decode()

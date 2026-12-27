@@ -74,6 +74,7 @@ static struct {
   HANDLE dll; int (*init)(void), (*deinit)(void), (*get)(omx **, const char *, void *, void *), (*release)(omx *), (*log_mode)(u32);
 } lib;
 static omx *dec;
+static int omx_inited;
 static int other;                                      /* the 3.0's decoder is the one that is open */
 static int plane;                                      /* the 3.0's own filters are: the picture is on the unit's video plane */
 static volatile u32 at_state;
@@ -123,41 +124,59 @@ static int shut(void)
 {
   if (plane) { plane = 0; LOG("[video] letting the unit's filters go, %u pictures were given to them, %u kB", fed, fed_bytes >> 10); graph30_close(); return 0; }
   if (other) { other = 0; LOG("[video] closing the decoder, %u pictures were given to it, %u kB", fed, fed_bytes >> 10); vdp_close(); return 0; }
-  if (!dec) return 0;
+  if (!dec && !omx_inited) return 0;
+  if (!dec) {
+    int f = lib.deinit ? lib.deinit() : 0;
+    omx_inited = 0;
+    LOGD("[video] deinit after failed open: %x", f);
+    return 0;
+  }
   LOG("[video] closing the decoder, %u pictures were given to it, %u kB", fed, fed_bytes >> 10);
-  if (at_state == STATE_RUN && !go_to(STATE_IDLE, "idle")) reached(STATE_IDLE, "idle");
-  if (at_state == STATE_IDLE) go_to(STATE_LOADED, "loaded");
   lock_in(&lk); picture_mode = 0; lock_out(&lk);
   for (u32 t = GetTickCount(); taking; Sleep(1)) if (GetTickCount() - t > 1000) { LOGE("[video] the picture thread does not let go of a buffer"); break; }
+  __sync_synchronize();
+  if (at_state == STATE_RUN && !go_to(STATE_IDLE, "idle")) reached(STATE_IDLE, "idle");
+  if (at_state == STATE_IDLE) go_to(STATE_LOADED, "loaded");
   for (int i = 0; i < MOST; i++) {
     if (in_all[i]) dec->release(dec, first_port, in_all[i]);
     if (out_all[i]) dec->release(dec, first_port + 1, out_all[i]);
     in_all[i] = out_all[i] = 0;
   }
   reached(STATE_LOADED, "loaded");
-  int e = lib.release(dec), f = lib.deinit ? lib.deinit() : 0;
+  lock_in(&lk);
+  omx *d = dec; dec = 0;
+  in_put = in_got = out_put = out_got = 0;
+  lock_out(&lk);
+  int e = lib.release(d), f = (omx_inited && lib.deinit) ? lib.deinit() : 0;
+  omx_inited = 0;
   LOGD("[video] released: %x %x", e, f);
-  dec = 0;
   return 0;
 }
 
-/* 1: the library of OMX is there with what is needed from it. Without the library this is an IHU 3.0. */
-static int omx_library(void)
+/* 1: ok, 2: dll loaded but missing symbols, 3: no dll. Without the library this is an IHU 3.0. */
+static int omx_probe(void)
 {
-  static int none;
-  if (none) return 0;
-  if (!lib.dll) {
+  static volatile int omx_state, omx_at_it;
+  int st = __atomic_load_n(&omx_state, __ATOMIC_ACQUIRE);
+  if (st) return st;
+  while (__atomic_exchange_n(&omx_at_it, 1, __ATOMIC_ACQUIRE)) Sleep(1);
+  st = __atomic_load_n(&omx_state, __ATOMIC_ACQUIRE);
+  if (!st) {
     HANDLE d = dll_load("libomxr_core.dll");
-    if (!d) { none = 1; return 0; }
-    lib.init = dll_function(d, "OMX_Init"); lib.deinit = dll_function(d, "OMX_Deinit");
-    lib.get = dll_function(d, "OMX_GetHandle"); lib.release = dll_function(d, "OMX_FreeHandle"); lib.log_mode = dll_function(d, "OMXR_SetLogMode");
-    __sync_synchronize();                              /* the window's thread asks as well */
-    lib.dll = d;
+    if (!d) st = 3;
+    else {
+      lib.init = dll_function(d, "OMX_Init"); lib.deinit = dll_function(d, "OMX_Deinit");
+      lib.get = dll_function(d, "OMX_GetHandle"); lib.release = dll_function(d, "OMX_FreeHandle"); lib.log_mode = dll_function(d, "OMXR_SetLogMode");
+      lib.dll = d;
+      st = lib.init && lib.get && lib.release ? 1 : 2;
+    }
+    __atomic_store_n(&omx_state, st, __ATOMIC_RELEASE);
   }
-  return lib.init && lib.get && lib.release;
+  __atomic_store_n(&omx_at_it, 0, __ATOMIC_RELEASE);
+  return st;
 }
 static unsigned plane_seen;
-int video_plane(void) { return !g_set.decoder_30 && !omx_library() && !lib.dll; }
+int video_plane(void) { return !g_set.decoder_30 && omx_probe() == 3; }
 
 #define TRY(what, call) do { int e_ = (call); LOGD("[video] " what ": %x", e_); if (e_) { LOGE("[video] " what " failed: %x", e_); return 0; } } while (0)
 
@@ -165,8 +184,9 @@ int video_plane(void) { return !g_set.decoder_30 && !omx_library() && !lib.dll; 
 static int open_decoder(int w, int h)
 {
   u32 init[4] = { 16, 0 }, unit[4] = { 16, 0 };
-  if (!omx_library()) {
-    if (lib.dll) { lib.dll = 0; return 0; }
+  int st = omx_probe();
+  if (st != 1) {
+    if (st == 2) return 0;
     broken = 0; fed = fed_bytes = ready_told = 0;
     if (video_plane()) {
       LOG("[video] an IHU 3.0: the unit's own filters and its video plane");
@@ -182,10 +202,14 @@ static int open_decoder(int w, int h)
   }
   if (lib.log_mode) lib.log_mode(0);
   broken = 0; at_state = STATE_LOADED;
-  in_put = in_got = out_put = out_got = 0; fed = fed_bytes = ready_told = 0;
+  lock_in(&lk); in_put = in_got = out_put = out_got = 0; lock_out(&lk);
+  fed = fed_bytes = ready_told = 0;
   TRY("OMX_Init", lib.init());
-  TRY("OMX_GetHandle", lib.get(&dec, "OMX.RENESAS.VIDEO.DECODER.H264", 0, (void *)callbacks));
-  if (!dec) return 0;
+  omx_inited = 1;
+  omx *comp = 0;
+  TRY("OMX_GetHandle", lib.get(&comp, "OMX.RENESAS.VIDEO.DECODER.H264", 0, (void *)callbacks));
+  if (!comp) return 0;
+  lock_in(&lk); dec = comp; lock_out(&lk);
   TRY("video ports", dec->get(dec, P_VIDEO_INIT, init));
   first_port = init[3];
   LOGD("[video] %u ports from %u", init[2], init[3]);
@@ -339,6 +363,7 @@ static DWORD decoder(void *unused)
     if (seen != asked) {
       seen = asked;
       shut();
+      __sync_synchronize();
       closed = seen;
       if (!hold) mark(0);
       config_n = config_all = 0; open = 0; bad = 0; tries = 0;
@@ -441,7 +466,12 @@ static void keep(const omx_buffer *b)
   const u32 *p = port[1];
   u32 row = p[14], rows = p[15] ? p[15] : p[13];
   if (!row) row = (u32)((now.w + 31) & ~31);
-  if (b->room && row * rows + row * (u32)now.ch / 2 > b->room) { LOGE("[video] a picture smaller than it should be: %u bytes, row %u, rows %u", b->room, row, rows); return; }
+  if (!b->data || !b->room) { LOGE("[video] an empty picture buffer"); return; }
+  if (now.x < 0 || now.y < 0 || now.cw <= 0 || now.ch <= 0 || (u32)now.x + (u32)now.cw > row || (u32)now.y + (u32)now.ch > rows) {
+    LOGE("[video] crop %d,%d %dx%d outside %ux%u", now.x, now.y, now.cw, now.ch, row, rows); return;
+  }
+  u64 need = (u64)row * rows + (u64)row * (u32)(now.y / 2 + now.ch / 2);
+  if (b->offset > b->room || need > (u64)(b->room - b->offset)) { LOGE("[video] a picture smaller than it should be: %u bytes, row %u, rows %u", b->room, row, rows); return; }
   keep_from(b->data + b->offset, b->data + b->offset + row * rows, row, copy_fast);
 }
 
@@ -474,19 +504,27 @@ static DWORD taker(void *unused)
     WaitForSingleObject(filled_event, 250);
     for (;;) {
       omx_buffer *b = 0;
-      int run;
-      lock_in(&lk); run = picture_mode; if (out_got != out_put) b = out_full[out_got++ % 64]; taking = b && run; lock_out(&lk);
+      omx *d = 0;
+      lock_in(&lk);
+      if (!picture_mode) { out_got = out_put; taking = 0; }
+      else if (out_got != out_put) { b = out_full[out_got++ % 64]; d = dec; taking = b && d; }
+      lock_out(&lk);
       if (!b) break;
-      if (!run) continue;
+      if (!d) continue;
       if (b->filled) {
         if (!ready_told) { ready_told = 1; LOG("[video] the first picture has come out: %u bytes, flags %x, brightness of its middle %u", b->filled, b->flags, b->data[b->offset + port[1][14] * (u32)(now.h / 2) + (u32)now.w / 2]); }
         broken = 0;                                    /* it copes */
         keep(b);
       } else LOGD("[video] an empty buffer has come out, flags %x", b->flags);
       b->filled = 0; b->offset = 0; b->flags = 0;
-      int e = dec ? dec->fill(dec, b) : -1;
+      lock_in(&lk);
+      int still_on = picture_mode && dec == d;
+      if (!still_on) taking = 0;
+      lock_out(&lk);
+      if (!still_on) continue;
+      int e = d->fill(d, b);
       if (e && picture_mode) LOGE("[video] giving an output buffer back: %x", e);
-      taking = 0;
+      lock_in(&lk); taking = 0; lock_out(&lk);
     }
   }
   return 0;
