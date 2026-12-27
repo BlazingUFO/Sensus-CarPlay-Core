@@ -158,23 +158,54 @@ void log_sample(const u8 *p, u32 n)
   if (sampled > SAMPLE_MOST) { CloseHandle(sample); LOG("[frame] the first %u bytes of the pictures are kept in %S", sampled, sample_file); }
 }
 
+typedef struct { void *base, *first; u32 first_protect, size, state, protect, type; } vmem_info;
+static DWORD (*vquery)(const void *, vmem_info *, DWORD);
+
+static int fatal_exception(const DWORD *r)
+{
+  if (r[1] & 0x66u) return 0;                          /* EXCEPTION_UNWINDING | EXIT_UNWIND | TARGET_UNWIND | COLLIDED_UNWIND */
+  if (r[0] == 0x80000002u) return 1;                   /* EXCEPTION_DATATYPE_MISALIGNMENT */
+  if (r[0] == 0xC0000027u || r[0] == 0xC0000029u) return 0;      /* STATUS_UNWIND / STATUS_UNWIND_CONSOLIDATE */
+  return (r[0] & 0xF0000000u) == 0xC0000000u;
+}
+
+static int readable_words(u32 sp)
+{
+  vmem_info m;
+  memset(&m, 0, sizeof m);
+  if (!sp || (sp & 3) || !vquery) return 0;
+  if (vquery((const void *)(size_t)sp, &m, sizeof m) < sizeof m) return 0;
+  if (m.state != 0x1000u || (m.protect & 0x101u) || !(m.protect & 0xEEu)) return 0;
+  u32 base = (u32)(size_t)m.base;
+  if (sp < base || sp - base >= m.size) return 0;
+  u32 avail = (m.size - (sp - base)) / 4;
+  return avail > 24 ? 24 : (int)avail;
+}
+
 /* a crash: written straight to the file, as there may be no later. The addresses are counted from ihu_main, whose place is in the log. */
 static LONG on_crash(void **info)
 {
-  static int count;
+  static volatile int in_crash, count;
   static char t[900];
-  const DWORD *r = info[0], *c = info[1];              /* EXCEPTION_RECORD; CONTEXT: flags, r0 to r12, sp, lr, pc, psr */
   DWORD put;
+  if (!info || !info[0] || !info[1]) return 0;
+  const DWORD *r = info[0], *c = info[1];              /* EXCEPTION_RECORD; CONTEXT: flags, r0 to r12, sp, lr, pc, psr */
+  if (!fatal_exception(r)) return 0;
+  if (__sync_lock_test_and_set(&in_crash, 1)) return 0;
   plane_crash();                                       /* the driver display first: it may be reading memory of ours */
-  if (count++ > 5 || out == INVALID_HANDLE_VALUE) return 0;
-  int n = fmt(t, sizeof t, "\r\nERROR [crash] code %x at %x, address %x %x\r\n", r[0], r[3], r[4] ? r[5] : 0, r[4] > 1 ? r[6] : 0);
-  for (int i = 1; i <= 17; i++) n += fmt(t + n, (int)sizeof t - n, "%s=%x ", i == 14 ? "sp" : i == 15 ? "lr" : i == 16 ? "pc" : i == 17 ? "psr" : i > 10 ? "r1+" : "r", c[i]);
-  n += fmt(t + n, (int)sizeof t - n, "\r\nthis program's ihu_main is at %x; stack:", (u32)ihu_main);
-  if (c[14] && !(c[14] & 3)) for (int i = 0; i < 24 && ((c[14] + 4u * (u32)i) & 0xFFF || !i); i++) n += fmt(t + n, (int)sizeof t - n, " %x", ((const DWORD *)c[14])[i]);
-  n += fmt(t + n, (int)sizeof t - n, "\r\n");
-  WriteFile(out, t, (DWORD)n, &put, 0);
-  FlushFileBuffers(out);
-  applog_write(t, (unsigned)n);
+  if (__sync_fetch_and_add(&count, 1) <= 5 && out != INVALID_HANDLE_VALUE) {
+    u32 sp = c[14];
+    int words = readable_words(sp);
+    int n = fmt(t, sizeof t, "\r\nERROR [crash] code %x at %x, address %x %x\r\n", r[0], r[3], r[4] ? r[5] : 0, r[4] > 1 ? r[6] : 0);
+    for (int i = 1; i <= 17; i++) n += fmt(t + n, (int)sizeof t - n, "%s=%x ", i == 14 ? "sp" : i == 15 ? "lr" : i == 16 ? "pc" : i == 17 ? "psr" : i > 10 ? "r1+" : "r", c[i]);
+    n += fmt(t + n, (int)sizeof t - n, "\r\nthis program's ihu_main is at %x; stack:", (u32)ihu_main);
+    for (int i = 0; i < words && ((sp + 4u * (u32)i) & 0xFFF || !i); i++) n += fmt(t + n, (int)sizeof t - n, " %x", ((const DWORD *)sp)[i]);
+    n += fmt(t + n, (int)sizeof t - n, "\r\n");
+    WriteFile(out, t, (DWORD)n, &put, 0);
+    FlushFileBuffers(out);
+    applog_write(t, (unsigned)n);
+  }
+  __sync_lock_release(&in_crash);
   return 0;                                            /* EXCEPTION_CONTINUE_SEARCH */
 }
 
@@ -227,8 +258,9 @@ void log_start(const wchar_t *program)
   HANDLE core = LoadLibraryW(L"coredll.dll");
   void *(*fast)(void *, const void *, size_t) = core ? GetProcAddressW(core, L"memcpy") : 0;
   void *(*handler)(DWORD, void *) = core ? GetProcAddressW(core, L"AddVectoredExceptionHandler") : 0;
+  vquery = core ? GetProcAddressW(core, L"VirtualQuery") : 0;
   if (fast) copy_fast = fast;
-  if (handler) handler(1, on_crash);
+  if (handler) handler(0, on_crash);
   WORD t[8] = { 0 };
   GetLocalTime(t);
   LOG("[log] run %d, %04d-%02d-%02d %02d:%02d:%02d by the unit's clock; the numbers in front are seconds since the unit started", last, t[0], t[1], t[3], t[4], t[5], t[6]);

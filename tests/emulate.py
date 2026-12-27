@@ -618,7 +618,14 @@ def on_call(_uc, at, _size, _):
         elif n.startswith("?Close@NUGM"): r = 1
         elif n.startswith("??0NUGM"): r = arg(0)
         else: assert n.startswith("??1NUGM"), n
-    elif n == "VirtualQuery": a = arg(0) & ~0xFFF; w32(arg(1), a, a, 4, 0xA00000 - (a - 0x30000000), 0x1000, 4 if "VirtualQuery" not in Plane.fails else 2, 0x20000); r = 28
+    elif n == "VirtualQuery":
+        a = arg(0) & ~0xFFF
+        hit = next(((lo, hi) for lo, hi, _ in uc.mem_regions() if lo <= a <= hi), None)
+        if not hit: r = 0
+        else:
+            lo, hi = hit
+            w32(arg(1), a, lo, 4, (hi + 1) - a, 0x1000, 4 if "VirtualQuery" not in Plane.fails else 2, 0x20000)
+            r = 28
     # OpenGL ES
     elif n.startswith("gl"):
         gl_calls[n] = gl_calls.get(n, 0) + 1
@@ -1110,6 +1117,12 @@ def story_3():
     t = the_log(); check("every missing piece is in the log", all("%s cannot be loaded" % m in t for m in ("libomxr_core.dll", "QtVictoriaIF.dll", "AppSettingLib.dll", "toolhelp.dll")) and "there is no waveInOpen" in t)
     # a crash
     rec, ctx, info = alloc(80), alloc(80), alloc(8)
+    for code, flags in ((0xE06D7363, 0), (0x80000001, 0), (0xC0000005, 2)):
+        w32(rec, code, flags, 0, 0x12345, 2, 0, 0x44); w32(ctx, *range(1, 14), 7, SCRATCH, 0x777, 0x888, 0x1F); w32(info, rec, ctx)
+        call(Car.crash, info)
+    check("non-fatal and unwinding exceptions are ignored", "[crash]" not in the_log(), the_log()[-400:])
+    w32(rec, 0xC0000005, 0, 0, 0x12345, 2, 0, 0x44); w32(ctx, *range(1, 14), 7, 0xDEADBEEC, 0x777, 0x888, 0x1F); w32(info, rec, ctx)
+    call(Car.crash, info); check("a crash with unmapped sp is still written down safely", "[crash] code c0000005 at 12345, address 0 44" in the_log() and "sp=deadbeec" in the_log(), the_log()[-600:])
     w32(rec, 0xC0000005, 0, 0, 0x12345, 2, 0, 0x44); w32(ctx, *range(1, 14), 7, SCRATCH, 0x777, 0x888, 0x1F); w32(info, rec, ctx)
     call(Car.crash, info); check("a crash is written down at once", "[crash] code c0000005 at 12345, address 0 44" in the_log() and "pc=888" in the_log(), the_log()[-600:])
 
@@ -1757,7 +1770,13 @@ def live_map(part):
         Plane.regs.update({0x1B6: Plane.cars[0], 0x1B7: Plane.cars[1]}); unplug(); advance(2500); p = connect(); begin(); draw(1000); check("gone again, and so is the other: it works", mine())
         for i in range(12): Plane.regs.update({0x1B6: Plane.cars[0], 0x1B7: Plane.cars[1]}); draw(150)
         check("taken back all the time: given up", given_back() and "again and again" in the_log()); unplug(); advance(2500); p = connect(); begin(); draw(1000); check("shown once more", mine())
-        rec, ctx, info = alloc(80), alloc(80), alloc(8); w32(rec, 0xC0000005, 0, 0, 0x12345, 0); w32(ctx, *range(1, 14), 7, SCRATCH, 0x777, 0x888, 0x1F); w32(info, rec, ctx)
+        rec, ctx, info = alloc(80), alloc(80), alloc(8)
+        for code in (0xE06D7363, 0x80000001):
+            w32(rec, code, 0, 0, 0x12345, 0); w32(ctx, *range(1, 14), 7, SCRATCH, 0x777, 0x888, 0x1F); w32(info, rec, ctx)
+            call(Car.crash, info)
+        n = len(Plane.frames); draw(300)
+        check("non-fatal exceptions do not stop the live map", mine() and len(Plane.frames) > n and "[crash]" not in the_log(), (Plane.whose(), len(Plane.frames) - n))
+        w32(rec, 0xC0000005, 0, 0, 0x12345, 0); w32(ctx, *range(1, 14), 7, SCRATCH, 0x777, 0x888, 0x1F); w32(info, rec, ctx)
         call(Car.crash, info); check("the program crashes: the car's addresses are put back by the handler", Plane.whose() == "car" and [Plane.regs[0x1B6], Plane.regs[0x1B7]] == Plane.cars)
         n = len(Plane.frames); draw(600); check("the program lives on: the map does not come back in this run, and all is given back", len(Plane.frames) == n and given_back(), (len(Plane.frames) - n, Plane.regs))
         return
