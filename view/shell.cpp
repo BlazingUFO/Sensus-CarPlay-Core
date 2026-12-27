@@ -203,7 +203,7 @@ public:
     render(l.layoutState == 3 || l.layoutState == 4);    /* on the home screen, full screen */
   }
 
-  /* a banner of the unit covers what is above */
+  /* Where the part of the tile begins in which touches are the app's. The unit takes those in the strip above, but shows what is drawn there. */
   static int tile_top(const SystemUI_LayoutInfo &l) { return l.layoutState == 3 && l.secondaryY > l.y && l.secondaryY < l.y + l.height - 100 ? l.secondaryY : l.y; }
 
   void place(const SystemUI_LayoutInfo &l)
@@ -215,19 +215,22 @@ public:
 
   bool open() { return last.layoutState == 3 || last.layoutState == 4; }
 
-  /* the phone's picture: in its own size in full view, as large as fits into the tile on the home screen */
+  /* the phone's picture: in its own size in full view; in the tile on the home screen its lower part, as wide as that: there are the dock, and in a
+   * map the car and the time of arrival. The iPhone has only one
+   * size for each connection, and the car's CarPlay program cannot tell it another one meanwhile */
   void show()
   {
     bool full = last.layoutState == 4;
     carplay_full(full ? ON_FULL : open() ? ON_TILE : ON_NOTHING);
     shown = open() && carplay_live == LIVE_YES ? carplay_w * 4096 + carplay_h : 0;
-    if (shown && full) screen_place(carplay_x, carplay_y, carplay_w, carplay_h);
-    else if (shown) {
-      int top = tile_top(last), w = last.width, h = last.y + last.height - top;
-      if (w * carplay_h > h * carplay_w) w = (int)((unsigned)(h * carplay_w) / (unsigned)carplay_h); else h = (int)((unsigned)(w * carplay_h) / (unsigned)carplay_w);
-      screen_place(last.x + (last.width - w) / 2, top + (last.y + last.height - top - h) / 2, w, h);
+    if (shown && full) screen_place(carplay_x, carplay_y, carplay_w, carplay_h, 0);
+    else if (shown) {                                  /* as wide as the tile, and as much of it as there is room for */
+      int top = last.y, w = last.width, h = last.height;
+      int rows = (int)((unsigned)(h * carplay_w) / (unsigned)w);
+      if (rows > carplay_h) { rows = carplay_h; h = (int)((unsigned)(w * carplay_h) / (unsigned)carplay_w); }
+      screen_place(last.x, top, w, h, rows);
     }
-    else screen_place(0, 0, 0, 0);
+    else screen_place(0, 0, 0, 0, 0);
     set("live", carplay_live); set("pictureHeight", shown ? carplay_h : 0);
     view->quickWindow()->update();
   }

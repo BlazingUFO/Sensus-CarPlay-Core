@@ -14,7 +14,7 @@ import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
 
-STORIES = ["show", "small", "menu", "jam", "silent", "nothing", "gone", "stale", "other", "closed", "refused", "back", "busy", "leave", "own", "faster", "clock", "swipes", "broken", "early", "again", "tile", "rival"]
+STORIES = ["show", "small", "menu", "jam", "silent", "nothing", "gone", "stale", "other", "closed", "refused", "back", "busy", "leave", "own", "faster", "clock", "swipes", "broken", "early", "again", "tile", "smalltile", "rival"]
 if len(sys.argv) < 2 or sys.argv[1] not in STORIES:
     with ThreadPoolExecutor(min(len(STORIES), os.cpu_count() or 1)) as pool:       # each story is a program of its own
         done = list(pool.map(lambda s: subprocess.run([sys.executable, __file__, s] + sys.argv[1:], text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT), STORIES))
@@ -381,6 +381,7 @@ def on_call(_uc, at, _size, _):
     elif n == "glTexImage2D": drawn[arg(6)] = (arg(3), arg(4), bytes(uc.mem_read(arg(8), 8)))
     elif n == "glTexSubImage2D": arg(6) != 0x1908 and rows.append(bytes(uc.mem_read(arg(8) + 748 * 3, 748)))
     elif n.startswith("?setSamples@"): props["samples"] = arg(1)
+    elif n == "glUniform2fv": drawn["part"] = struct.unpack("<2f", uc.mem_read(arg(2), 8))
     elif n == "glViewport": drawn["last"] = tuple(arg(i) for i in range(4))
     elif n == "glDrawArrays": drawn["at"] = drawn["last"]; drawn["n"] = drawn.get("n", 0) + 1; drawn["when"] = now; out_at is not None and late.append(now - out_at); out_at = None
     uc.reg_write(R[0], int(r) & 0xFFFFFFFF)
@@ -889,17 +890,22 @@ def again():
 
 def tile():
     connected(); live(); advance(1000); place(3); drawn.pop("at", None); n = len(Decoder.given); advance(3000)
-    check("on the home screen it goes on, in small: all of it, in the middle of the app's place", drawn.get("at") == place_of(8 + (748 - 346) // 2, 499, 346, 397) and now_is("live", "pictureHeight") == (2, 856), (drawn.get("at"), props))
+    check("on the home screen its lower part goes on, all over the tile and in the same scale", drawn.get("at") == place_of(8, 320, 748, 576) and abs(drawn["part"][1] - 576 / 856) < 1e-6 and now_is("live", "pictureHeight") == (2, 856), (drawn.get("at"), props))
     check("without a new beginning", Car.says == [3] and len(Decoder.given) > n + 150 and Decoder.freed == 0, (Car.says, len(Decoder.given) - n))
     fingers = len(Car.fingers); Car.touch(1, (300, 600), (300, 600)); advance(3); press(3, 1); advance(300)
     Car.touch(1, *[(300, 520 + 8 * i) for i in range(40)]); advance(500)
     check("no touch there is passed on", len(Car.fingers) == fingers and not Car.touches, Car.touches)
     place(4); advance(600); check("nor in full view later", len(Car.fingers) == fingers, Car.touches)
-    check("full view has the full size, and touches", drawn["at"] == place_of(10, 56, 748, 856) and tap() and Car.says == [3], (drawn["at"], Car.says))
+    check("full view has the full size, and touches", drawn["at"] == place_of(10, 56, 748, 856) and drawn["part"] == (1, 1) and tap() and Car.says == [3], (drawn["at"], Car.says))
     Car.menu(0); place(3); advance(2000); Car.menu(6); check("after the reversing camera it comes back in the tile too", until(lambda: Car.says == [3, 3], 5000), Car.says)
     place(2); advance(1500); check("closed, the car has its screen back", props["live"] == 0 and Car.says[-1] == 6 and Decoder.freed == 1, Car.says)
     place(3); advance(1500); Car.menu(3); advance(600); place(3); n = len(Car.says); advance(6000)
     check("in the tile nothing is said against the unit's own CarPlay view", len(Car.says) == n, Car.says[n:])
+
+
+def smalltile():
+    connected(first_size=False); live((10, 56 + 188, 748, 480)); place(3); drawn.pop("at", None); advance(1000)
+    check("a picture of the car's own size is there as a whole", drawn.get("at") == place_of(8, 320, 748, 480) and drawn["part"] == (1, 1), drawn)
 
 
 def rival():

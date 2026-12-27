@@ -60,7 +60,7 @@ const u8 *video_take(const u8 **uv, int *w, int *h, int *fresh);
 
 /* ---- screen.c ---- */
 int screen_start(void);
-void screen_place(int x, int y, int w, int h);              /* w 0: nothing is drawn */
+void screen_place(int x, int y, int w, int h, int rows);     /* w 0: nothing is drawn; rows: how much of the picture, its lowest ones, 0: all of it */
 void screen_draw(void);
 extern volatile unsigned screen_drawn;
 

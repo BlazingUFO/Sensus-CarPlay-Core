@@ -4,7 +4,7 @@
 // full view. view/screen.c draws the iPhone's picture over this page.
 //
 // Opening the app is all there is to do: with an iPhone connected it asks for full view by itself, once for each opening. After the home button
-// CarPlay goes on in small in the app's place on the home screen; a tap there leads back to full view.
+// the lower part of CarPlay goes on in the app's place on the home screen; a tap there leads back to full view.
 import QtQuick 2.0
 import "Theme.js" as T
 
@@ -16,7 +16,7 @@ Item {
     property int safeY: 0
     property int safeWidth: 0
     property int safeHeight: 0
-    property int freeY: 0                         // on the home screen a banner of the unit covers what is above
+    property int freeY: 0                         // on the home screen the unit takes the touches above this
     property int layoutState: 0                   // 2: closed on the home screen, 3: open there, 4: full view
     property int car: 0                           // the car's CarPlay program. -3: Lysview runs too, -2: another one than we know, -1: out of reach, 0: not found yet, 1: there, 2: with an iPhone
     property int size: 0                          // 0: the car's own, 1: full once the iPhone is unplugged, 2: full
@@ -68,14 +68,14 @@ Item {
         id: box
         objectName: "box"
         visible: plane.safeWidth > 0
-        x: plane.safeX; y: plane.freeY
-        width: plane.safeWidth; height: plane.safeY + plane.safeHeight - plane.freeY
+        x: plane.safeX; y: plane.safeY
+        width: plane.safeWidth; height: plane.safeHeight
         clip: true
         color: T.surface
 
         Column {
             visible: !plane.showing
-            anchors.centerIn: parent
+            anchors.centerIn: parent; anchors.verticalCenterOffset: (plane.freeY - plane.safeY) / 2
             width: parent.width - 72
             spacing: 32
             Image { anchors.horizontalCenter: parent.horizontalCenter; width: 64; height: 64; source: "phone.png"; opacity: plane.car === 2 ? 1 : 0.5 }

@@ -32,9 +32,10 @@ enum {
 GL(X)
 #undef X
 
-static volatile int px, py, pw, ph;
+static volatile int px, py, pw, ph, prows;
 static int state;                                      /* 0 not set up, 1 ready, -1 it cannot be done */
 static unsigned program, texture[2];
+static int at_part;
 static int tex_w, tex_h;
 volatile unsigned screen_drawn;
 
@@ -48,11 +49,11 @@ int screen_start(void)
   return 1;
 }
 
-void screen_place(int x, int y, int w, int h) { pw = 0; px = x; py = y; ph = h; pw = w; }
+void screen_place(int x, int y, int w, int h, int rows) { pw = 0; px = x; py = y; ph = h; prows = rows; pw = w; }
 
 static const char vertex_text[] =
-  "attribute highp vec2 p; varying highp vec2 v;"
-  "void main() { v = vec2(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5); gl_Position = vec4(p, 0.0, 1.0); }";
+  "attribute highp vec2 p; uniform highp vec2 part; varying highp vec2 v;"
+  "void main() { v = vec2(p.x * 0.5 + 0.5, 1.0 - (p.y * 0.5 + 0.5) * part.y); gl_Position = vec4(p, 0.0, 1.0); }";
 static const char fragment_text[] =                    /* BT.601, 16 to 235 */
   "uniform sampler2D y; uniform sampler2D c; varying highp vec2 v;"
   "void main() {"
@@ -87,6 +88,7 @@ static unsigned make(const char *fragment)
   glUseProgram(p);
   glUniform1i(glGetUniformLocation(p, "y"), 0);
   glUniform1i(glGetUniformLocation(p, "c"), 1);
+  at_part = glGetUniformLocation(p, "part");
   return p;
 }
 
@@ -110,7 +112,7 @@ void screen_draw(void)
   static const float corners[] = { -1, -1, 1, -1, -1, 1, 1, 1 };
   static const unsigned switches[] = { BLEND, DEPTH, SCISSOR, CULL, STENCIL };
   static u32 told, slow;
-  int fresh = 0, w = pw, h = ph, cw = 0, ch = 0, view[4], prog, buffer, unit, bound, bound1, attrib, align;
+  int fresh = 0, w = pw, h = ph, rows = prows, cw = 0, ch = 0, view[4], prog, buffer, unit, bound, bound1, attrib, align;
   unsigned char on[5];
   const u8 *uv = 0;
   if (state < 0 || w <= 0 || h <= 0) return;
@@ -145,6 +147,8 @@ void screen_draw(void)
     if (news) glTexImage2D(TEXTURE_2D, 0, LUMINANCE, cw, ch, 0, LUMINANCE, UNSIGNED_BYTE, luma);
     else if (fresh) glTexSubImage2D(TEXTURE_2D, 0, 0, 0, cw, ch, LUMINANCE, UNSIGNED_BYTE, luma);
     if (news) { tex_w = cw; tex_h = ch; LOG("[screen] textures of %dx%d, OpenGL error %u", cw, ch, glGetError()); }
+    const float part[2] = { 1.0f, rows > 0 && rows < ch ? (float)rows / (float)ch : 1.0f };
+    glUniform2fv(at_part, 1, part);
     glViewport(px, view[3] - py - h, w, h);            /* OpenGL counts from the bottom */
     glBindBuffer(ARRAY_BUFFER, 0);
     glEnableVertexAttribArray(0);

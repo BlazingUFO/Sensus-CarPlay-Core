@@ -10,7 +10,8 @@ all it does. Open the app, and CarPlay fills the screen.
 What is different from Lysview:
 
 * **One tap.** Opening the app leads to full view and starts CarPlay, with no dashboard on the way.
-* **CarPlay in the tile.** After the home button CarPlay goes on in small on the home screen. A tap on it leads back to full view.
+* **CarPlay in the tile.** After the home button CarPlay goes on in the tile on the home screen, in landscape and as wide as the tile. A tap on
+  it leads back to full view.
 * The browser, news, Wikipedia, the game and the YouTube tile are gone, and with them the second program and its firewall rules.
 * The iPhone is asked for up to 60 pictures a second, and each is drawn as soon as it is decoded.
 
@@ -18,8 +19,7 @@ What is different from Lysview:
 > **Installing unofficial software can permanently damage your car's head unit.** This software is provided as is, with no
 > warranty. You use it entirely at your own risk, and the authors accept no responsibility for any damage.
 >
-> The way it shows CarPlay has run in **one car** (an IHU 3.2). This package, with the small view and the automatic start, has not
-> been tried in a car yet.
+> It has run in **one car**, an XC40 with an IHU 3.2. The landscape picture in the tile, new in 0.1.1, has not been tried there yet.
 
 > [!IMPORTANT]
 > **This project is not affiliated with Volvo or Apple in any way**, and **no Volvo VBF files or firmware are included or will be
@@ -46,7 +46,7 @@ pip install ziglang pillow
 python build.py usb AA
 ```
 
-This makes one file, `build/usb/CarPlayF_v0.1.0.vbf`.
+This makes one file, `build/usb/CarPlayF_v0.1.1.vbf`.
 
 `AA` are the version letters: two capital letters. The car skips a file whose letters it already has, so **use higher ones for
 every new file** (`AB`, `AC`, ... `BA`). Other community apps installed from USB can use the same part number (31667039), so also
@@ -73,6 +73,9 @@ If the car says *"a newer version is installed"*, build the file again with high
 
 Good to know:
 
+* The tile shows the lower two thirds of the full view: the dock, and in a map the car and the time of arrival. The next turn is at
+  the top, so that is in full view only. The iPhone lays CarPlay out for one size only, from when it is
+  connected, and that is the upright one of full view.
 * In the small view a tap only leads to full view. Touches are passed on to the iPhone in full view only.
 * Opened without an iPhone, the app waits on the home screen. If the iPhone comes within two minutes, it goes to full view by
   itself. After that CarPlay starts in the tile.
