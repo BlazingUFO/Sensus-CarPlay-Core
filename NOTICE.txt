@@ -7,6 +7,8 @@ Copyright (C) 2026 Zephyre195
 Copyright (C) 2026 aaayd (https://github.com/aaayd): the window, log, H.264, video decoder and drawing code come from
 SensusAuto 0.1.0-beta and SensusMirror 0.2.2-beta (https://github.com/aaayd/SPAppstore-Repo, branch beta).
 
+The addresses for the DiPO.exe with the checksum 0F5D5C05 were found by zengchao0215 (https://github.com/Lystic317/lysviewv2.0/pull/2).
+
 This program is free software: GNU General Public License version 2, see GPL-2.0.txt. It comes without any warranty.
 Its source code goes with every copy, or is offered where the copy came from.
 

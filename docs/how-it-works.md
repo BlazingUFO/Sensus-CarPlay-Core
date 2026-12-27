@@ -1,7 +1,7 @@
 # How it works
 
 All of this was read out of the programs of one IHU 3.2, and the numbers were measured in one car. The addresses are for the `DiPO.exe`
-with the checksum `4971FD1F`. The code is the reference: [core/carplay.c](../core/carplay.c), [core/video.c](../core/video.c).
+with the checksum `4971FD1F`; those of `0F5D5C05` are in `BUILDS`. The code is the reference: [core/carplay.c](../core/carplay.c), [core/video.c](../core/video.c).
 
 ## Who does what in the car
 
@@ -16,7 +16,8 @@ The core replaces none of them. It works on the memory of `DiPO.exe` with `ReadP
 
 ## Before anything is written
 
-`known()` reads the code from `0x1E000` to `0x38000` and makes a checksum of it (FNV-1a over 32-bit words). If it is another one, nothing is
+`known()` reads the code from `0x1E000` to `0x38000` and makes a checksum of it (FNV-1a over 32-bit words). Two builds are known: `4971FD1F`, and
+`0F5D5C05`, whose places are all `0x10` lower (found by zengchao0215 for Lysview). The code also has to use each of our places. If it is another one, nothing is
 written, and `carplay_link` is `LINK_OTHER`. Then `alone()` takes the name `CarPlayCoreOwner`, so that only one app does all this.
 
 ## 1. The larger picture, and 60 a second
@@ -101,9 +102,9 @@ In the tile nothing is passed on, see the open questions.
 
 ## Another DiPO.exe
 
-For another version, these have to be found again, and `CODE_SUM` set to its checksum:
+For another version, these have to be found again, and a row with its checksum added to `BUILDS`:
 
-* the addresses in the first `enum` of `carplay.c`, and the offsets behind them,
+* the addresses in `places` of `carplay.c`, and the offsets behind them,
 * the numbers of what the menu says (`SAID_...`) and of the screen's owner (`OWNER_...`),
 * the form of the ring (`magic`) and of the call's queue (`QUEUE_ROOM`).
 

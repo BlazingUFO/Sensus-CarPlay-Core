@@ -25,7 +25,7 @@ car's programs, and what is still open.
 
 > [!IMPORTANT]
 > **Not affiliated with Volvo or Apple.** No firmware, CarPlay implementation or other files of the car are in here. It works only
-> with the `DiPO.exe` it was made for: with any other one it changes nothing and says so.
+> with two builds of `DiPO.exe`, `4971FD1F` and `0F5D5C05` (the second one not tried in a car with this code yet): with any other one it changes nothing and says so.
 
 ## Build the example
 
@@ -145,6 +145,7 @@ A log from a car is worth a lot in any issue. Look through it before you post it
 * **aaayd** ([SPAppstore](https://github.com/aaayd/SPAppstore), SensusAuto and SensusMirror): the decoder, the drawing, the window and the log.
 * [OpenIHU](https://github.com/x119/OpenIHU), which also showed that CarPlay can fill a Sensus screen.
 * **sls13n** ([sensus-capture](https://github.com/sls13n/sensus-capture)) for the research on the Qt interface.
+* **zengchao0215**: the addresses for the `DiPO.exe` with the checksum `0F5D5C05` ([Lysview, pull request 2](https://github.com/Lystic317/lysviewv2.0/pull/2)).
 * **nis057489**: 60 pictures a second, redraw on arrival, the faster copy, CarPlay in the tile, and this split.
 
 An independent project, not part of or endorsed by any of them.

@@ -10,7 +10,7 @@
  * Everything is in memory: when the unit restarts, it is as it was. No file or setting of the unit is changed.
  *
  * All places and names below were read out of the programs of an IHU 3.2. Before anything is written, the code of the running DiPO.exe
- * is compared with those by a checksum; with any other, this does nothing. */
+ * is compared with those by a checksum; with one that is not in BUILDS, this does nothing. */
 #include "internal.h"
 #include "h264.h"
 
@@ -19,17 +19,23 @@ static volatile int wanted, full, new_size, presses, ending;      /* from the pa
 
 /* ---- DiPO.exe's memory. It is always loaded at 0x10000 ---- */
 enum { CODE = 0x1E000, CODE_BYTES = 0x1A000 };         /* the functions that were read */
-#define CODE_SUM 0x4971FD1Fu
-enum {
-  STATUS = 0xC2ADC,                                    /* what the menu last said is on the screen, see SAID_ */
-  CLIENT = 0xD038C,                                    /* -> +0x3C -> the settings, +0x60: width, height, both in mm, features, pictures a second.
+typedef struct {
+  u32 sum;                                             /* of the code */
+  u32 status;                                          /* what the menu last said is on the screen, see SAID_ */
+  u32 client;                                          /* -> +0x3C -> the settings, +0x60: width, height, both in mm, features, pictures a second.
                                                         * -> +0x2C -> what each iPhone is told, +0x10: pictures a second, ?, width, height, both in mm */
-  SESSION = 0xD0390,                                   /* 3, 4: an iPhone is connected with CarPlay */
-  ASK_KIND = 0xD0398,                                  /* what to open on the phone; 0: what was open last */
-  SCREEN = 0xD03A8,                                    /* -> +0x1C: whose the screen is, see OWNER_ */
-  INPUT = 0xD03AC,                                     /* -> +8: the touch thread; +0xC: x, y, w, h of the picture; +0x38: touches are wanted */
-  ASK = 0xD03B9, ASK_NOT = 0xD03BC, STREAM = 0xD03ED   /* bytes: ask the phone for its screen; but do not; a picture stream runs */
+  u32 session;                                         /* 3, 4: an iPhone is connected with CarPlay */
+  u32 ask_kind;                                        /* what to open on the phone; 0: what was open last */
+  u32 screen;                                          /* -> +0x1C: whose the screen is, see OWNER_ */
+  u32 input;                                           /* -> +8: the touch thread; +0xC: x, y, w, h of the picture; +0x38: touches are wanted */
+  u32 ask, ask_not, stream;                            /* bytes: ask the phone for its screen; but do not; a picture stream runs */
+} places;
+enum { PLACES = sizeof(places) / 4 - 1 };
+static const places BUILDS[] = {
+  { 0x4971FD1F, 0xC2ADC, 0xD038C, 0xD0390, 0xD0398, 0xD03A8, 0xD03AC, 0xD03B9, 0xD03BC, 0xD03ED },
+  { 0x0F5D5C05, 0xC2ACC, 0xD037C, 0xD0380, 0xD0388, 0xD0398, 0xD039C, 0xD03A9, 0xD03AC, 0xD03DD },      /* found by zengchao0215 (Lysview, pull request 2) */
 };
+static const places *build = BUILDS;                   /* the one that runs, from known() on */
 enum { SAID_CAMERA, SAID_CALL, SAID_MEDIA, SAID_CARPLAY, SAID_OFF, SAID_POPUP, SAID_OTHER };
 enum { OWNER_CAR = 0, OWNER_PHONE = 3 };               /* 1, 2: lent to the car; 4: the phone's for a while */
 
@@ -114,17 +120,29 @@ static int alone(void)
   return 1;
 }
 
+/* Which build runs, by the checksum of its code. That does not say whether our places are right for it. But its code has the address of each of
+ * them, as whole words, wherever it uses one (4 to 19 times each in 4971FD1F). So a build of which one is not there is left alone too. */
 static int known(void)
 {
   static u32 part[1024];
-  u32 sum = 0x811C9DC5u;
-  for (u32 at = CODE; at < CODE + CODE_BYTES; at += sizeof part) {
-    if (!peek(at, part, sizeof part)) { LOGE("[car] DiPO.exe cannot be read at %x, error %u", at, GetLastError()); return LINK_CLOSED; }
-    for (int i = 0; i < 1024; i++) sum = (sum ^ part[i]) * 0x01000193u;
+  u32 sum = 0x811C9DC5u, seen[PLACES] = { 0 };
+  const places *b = BUILDS, *end = BUILDS + sizeof BUILDS / sizeof *BUILDS;
+  for (int again = 0; again < 2; again++) {
+    for (u32 at = CODE; at < CODE + CODE_BYTES; at += sizeof part) {
+      if (!peek(at, part, sizeof part)) { LOGE("[car] DiPO.exe cannot be read at %x, error %u", at, GetLastError()); return LINK_CLOSED; }
+      for (int i = 0; i < 1024; i++) {
+        if (!again) sum = (sum ^ part[i]) * 0x01000193u;
+        else for (int k = 0; k < PLACES; k++) seen[k] += part[i] == (&b->status)[k];
+      }
+    }
+    if (again) break;
+    while (b < end && b->sum != sum) b++;
+    if (b == end) { LOGE("[car] this DiPO.exe is another one: %x. Nothing is changed", sum); return LINK_OTHER; }
   }
-  if (sum == CODE_SUM) return LINK_READY;
-  LOGE("[car] this DiPO.exe is another one: %x. Nothing is changed", sum);
-  return LINK_OTHER;
+  LOG("[car] this DiPO.exe is %x; its code has our places %u %u %u %u %u %u %u %u %u times", sum, seen[0], seen[1], seen[2], seen[3], seen[4], seen[5], seen[6], seen[7], seen[8]);
+  for (int k = 0; k < PLACES; k++) if (!seen[k]) { LOGE("[car] it does not use %x. Nothing is changed", (&b->status)[k]); return LINK_OTHER; }
+  build = b;
+  return LINK_READY;
 }
 
 /* ---- the call that the menu makes. The menu's programs call each other through shared memory: a number of the function and its
@@ -265,12 +283,12 @@ static int look(void)                                  /* 0: DiPO.exe is not the
   static u32 told[4] = { 99, 99, 99, 99 };
   u32 client;
   u8 stream = 0;
-  if (!peek(CLIENT, &client, 4)) return 0;
+  if (!peek(build->client, &client, 4)) return 0;
   is.settings = client ? word(client + 0x3C) : 0; is.told = client ? word(client + 0x2C) : 0;
   if (is.settings) is.settings += 0x60;
-  is.screen = word(SCREEN); is.input = word(INPUT);
-  is.session = word(SESSION); is.status = word(STATUS); is.owner = is.screen ? word(is.screen + 0x1C) : 0;
-  peek(STREAM, &stream, 1); is.stream = stream;
+  is.screen = word(build->screen); is.input = word(build->input);
+  is.session = word(build->session); is.status = word(build->status); is.owner = is.screen ? word(is.screen + 0x1C) : 0;
+  peek(build->stream, &stream, 1); is.stream = stream;
   if (guarded && !is.stream && (player_gets == ALL || !*guarded)) player_gets = FIRST;
   if (told[0] != is.session || told[1] != is.status || told[2] != is.owner || told[3] != is.stream)
     LOG("[car] iPhone %u, on the screen %u, owner %u, stream %u", told[0] = is.session, told[1] = is.status, told[2] = is.owner, told[3] = is.stream);
@@ -305,7 +323,7 @@ static u32 said;                                       /* what the menu itself s
 static int wait_status(u32 v)                          /* a call is only noted down; its one thread for all of this comes to it later */
 {
   u32 t = GetTickCount();
-  for (; GetTickCount() - t < 3000; Sleep(5)) if (word(STATUS) == v) { LOG("[car] %u taken in after %u ms", v, GetTickCount() - t); return 1; }
+  for (; GetTickCount() - t < 3000; Sleep(5)) if (word(build->status) == v) { LOG("[car] %u taken in after %u ms", v, GetTickCount() - t); return 1; }
   LOGE("[car] %u is not taken in", v);
   return 0;
 }
@@ -319,10 +337,10 @@ static int take(void)
   LOG("[car] asking the phone for its screen; the menu said %u", said);
   log_sync();
   if (!is.screen || !poke_word(is.screen + 0x1C, OWNER_PHONE)) return 0;
-  if (!poke_word(ASK_KIND, 0) || !poke(ASK_NOT, &no, 1) || !poke(ASK, &yes, 1) || !say(SAID_CARPLAY)) { poke(ASK, &no, 1); poke_word(is.screen + 0x1C, is.owner); return 0; }
+  if (!poke_word(build->ask_kind, 0) || !poke(build->ask_not, &no, 1) || !poke(build->ask, &yes, 1) || !say(SAID_CARPLAY)) { poke(build->ask, &no, 1); poke_word(is.screen + 0x1C, is.owner); return 0; }
   taken = 1;
   if (!wait_status(SAID_CARPLAY)) return 0;
-  poke_word(STATUS, said);
+  poke_word(build->status, said);
   is.status = said;
   return 1;
 }
@@ -331,12 +349,12 @@ static void give_back(void)
 {
   if (!taken) return;
   taken = 0;
-  is.status = word(STATUS); is.owner = word(is.screen + 0x1C);
+  is.status = word(build->status); is.owner = word(is.screen + 0x1C);
   LOG("[car] giving the screen back; the menu said %u, owner %u", is.status, is.owner);
   if (is.status != said) return;                       /* the menu has done it */
-  poke(ASK, &no, 1);                                   /* if it has not asked yet, it must not: the phone's answer would bring up the unit's own CarPlay */
-  if (is.owner >= OWNER_PHONE && poke_word(STATUS, SAID_CARPLAY)) {
-    if (say(SAID_OTHER) && wait_status(SAID_OTHER)) poke_word(STATUS, said);
+  poke(build->ask, &no, 1);                                   /* if it has not asked yet, it must not: the phone's answer would bring up the unit's own CarPlay */
+  if (is.owner >= OWNER_PHONE && poke_word(build->status, SAID_CARPLAY)) {
+    if (say(SAID_OTHER) && wait_status(SAID_OTHER)) poke_word(build->status, said);
   }
 }
 
