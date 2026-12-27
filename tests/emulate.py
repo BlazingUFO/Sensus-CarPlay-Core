@@ -1758,7 +1758,7 @@ def live_map(part):
         emit("command(int,int)", 12, 3); advance(200)
         if part == 7:
             p = connect(); check("the phone is asked for 4.3, and to leave its card out", p.asked == 43 and left_out() == [5], (p.asked, left_out()))
-            check("it knows what the gauges and the card cover", room() == [{1: 180, 2: 44, 3: 80, 4: 80}] and dict(unpb(one(p.services[11][1], 4)))[5] == 140, room())
+            check("it knows what the gauges and the card cover", room() == [{1: 180, 2: 72, 3: 80, 4: 80}] and dict(unpb(one(p.services[11][1], 4)))[5] == 140, room())
             begin(); draw(1000); check("without a route: the map alone", colours(Plane.frames[-1][1]) and "shown by us" not in the_log())
             at, white = card(); xs, ys = [x for x, _ in at], [y for _, y in at]
             check("a route: our card between the gauges, and nothing beside it", at and 100 <= min(xs) < 115 and 525 < max(xs) < 540 and 90 <= min(ys) < 100 and 165 <= max(ys) < 174, (min(xs), max(xs), min(ys), max(ys)) if at else at)
@@ -2259,7 +2259,7 @@ def story_133():
     street = "\u0634\u0627\u0631\u0639 \u0627\u0644\u0645\u0644\u0643"; route(p, street); map_part(p, 2); advance(300)
     check("Arabic: drawn once, the street alone, and all is given back", [t for t, h in Ink.drawn] == [street], Ink.drawn); check("at three times the size", Ink.drawn and Ink.drawn[0][1] == 75, Ink.drawn)
     for i in range(3, 9): map_part(p, i); advance(100)
-    check("not again for every picture", len(Ink.drawn) == 1, Ink.drawn); check("the phone keeps clear of the card on the map", room(p)[0] == {1: 180, 2: 44, 3: 80, 4: 80}, room(p)); advance(1500); check("over the map", "over the map" in the_log())
+    check("not again for every picture", len(Ink.drawn) == 1, Ink.drawn); check("the phone keeps clear of the card on the map", room(p)[0] == {1: 180, 2: 72, 3: 80, 4: 80}, room(p)); advance(1500); check("over the map", "over the map" in the_log())
     emit("command(int,int)", 22, 1); emit("command(int,int)", 23, 1); advance(300); check("kept", "turn_below = 1" in open(os.path.join(DATA, "settings.txt")).read()); map_part(p, 9); advance(200)
     unplug(); advance(3000); p = new_phone(); plug(p); check("the next session", session(p)); with_map(p); check("the phone keeps to the upper part", room(p)[0] == {1: 44, 2: 212, 3: 80, 4: 80}, room(p))
     route(p, "Storgatan"); map_part(p, 1); advance(2000); check("below the map", "below the map" in the_log())

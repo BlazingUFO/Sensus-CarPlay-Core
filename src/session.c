@@ -288,7 +288,7 @@ void session_open(int wireless)
   if (map_wide) {                                      /* seen in a car with a 3.0 */
     c.map_beside = 1;
     c.map_dpi = 140;
-    c.map_edge_x = 80; c.map_edge_top = c.map_edge_y = 44;     /* the gauges lie over both sides, and the car cuts some rows off above and below: measured on photographs */
+    c.map_edge_x = 80; c.map_edge_top = 44; c.map_edge_y = 72;     /* the gauges lie over both sides, and the car's frame over some rows above and below, there from row 411 on: measured on photographs */
     turn_ours = !g_set.map_card && !turn_refused;
     map_low = g_set.turn_below ? 1 : g_set.map_song ? 2 : 0;
     if (turn_ours) { c.map_edge_top = STRIP_Y + STRIP_H + 6; c.protocol = 43; }      /* the lowest that leaves the card out. From 5.0 on other things change as well */

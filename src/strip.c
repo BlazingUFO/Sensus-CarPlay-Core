@@ -7,7 +7,7 @@
 #include "letters.h"
 
 static u32 back = 0x0A0C12;                            /* behind the letters */
-enum { BLUE = 0x1A2444, DARK = 0x0A0C12, INK = 0xFFFFFF, SOFT = 0xB8C0D0, UNDER = 0x06080E, VEIL = 150, EDGE = 18, NARROW = 10, ROUND = 16, HALF = 214 };
+enum { BLUE = 0x1A2444, DARK = 0x0A0C12, INK = 0xFFFFFF, SOFT = 0xB8C0D0, UNDER = 0x06080E, VEIL = 150, FULL = 240, EDGE = 18, NARROW = 10, ROUND = 16, HALF = 214 };
 typedef struct { u32 dot[STRIP_H + STRIP_LANES][STRIP_W]; int there, high; } layer;     /* as high as BELOW_H. Colour, and in the top byte how much of it covers the map */
 static layer layers[2];                                /* on the map, and below it */
 static u32 (*dot)[STRIP_W] = layers[0].dot;            /* the one that is written on */
@@ -186,7 +186,7 @@ int strip_set(const strip_says *now)
   layers[0].there = turn && s.below != 1; layers[1].there = plays || (turn && s.below == 1);
   if (layers[0].there) {
     memset(on_layer(0, STRIP_H + (s.lanes[0] ? STRIP_LANES : 0)), 0, sizeof layers[0].dot);
-    card(0, STRIP_W, s.blue ? 200 : VEIL);
+    card(0, STRIP_W, s.blue ? FULL : VEIL);
     waits |= wide_turn(&s, 0);
     turn = 0;
   }

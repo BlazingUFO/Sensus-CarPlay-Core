@@ -247,6 +247,11 @@ for blue in ("0", "1"):
 c, wide, box, wrong, top = line("apart-both", "below=2", "sign=4", "distance=1.2 km", "road=E4 Stockholm", "lanes=B B 1 3", "art=1", *song)
 ok("the turn on the map, the song below it: both are there", not c and not wrong and wide == 1 and box == (0, 90, 639, 479) and dark("apart-both", 274, 480), (c, wide, box, wrong))
 ok("each in its whole width", lit("apart-both", 194, 90, 540, 174) > 300 and lit("apart-both", 208, 274, 540, 408) > 200, box)
+def through(blue):                                     # how much of the map, all kinds of colours, is seen in a part of the card with no letters
+    from PIL import Image
+    line("veil-" + blue, "sign=4", "distance=1 m", "road=E4", "blue=" + blue); im = Image.open(os.path.join(OUT, "veil-" + blue + ".png")).convert("RGB")
+    some = [im.getpixel((x, y)) for x in range(400, 520) for y in range(100, 164)]; return max(max(p[i] for p in some) - min(p[i] for p in some) for i in range(3))
+a, b = through("0"), through("1"); ok("the blue card hides the map behind it, the clear one does not", b <= 18 and a > 60, (a, b))
 ok("the turn alone: the map below stays", line("apart-turn", "below=2", "sign=4", "distance=800 m", "road=E4 Stockholm")[1:3] == (1, (100, 90, 539, 173)))
 c, wide, box, wrong, top = line("apart-song", "below=2", *song); ok("the song alone: nothing on the map", wide == 1 and box[1] == 274 and box[3] == 479, box)
 ok("nothing to say: the whole map", line("apart-none", "below=2")[1:3] == (0, None))

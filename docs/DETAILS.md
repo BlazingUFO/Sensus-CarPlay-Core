@@ -105,7 +105,7 @@ What is shown, and where, is chosen in *Settings, Driver display*, on every unit
 |---|---|---|
 | Next turn | `next_turn` | 0 off, **1 when close**, 2 always |
 | Place | `turn_below` | **0 on the map**, 1 below the map: the map ends higher, and under it is a card with the turn |
-| Background | `map_back` | **0 clear**, white letters without a card (on the map with a dark veil behind them); 1 blue cards |
+| Background | `map_back` | **0 clear**, white letters without a card (on the map with a dark veil behind them); 1 blue cards that hardly let the map through |
 | Music | `map_song` | **0 off**, 1 the song with its cover below the map, which ends higher then: beside the turn, or alone if the turn is on the map |
 
 *When close* is 300 m up to 30 km/h, 500 m at 50, 1500 m at 100 and 2500 m from 150 on (`approach` in `src/session.c`). The speed is worked out from how fast the distance to the turn gets less.
