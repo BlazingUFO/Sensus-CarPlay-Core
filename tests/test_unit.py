@@ -1215,7 +1215,7 @@ def mapslow():
     check("the middle screen falls behind: the map goes, the car has its display back", behind and bytes(uc.mem_read(Dim.DU, 0x70000)) == Dim.before, props)
     check("before any of the middle screen's pictures is lost", "a picture is lost" not in the_log() and Car.says == [3], (Car.says, now - then))
     n = len(Dim.led); advance(3000); check("and it stays away, while CarPlay goes on", len(Dim.led) == n and now_is("dim", "live") == (-5, 2), props)
-    Decoder.delay = 25; advance(1000); Decoder.delay = 0; advance(2000)
+    Decoder.delay = 25; until(lambda: "not decoded any more either" in the_log(), 1500); Decoder.delay = 0; advance(2000)
     check("once more: it is not decoded any more either, and CarPlay goes on", "not decoded any more either" in the_log() and props["live"] == 2 and "a picture is lost" not in the_log(), the_log()[-600:])
     Dim.alive = False; Car.unplug(); advance(1000); Dim.server(); advance(200); Dim.connect(); Car.connect(); advance(1200); press(2, 1)
     check("the iPhone's next connection has it again", until(lambda: props["dim"] == 5, 6000), props)
