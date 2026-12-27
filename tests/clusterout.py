@@ -254,8 +254,9 @@ ok("roundabout, straight through: the arrow goes neither hard left nor hard righ
 # left-hand traffic (UK): clockwise, the mirror. The same near exit is now to the left.
 a, wide, wrong, L, R = roundabout("round-l-1st", ROUND_LEFT, 90)
 ok("roundabout, left-hand traffic mirrors it: the near exit points left", not wrong and L > R + 8 and L > 10, (L, R))
-# a different exit must look different (the angle is really used), and the two sides must differ by it
-nL = roundabout("round-r-a", ROUND_RIGHT, 45)[3:]; fL = roundabout("round-r-b", ROUND_RIGHT, 315)[3:]
-ok("different exits of the same roundabout are drawn differently", nL != fL, (nL, fL))
+# a different exit must look different (the angle is really used): a back-right exit leans right, a back-left one leans left
+def halves(a): return (white(a, 118, 94, 148, 120, 200), white(a, 148, 94, 178, 120, 200))      # (lower-left, lower-right) of the icon
+nL = halves(roundabout("round-r-a", ROUND_RIGHT, 45)[0]); fL = halves(roundabout("round-r-b", ROUND_RIGHT, 315)[0])
+ok("different exits of the same roundabout are drawn differently", nL != fL and nL[1] > nL[0] and fL[0] > fL[1], (nL, fL))
 
 sys.exit(1 if bad else 0)

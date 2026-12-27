@@ -40,37 +40,38 @@ static int on_seg(int px, int py, int ax, int ay, int bx, int by, ll hs2)
   return ap2 * ab2 - t * t <= hs2 * ab2;
 }
 
-/* The two barbs of an arrowhead at a tip that points along dir (each part times 1024), each 30 degrees back from it. */
-static void barbs(int tipx, int tipy, int dirx, int diry, int len, int seg[][4], int *k)
+/* Is the point inside the triangle t (three x,y pairs)? */
+static int in_tri(int px, int py, const int *t)
 {
-  const int c = 887, s = 512;                          /* cos 30, sin 30, times 1024 */
-  int bx = -dirx, by = -diry;
-  int p1x = tipx + (bx * c - by * s) / 1024 * len / 1024, p1y = tipy + (bx * s + by * c) / 1024 * len / 1024;
-  int p2x = tipx + (bx * c + by * s) / 1024 * len / 1024, p2y = tipy + (-bx * s + by * c) / 1024 * len / 1024;
-  seg[*k][0] = tipx; seg[*k][1] = tipy; seg[*k][2] = p1x; seg[*k][3] = p1y; (*k)++;
-  seg[*k][0] = tipx; seg[*k][1] = tipy; seg[*k][2] = p2x; seg[*k][3] = p2y; (*k)++;
+  ll d1 = (ll)(t[2] - t[0]) * (py - t[1]) - (ll)(t[3] - t[1]) * (px - t[0]);
+  ll d2 = (ll)(t[4] - t[2]) * (py - t[3]) - (ll)(t[5] - t[3]) * (px - t[2]);
+  ll d3 = (ll)(t[0] - t[4]) * (py - t[5]) - (ll)(t[1] - t[5]) * (px - t[4]);
+  int neg = d1 < 0 || d2 < 0 || d3 < 0, pos = d1 > 0 || d2 > 0 || d3 > 0;
+  return !(neg && pos);
 }
 
+/* A roundabout seen from above, heading up: a ring, the way in from the bottom, and the exit road leaving the ring at
+ * `bearing` with a clean arrowhead. cw mirrors it (clockwise ring, as where one drives on the left). */
 void round_icon(unsigned char *to, int side, int cw, int bearing)
 {
   int N = side;
-  int cx = (N / 2) * SS + SS / 2, cy = (N * 7 / 16) * SS;                /* a little above the middle, room for the way in */
-  int R = (N * 7 / 24) * SS, hs = (N * 3 / 40) * SS;                     /* ring radius and half the line's width */
+  int cx = (N / 2) * SS + SS / 2, cy = (N / 2) * SS;
+  int R = (N * 6 / 24) * SS, hs = (N * 7 / 100) * SS;                  /* ring radius, half the line's width */
   if (hs < SS * 3 / 2) hs = SS * 3 / 2;
-  if (bearing < 0) bearing = 0;                                         /* not known: straight ahead */
-  int dx = isin(bearing), dy = -icos(bearing);                         /* out of the ring at the exit; the screen's y goes down */
-  int seg[10][4], k = 0;
-  int ry0 = cy + R;                                                    /* the bottom of the ring */
-  seg[k][0] = cx; seg[k][1] = N * SS - SS; seg[k][2] = cx; seg[k][3] = ry0; k++;               /* the way in, from the bottom */
-  int rx = cx + R * dx / 1024, ry = cy + R * dy / 1024;                /* where the exit leaves the ring */
-  int outer = R + N * SS * 5 / 24;
-  int ox = cx + outer * dx / 1024, oy = cy + outer * dy / 1024;        /* the end of the exit road */
-  seg[k][0] = rx; seg[k][1] = ry; seg[k][2] = ox; seg[k][3] = oy; k++; /* the exit road */
-  barbs(ox, oy, dx, dy, N * SS * 5 / 24, seg, &k);                     /* its arrowhead */
-  int tdir = cw ? 1 : -1;                                              /* which way the ring turns, shown at the top */
-  int tx = cx, ty = cy - R, chx = cx + tdir * N * SS * 4 / 24;
-  seg[k][0] = tx; seg[k][1] = ty; seg[k][2] = chx; seg[k][3] = ty; k++;
-  barbs(chx, ty, tdir * 1024, 0, N * SS * 3 / 24, seg, &k);
+  (void)cw;                                                            /* the exit side already shows which way the ring goes */
+  if (bearing < 0) bearing = 0;                                       /* not known: straight ahead (up) */
+  int dx = isin(bearing), dy = -icos(bearing);                        /* out of the ring at the exit; the screen's y goes down */
+
+  int seg[2][4], k = 0;
+  seg[k][0] = cx; seg[k][1] = N * SS - 1; seg[k][2] = cx; seg[k][3] = cy + R + hs; k++;         /* the way in, from the bottom edge to the ring */
+  int base = R + N * SS * 4 / 24;                                     /* where the arrowhead begins, out from the centre */
+  int rx = cx + (R - hs) * dx / 1024, ry = cy + (R - hs) * dy / 1024; /* the shaft starts at the inner edge of the ring */
+  int bx = cx + base * dx / 1024, by = cy + base * dy / 1024;         /* the base of the arrowhead */
+  seg[k][0] = rx; seg[k][1] = ry; seg[k][2] = bx; seg[k][3] = by; k++;/* the exit shaft */
+  int tip = base + N * SS * 5 / 24, hw = N * SS * 4 / 24;             /* the arrowhead: tip further out, this half-wide at its base */
+  int tri[6] = { cx + tip * dx / 1024, cy + tip * dy / 1024,          /* the tip */
+                 bx - dy * hw / 1024, by + dx * hw / 1024,            /* one corner, to the side of the shaft */
+                 bx + dy * hw / 1024, by - dx * hw / 1024 };          /* the other */
 
   ll in2 = (ll)(R - hs) * (R - hs), out2 = (ll)(R + hs) * (R + hs), hs2 = (ll)hs * hs;
   for (int y = 0; y < N; y++) for (int x = 0; x < N; x++) {
@@ -78,8 +79,10 @@ void round_icon(unsigned char *to, int side, int cw, int bearing)
     for (int sy = 1; sy < SS; sy += 2) for (int sx = 1; sx < SS; sx += 2) {
       int px = x * SS + sx, py = y * SS + sy;
       ll dc = (ll)(px - cx) * (px - cx) + (ll)(py - cy) * (py - cy);
-      int on = dc >= in2 && dc <= out2;                                /* the ring itself */
-      for (int i = 0; !on && i < k; i++) on = on_seg(px, py, seg[i][0], seg[i][1], seg[i][2], seg[i][3], hs2);
+      int on = (dc >= in2 && dc <= out2)                              /* the ring */
+        || on_seg(px, py, seg[0][0], seg[0][1], seg[0][2], seg[0][3], hs2)   /* the way in */
+        || on_seg(px, py, seg[1][0], seg[1][1], seg[1][2], seg[1][3], hs2)   /* the exit shaft */
+        || in_tri(px, py, tri);                                       /* the arrowhead */
       if (on) hit++;
     }
     to[y * N + x] = (unsigned char)(hit * 255 / 9);
