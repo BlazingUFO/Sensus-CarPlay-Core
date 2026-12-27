@@ -300,6 +300,8 @@ def main():
     kind = lambda k, *more: p.message(9, 0x8006, pb((1, pb((1, pb((1, k), *more)), (2, pb((1, "Ring Road")))))))
     u.events.clear(); kind(35, (2, 2), (3, 180)); kind(30, (2, 2)); kind(8, (2, 2)); kind(34, (2, 0)); kind(34, (2, neg(-1))); talk(u, p)
     check("and the new way: only a roundabout has an exit", [e for e in ev() if e[0] != LANES] == [(EXIT, 2, 180, ""), (TURN, 14, 1, "Ring Road"), (TURN, 14, 1, "Ring Road"), (EXIT, 0, 0, ""), (TURN, 3, 1, "Ring Road"), (TURN, 14, 1, "Ring Road"), (TURN, 14, 1, "Ring Road")], ev())
+    u.events.clear(); kind(33, (2, 1), (3, 135)); kind(33, (2, 1), (3, 90)); kind(43, (2, 1)); kind(32, (2, 2)); kind(32, (2, 2)); talk(u, p)      # as seen in a car: 33 has an angle, 32 and 43 have none
+    check("the same exit at another angle is another roundabout; without an angle it is the same one, and most come with the number alone", [e for e in ev() if e[0] == EXIT] == [(EXIT, 1, 135, ""), (EXIT, 1, 90, ""), (EXIT, 2, 0, "")] and [e[1] for e in ev() if e[0] == TURN] == [13] * 5, ev())
     u.events.clear(); p.message(9, 0x8005, pb((1, neg(-7)))); p.message(9, 0x8005, pb((1, neg(-7)), (3, neg(-5000)), (4, 1))); [p.message(9, 0x8007, pb((1, pb((1, pb((1, m))))))) for m in (neg(-3), 999, 12345)]; talk(u, p)
     check("just past a turn it is 0 m, not four million km; and from 1 km on in km", [e[3] for e in ev()] == ["0 m", "0 m", "0 m", "999 m", "12.3 km"], ev())
     u.events.clear(); p.message(9, 0x8003, pb((1, 2))); talk(u, p); check("the end of the way", ev() == [(TURN, 0, 0, "")], ev())

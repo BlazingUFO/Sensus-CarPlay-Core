@@ -64,6 +64,7 @@ struct aa {
   u32 layout_at;
   char lanes[64];                                      /* as last told */
   int exit;                                            /* the same: of the roundabout ahead, 0: none */
+  int exit_angle;                                      /* and the angle that came with it */
   u32 input_ms; u64 input_now, input_us;               /* the time of touches and keys, see input_time */
   int video_focus, video_started, mic_open, mic_unacked, mic_window, mic_acked;
   int driving, night, want_driving, want_night;
@@ -696,9 +697,10 @@ static void meters(char *d, int cap, int m)            /* negative: just past it
 static void leave_at(aa *s, int round, int number, int angle)     /* see AA_EV_EXIT */
 {
   if (!round || number < 1 || number > 30) number = 0;
-  if (number == s->exit) return;
-  s->exit = number;
-  if (number) say(s, AA_DETAIL, "[aa] a roundabout: exit %d, angle %d", number, angle);      /* what the angle is counted from is not known: it is only written down */
+  if (!number) angle = 0;
+  if (number == s->exit && (!angle || angle == s->exit_angle)) return;      /* the same exit again without an angle, as inside the ring (kind 43), says nothing new */
+  s->exit = number; s->exit_angle = angle;
+  if (number) say(s, AA_DETAIL, "[aa] a roundabout: exit %d, angle %d", number, angle);      /* 0: the phone gave none, as with most. Seen in a car: 90 and 135 at a first exit */
   event(s, AA_EV_EXIT, number, angle, 0);
 }
 
@@ -706,7 +708,7 @@ static void on_navigation(aa *s, int id, const u8 *p, u32 n)
 {
   char t[160] = "", d[60] = "";
   pbr r, q, x;
-  if (id == 0x8003) { int state = (int)pb_get(p, n, 1, 0); if (state != 1 && state != 3) { s->lanes[0] = 0; s->exit = 0; event(s, AA_EV_TURN, 0, 0, ""); } }     /* 1 it guides, 3 it looks for another way */
+  if (id == 0x8003) { int state = (int)pb_get(p, n, 1, 0); if (state != 1 && state != 3) { s->lanes[0] = 0; s->exit = s->exit_angle = 0; event(s, AA_EV_TURN, 0, 0, ""); } }     /* 1 it guides, 3 it looks for another way */
   else if (id == 0x8004) {
     int side = 0, what = 0, number = 0, angle = 0;
     pb_read(&r, p, n);
@@ -897,7 +899,7 @@ void aa_start(aa *s, const aa_config *c)
   s->kinds = 0;
   s->map_on = 1; s->map_set = 0; s->map_told = -1;
   s->below = s->below_told = 0; s->layout_at = 0;
-  s->video_started = -1; s->mic_open = 0; s->want_driving = s->want_night = 0; s->focus_wanted = 0; s->mic_window = 2; s->lanes[0] = 0; s->exit = 0;
+  s->video_started = -1; s->mic_open = 0; s->want_driving = s->want_night = 0; s->focus_wanted = 0; s->mic_window = 2; s->lanes[0] = 0; s->exit = s->exit_angle = 0;
   for (int i = 0; i < CHANNELS; i++) { s->ch[i].n = 0; s->ch[i].open = s->ch[i].busy = 0; s->session[i] = 0; s->told[i] = 0; }
   memset(&s->n, 0, sizeof s->n); memset(&s->before, 0, sizeof s->before);
   s->started = s->heard = s->summed = s->stage_at = s->input_ms = now;

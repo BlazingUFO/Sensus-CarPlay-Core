@@ -1,6 +1,7 @@
 /* session.c - one connection to a phone: the protocol core (core/aa.c) with the picture, the sound, the car and the screen tied to
  * it. One lock is around the core; what it calls back only takes over what it is given. */
 #include "cluster.h"
+#include "round.h"
 #include "strip.h"
 #include "graph30.h"
 
@@ -133,7 +134,7 @@ static void on_event(void *c, int e, int a, int b, const char *t)
   case AA_EV_AUDIO: sound_stream(a, b); break;
   case AA_EV_AUDIO_FOCUS: sound_focus(a); break;
   case AA_EV_MIC: mic_open(a); break;
-  case AA_EV_EXIT: lock_in(&ui_lk); ui.exit = a; ui.exit_angle = b; other_exit = 1; lock_out(&ui_lk); break;
+  case AA_EV_EXIT: lock_in(&ui_lk); ui.exit = a; ui.exit_angle = round_angle(b, a); other_exit = 1; lock_out(&ui_lk); break;
   case AA_EV_TURN:                                     /* how far it was to the last turn is not left standing beside a new one. Some phones say how far first, and then which turn */
     lock_in(&ui_lk);
     if ((a != ui.sign || other_exit || !str_eq(ui.turn, t)) && GetTickCount() - far_at > 100) ui.distance[0] = 0;
