@@ -150,6 +150,45 @@ static int make(int hole)
   return 1;
 }
 
+/* ---- for the log, once: what the unit's graphics could do. Handing a picture over is a copy, and takes the most time of all; some libraries can
+ * read the decoder's memory instead. Nothing is tried out here: only names are asked for ---- */
+static void words(const char *what, const char *s)     /* a long list, in lines that the log can take */
+{
+  if (!s) { LOG("[graphics] %s: none", what); return; }
+  for (int lines = 0; *s && lines < 40; lines++) {
+    char t[201];
+    int n = 0, cut = 0;
+    while (n < 200 && s[n]) { t[n] = s[n]; if (s[n] == ' ') cut = n + 1; n++; }
+    if (s[n] && cut) n = cut;
+    t[n] = 0; s += n;
+    LOG("[graphics] %s: %s", what, t);
+  }
+}
+static void names(HANDLE dll, const char *what, const wchar_t *const *name)
+{
+  for (; dll && *name; name++) if (GetProcAddressW(dll, *name)) LOG("[graphics] %s has %S", what, *name);
+}
+static void graphics_say(void)
+{
+  static const wchar_t *const GLES[] = { L"glEGLImageTargetTexture2DOES", L"glTexBindStreamIMG", L"glGetTexStreamDeviceAttributeivIMG", L"glTexBindStream2IMG", L"glMapTexSubImage2D", L"glTexDirectVIV", L"glTexDirectVIVMap", L"glMapBufferOES", 0 };
+  static const wchar_t *const EGL[] = { L"eglCreateImageKHR", L"eglDestroyImageKHR", L"eglCreateImage", L"eglCreatePixmapSurface", L"eglBindTexImage", L"eglLockSurfaceKHR", L"eglCreateSyncKHR", L"eglSwapInterval", 0 };
+  static const wchar_t *const NGFX[] = { L"NGFX_CreatePixmapSurface", L"NGFX_DeletePixmapSurface", L"NGFX_CreateWindowSurface", L"NGFX_GetSurfaceInfo", L"NGFX_CreateLayer", L"NGFX_SetLayer", L"NGFX_Show", L"NGFX_Hide", L"NGFX_Flip", L"NGFX_WaitVSync", L"NGFX_SetPriority", L"NGFX_SetAlpha", 0 };
+  static const char *const TRY[] = { "eglCreateImageKHR", "eglDestroyImageKHR", "glEGLImageTargetTexture2DOES", "glTexBindStreamIMG", "glGetTexStreamDeviceAttributeivIMG", "eglCreateSyncKHR", "eglClientWaitSyncKHR", "eglLockSurfaceKHR", "glMapTexSubImage2DCHROMIUM" };
+  HANDLE gl = LoadLibraryW(L"libGLESv2.dll"), egl = LoadLibraryW(L"libEGL.dll");
+  const char *(*gl_text)(unsigned) = gl ? GetProcAddressW(gl, L"glGetString") : 0;
+  if (gl_text) { words("vendor", gl_text(0x1F00)); words("renderer", gl_text(0x1F01)); words("version", gl_text(0x1F02)); words("shaders", gl_text(0x8B8C)); words("OpenGL", gl_text(0x1F03)); }
+  if (egl) {
+    void *(*display)(void) = GetProcAddressW(egl, L"eglGetCurrentDisplay"), *(*find)(const char *) = GetProcAddressW(egl, L"eglGetProcAddress");
+    const char *(*egl_text)(void *, int) = GetProcAddressW(egl, L"eglQueryString");
+    void *d = display ? display() : 0;
+    if (d && egl_text) { words("EGL vendor", egl_text(d, 0x3053)); words("EGL version", egl_text(d, 0x3054)); words("EGL", egl_text(d, 0x3055)); }
+    for (int i = 0; find && i < (int)(sizeof TRY / sizeof *TRY); i++) if (find(TRY[i])) LOG("[graphics] eglGetProcAddress knows %s", TRY[i]);
+  } else LOG("[graphics] no libEGL.dll");
+  names(gl, "libGLESv2.dll", GLES);
+  names(egl, "libEGL.dll", EGL);
+  names(LoadLibraryW(L"GraphicsLib.dll"), "GraphicsLib.dll", NGFX);
+}
+
 static int set_up(void)
 {
   if (!make(0) || !make(1)) return -1;
@@ -164,6 +203,7 @@ static int set_up(void)
     glTexParameteri(TEXTURE_2D, WRAP_T, CLAMP);
   }
   LOG("[screen] set up, OpenGL error %u", glGetError());
+  graphics_say();
   return 1;
 }
 

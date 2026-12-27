@@ -398,6 +398,10 @@ def on_call(_uc, at, _size, _):
     # OpenGL ES
     elif n in ("glGetShaderiv", "glGetProgramiv"): w32(arg(2), 1)
     elif n == "glGetIntegerv": w32(arg(1), *((0, 0, 768, 1024) if arg(0) == 0x0BA2 else (4,) if arg(0) == 0x0CF5 else (7,)))
+    elif n in ("glGetString", "eglQueryString"):       # a long list, as real ones are
+        t = b" ".join(b"GL_TEST_extension_%d" % i for i in range(60)) + b"\0"; r = alloc(len(t)); uc.mem_write(r, t)
+    elif n == "eglGetCurrentDisplay": r = 1
+    elif n == "eglGetProcAddress": r = stub("found") if "Image" in cstr(arg(0)) else 0
     elif n == "glGetVertexAttribiv": w32(arg(2), 0)
     elif n in ("glCreateShader", "glCreateProgram"): r = 5
     elif n == "glGenTextures": drawn["textures"] = drawn.get("textures", 10) + 1; assert arg(0) == 1; w32(arg(1), drawn["textures"])
@@ -911,6 +915,8 @@ def show():
     check("every picture reaches the decoder, whole and in order, also over the end of the ring", n > 1100 and Decoder.given == Car.sent[:n] and len(Car.sent) - n < 4, (n, len(Car.sent)))
     check("60 a second on the screen, in whole blocks for the decoder", drawn["n"] > 1100 and Decoder.ports[1][12:14] == [752, 864] and drawn[0x1909][:2] == (748, 856), (drawn["n"], Decoder.ports[1]))
     check("each picture is drawn as soon as it is decoded, not at the next look", len(late) > 1100 and max(late[5:]) < 1, (len(late), max(late), sum(late) / len(late)))
+    said = "".join(re.findall(r"\[graphics\] OpenGL: (.*)", the_log()))
+    check("the log says once what the graphics can do, and leaves nothing out", re.findall(r"extension_(\d+)", said) == [str(i) for i in range(60)] and the_log().count("[graphics] EGL vendor") >= 1 and "[graphics] eglGetProcAddress knows eglCreateImageKHR" in the_log(), said)
     area = (10, 56, 748, 856)
     check("touches are taken where the picture is", struct.unpack_from("<4I", Car.mem, Car.INPUT + 0xC) == area == struct.unpack_from("<4I", Car.mem, Car.THREAD + 0xF0))
     Car.touch(5, (110, 156), (110, 156)); advance(3); press(3, 1); advance(300)
