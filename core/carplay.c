@@ -104,7 +104,10 @@ static int alone(void)
 {
   static HANDLE mine;
   if (mine) return 1;
-  SetLastError(0);
+  HANDLE unit = LoadLibraryW(L"coredll.dll");          /* asked for by name: no app that ran in a car has needed it, and an app that needs what is not there does not start */
+  void (*clear)(DWORD) = unit ? GetProcAddressW(unit, L"SetLastError") : 0;
+  if (!clear) return 1;                                /* an old 183 would look like another app */
+  clear(0);
   HANDLE h = CreateMutexW(0, 0, L"CarPlayCoreOwner");
   if (h && GetLastError() == 183) { CloseHandle(h); return 0; }
   mine = h;
