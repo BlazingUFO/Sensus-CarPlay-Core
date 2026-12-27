@@ -5,9 +5,11 @@ import "Theme.js" as T
 Rectangle {
     id: key
     property string label: ""
+    property bool on: true                         // false: another one of its row is chosen
+    property int size: 40
     signal tapped()
     radius: 18
-    color: press.pressed ? T.primaryDown : T.primary
-    Text { anchors.centerIn: parent; text: key.label; color: T.onPrimary; font.pixelSize: 40 }
+    color: press.pressed ? T.primaryDown : on ? T.primary : T.quiet
+    Text { anchors.centerIn: parent; text: key.label; color: T.onPrimary; font.pixelSize: key.size }
     MouseArea { id: press; anchors.fill: parent; onClicked: key.tapped() }
 }

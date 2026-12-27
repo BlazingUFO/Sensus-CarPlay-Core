@@ -22,8 +22,11 @@ Item {
     property int size: 0                          // 0: the car's own, 1: full once the iPhone is unplugged, 2: full
     property int live: 0                          // 0: no, 1: the iPhone is asked, 2: its picture is there, below 0: why it ended
     property int pictureHeight: 0                 // of the iPhone's picture while it is on the screen
+    property int dim: 0                           // the iPhone's map on the driver display: 0 off, 1 waits for the iPhone, 2 it has to be connected again, 3 it is asked, 4 it sends none, 5 there; below 0: why not (DIM_ in carplay_core.h)
+    property int dimRate: 0                       // pictures a second that were chosen, 0: never
+    property int dimChip: 0                       // 1: the car's video chip decodes the map, 0: the processor
     signal fullScreenAsked()
-    signal command(int what, int value)           // 1: the full size, from the iPhone's next connection on; 2: show CarPlay, 0 ends it; 3: a finger comes down on it
+    signal command(int what, int value)           // 1: the full size, from the iPhone's next connection on; 2: show CarPlay, 0 ends it; 3: a finger comes down on it; 4: the map on the driver display, 30 or 60 a second, 0 off; 5: 1 the video chip decodes it, 0 the processor
     property bool large: size === 1 || size === 2 // what is wanted
     property bool full: layoutState === 4
     property bool shown: layoutState === 3 || layoutState === 4      // not by way of `full`, which may be a moment behind
@@ -64,6 +67,20 @@ Item {
         return "The iPhone is connected."
     }
 
+    // The iPhone learns of the map when it connects, so it is chosen while CarPlay is not on the screen.
+    property string dimSays: {
+        if (dim === -5) return "It was turned off, as CarPlay fell behind. It is tried again when the iPhone connects."
+        if (dim === -4) return "No decoder could be had for it. Try the other one."
+        if (dim === -3) return "This car has another CarPlay program. There is no map for it yet."
+        if (dim === -2) return "The car's CarPlay program is out of reach."
+        if (dim === -1) return "The iPhone did not connect with it, so it was turned off."
+        if (dim === 0) return "An experiment: it may stutter, freeze or stop CarPlay. If it does, turn it off here."
+        if (dim === 1) return "Show the car's own map on the driver display, then connect the iPhone."
+        if (dim === 4) return "This iPhone sends no map."
+        if (dim === 5) return "The map is there."
+        return "Unplug the iPhone and connect it again."
+    }
+
     Rectangle {
         id: box
         objectName: "box"
@@ -74,8 +91,9 @@ Item {
         color: T.surface
 
         Column {
+            id: middle
             visible: !plane.showing
-            anchors.centerIn: parent; anchors.verticalCenterOffset: (plane.freeY - plane.safeY) / 2
+            anchors.centerIn: parent; anchors.verticalCenterOffset: (plane.freeY - plane.safeY) / 2 - (dimPart.visible ? 190 : 0)
             width: parent.width - 72
             spacing: 32
             Image { anchors.horizontalCenter: parent.horizontalCenter; width: 64; height: 64; source: "phone.png"; opacity: plane.car === 2 ? 1 : 0.5 }
@@ -94,6 +112,54 @@ Item {
                     if (plane.car === 2) plane.show()
                 }
             }
+        }
+
+        Column {
+            id: dimPart
+            objectName: "dimPart"
+            visible: plane.full && !plane.showing && plane.car > 0 && plane.live !== 1 && !goLive.running && !asked.running
+            x: 36; width: parent.width - 72
+            anchors.bottom: parent.bottom; anchors.bottomMargin: 36
+            spacing: 16
+            Text { text: "Map on the driver display"; color: T.text; font.pixelSize: 28 }
+            Row {
+                spacing: 12
+                Repeater {
+                    model: [0, 30, 60]
+                    Key {
+                        objectName: "dim" + modelData
+                        width: (dimPart.width - 24) / 3; height: 84; size: 28
+                        on: modelData === (plane.dim > 0 || plane.dim < -3 ? plane.dimRate : 0)
+                        label: modelData === 0 ? "Off" : modelData + " a second"
+                        onTapped: plane.command(4, modelData)
+                    }
+                }
+            }
+            Row {
+                spacing: 12
+                visible: plane.dim > 0 || plane.dim < -3
+                Repeater {
+                    model: ["Processor", "Video chip"]
+                    Key {
+                        objectName: "way" + index
+                        width: (dimPart.width - 12) / 2; height: 84; size: 28
+                        on: plane.dimChip === index
+                        label: modelData
+                        onTapped: plane.command(5, index)
+                    }
+                }
+            }
+            Text { objectName: "dimSays"; width: parent.width; height: 64; text: plane.dimSays; color: T.text2; font.pixelSize: 24; wrapMode: Text.WordWrap }
+        }
+
+        Key {                                      // the way there from the home screen, where there is no room for it
+            objectName: "toDim"
+            visible: plane.layoutState === 3 && !plane.showing && plane.car === 1 && plane.large && !goLive.running && !asked.running
+            x: 36; width: parent.width - 72; height: 72; size: 28
+            anchors.bottom: parent.bottom; anchors.bottomMargin: 24
+            on: false
+            label: "Map on the driver display"
+            onTapped: plane.toFull()
         }
 
         Text {
