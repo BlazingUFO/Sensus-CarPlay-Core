@@ -72,6 +72,7 @@ Item {
     property int mapView: -1                       // what the car has the driver display show, 2 is taken for the map, -1: not known
     property int map: 0                            // a small map on the driver display, 1: when no route runs, 2: always, 3: a live one
     property int transparency: 20                  // of the card with the next turn on that live map, in percent
+    property int picturesAhead: 4                   // how many pictures the phone sends over a cable before an answer; fewer is quicker to the touch
     property int pages: 0                          // 1: these pages although the phone's picture could be shown, from the small view's gear
 
     signal fullScreenAsked()
@@ -82,6 +83,7 @@ Item {
     property bool small: layoutState === 3
     property bool showing: (full || (small && planeRows === 0)) && projecting === 1 && videoBad === 0 && pages === 0
     property int leaf: 0                           // 0 home, 1 settings, 2 log
+    property bool advanced: false                   // the advanced settings, over everything, from a button on the settings
     function openSettings() { leaf = 1; command(13, 1); fullScreenAsked(); }
     function openPhone() { if (pages) command(13, 0); else command(2, 0); }
     function openFull() { if (stage === 6 && projecting === 0 && pages === 0) command(2, 0); fullScreenAsked(); }      // left in the phone's menu: back to it at once
@@ -89,7 +91,7 @@ Item {
     onConnectedChanged: { if (!connected) { got = 0; if (asking === 2) asking = 0; } }
     onLeafChanged: asking = 0
     onFullChanged: asking = 0
-    onShowingChanged: { if (showing) leaf = 0; }
+    onShowingChanged: { if (showing) { leaf = 0; advanced = false; } }
 
     // ---- the colours, by the role they play: Material Design 3, dark, as SPAppstore ----
     property color back: "#131314"
@@ -289,6 +291,7 @@ Item {
                 width: parent.width; height: 60
                 Text { anchors.verticalCenter: parent.verticalCenter; text: "Settings"; color: plane.ink; font.pixelSize: 38 }
                 Press { visible: plane.stage === 6 && plane.videoBad === 0; anchors.right: parent.right; width: 330; height: 60; strong: true; label: "Open Android Auto"; onHit: plane.openPhone() }
+                Press { objectName: "advancedOpen"; anchors.right: parent.right; anchors.rightMargin: plane.stage === 6 && plane.videoBad === 0 ? 342 : 0; width: 160; height: 60; label: "Advanced"; onHit: plane.advanced = true }
             }
             Card {                                 // how Android Auto looks
                 width: parent.width; height: looks.height + 8
@@ -358,7 +361,7 @@ Item {
         Rectangle {
             anchors.centerIn: parent
             width: 660; height: words.height + 56; radius: 28; color: plane.raised
-            MouseArea { anchors.fill: parent }     // a finger between the buttons does not close it
+            MouseArea { anchors.fill: parent }     // ask: a finger between the buttons does not close it
             Column {
                 id: words
                 x: 28; y: 28; width: parent.width - 56; spacing: 24
@@ -382,6 +385,24 @@ Item {
                             onHit: { if (plane.asking === 1) plane.pickDpi(); else if (plane.asking === 3) plane.mapsOn(); else plane.connectAnew(); } }
                 }
             }
+        }
+    }
+
+    // ---- the advanced settings, over all of it (reached from a button on the settings) ----
+    Item {
+        objectName: "advancedPage"
+        visible: page.visible && plane.advanced
+        x: plane.safeX; y: plane.safeY; width: plane.safeWidth; height: plane.safeHeight
+        Rectangle { anchors.fill: parent; color: plane.back }
+        MouseArea { anchors.fill: parent }     // nothing leaks through to the page behind
+        Column {
+            x: 24; y: 20; width: parent.width - 48; spacing: 16
+            Item {
+                width: parent.width; height: 60
+                Press { width: 120; height: 60; label: "Back"; onHit: plane.advanced = false }
+                Text { anchors { left: parent.left; leftMargin: 140; verticalCenter: parent.verticalCenter } text: "Advanced"; color: plane.ink; font.pixelSize: 38 }
+            }
+            Step { objectName: "picturesAhead"; width: parent.width; height: 116; name: "Frames ahead (cable)"; hint: "Over a cable: fewer is quicker to the touch, more is smoother. 4 as it comes; it takes hold when the phone next connects"; now: plane.picturesAhead; lo: 1; hi: 12; onPicked: plane.command(17, value) }
         }
     }
 }
