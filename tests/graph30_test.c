@@ -38,11 +38,13 @@ BOOL ihu_file_exists(LPCWSTR path) { (void)path; return file_there; }
 void *ihu_read_file(LPCWSTR path, DWORD *size) { int *v = ihu_alloc(4); (void)path; *v = file_word; *size = 4; return v; }
 
 /* ---- the display ---- */
-static volatile int the_mode = 2, surfaces;
+static int marks;
+void video_mark(void) { marks++; }
+static volatile int the_mode = 2, surfaces, mode_stays;
 static void *d_make(void *o) { return o; }
 static void d_end(void *o) { (void)o; }
 static int d_get(void *o) { (void)o; return the_mode; }
-static int d_set(void *o, int m) { (void)o; called("set %d;", m); the_mode = m; return 1; }
+static int d_set(void *o, int m) { (void)o; called("set %d;", m); if (!mode_stays) the_mode = m; return 1; }
 static void *d_surface(void *o) { surfaces++; return o; }
 static void d_surface_end(void *o) { (void)o; surfaces--; }
 static void d_show(void *o, int x, int y, int w, int h, int a, int b, int c, int d) { (void)o; called("show %d,%d,%d,%d,%d%d%d%d;", x, y, w, h, a, b, c, d); }
@@ -55,7 +57,7 @@ enum { GRAPH = 1, DEC, REN, BAG, ENUM, DEC_IN, DEC_OUT, REN_IN, REN_MEM, DEC_MEM
 typedef struct thing { void **vt; int kind, refs, at; } thing;
 static thing things[KINDS];
 static struct {
-  int com, made, offer_w, join, leak_events, hang, runs[2], style, dest[4], shape[2], told_w, got, in_w, in_h, bad_stream, order_bad;
+  int com, made, offer_w, join, leak_events, hang, slow, runs[2], style, dest[4], shape[2], told_w, got, in_w, in_h, bad_stream, order_bad;
   u32 address, last;
   void *relay, *relay_mem;
   HANDLE events;
@@ -104,7 +106,7 @@ static int method(thing *o, int i, int a, int b, int c, int d)
   case DEC * 100 + 5: case REN * 100 + 5: if (W.hang == o->kind) Sleep(INFINITE); W.runs[o->kind - DEC] = 1; called("pause %d;", o->kind); return 0;
   case DEC * 100 + 6: case REN * 100 + 6: W.runs[o->kind - DEC] = 2; called("run %d;", o->kind); return 0;
   case DEC * 100 + 10: case REN * 100 + 10: of(ENUM)->at = o->kind == DEC ? DEC_IN : REN_IN; of(ENUM)->refs++; *(void **)a = of(ENUM); return 0;
-  case BAG * 100 + 4: called("mode %d;", **(int **)(b + 8)); return 0;
+  case BAG * 100 + 4: called("mode %d;", **(int **)(b + 8)); if (W.slow) Sleep((DWORD)W.slow); return 0;
   case ENUM * 100 + 3: { int k = o->at; if (k != DEC_IN && k != DEC_OUT && k != REN_IN) return 1; o->at = k == DEC_IN ? DEC_OUT : 0; of(k)->refs++; *(void **)b = of(k); *(u32 *)c = 1; return 0; }
   case DEC_IN * 100 + 9: case REN_IN * 100 + 9: *(u32 *)a = 0; return 0;
   case DEC_OUT * 100 + 9: *(u32 *)a = 1; return 0;
@@ -186,6 +188,58 @@ static int until_state(int s, int ms) { for (int t = 0; t < ms && graph30_state(
 static int refs(void) { int n = 0; for (int i = 1; i < KINDS; i++) if (i != OUT_SAMPLE) n += things[i].refs; return n; }
 static void fresh(void) { for (int i = 0; i < KINDS; i++) things[i].vt = table, things[i].refs = 0; HANDLE e = W.events; memset(&W, 0, sizeof W); W.events = e; calls[0] = said[0] = 0; }
 
+/* The car's word to its own Android Auto, as it was seen in a car: 0 when R is chosen, the camera's mode 6 half a second later, 2 again when R
+ * is over, and often no other word after that. */
+static void up_again(void) { for (int i = 0; i < 400 && graph30_state() != G30_PICTURE; i++) { picture(1); Sleep(10); } }
+static int stays_away(int ms) { for (DWORD t = GetTickCount(); GetTickCount() - t < (DWORD)ms; ) { picture(1); Sleep(20); if (the_mode == 12) return 0; } return 1; }
+static void car_says(void)
+{
+  DWORD t;
+  fresh(); file_there = 0; the_mode = 2;
+  graph30_open(1280, 720, 320, 640, 748, 856); graph30_give(stream, (u32)settings_of(1280, 720)); graph30_place(10, 56, 748, 856); up_again();
+  check("the picture is up before the car says anything", graph30_state() == G30_PICTURE && the_mode == 12);
+  graph30_car_says(4); graph30_car_says(3); graph30_car_says(2); graph30_car_says(7); Sleep(250);
+  check("words that do not say that something covers the screen change nothing", graph30_state() == G30_PICTURE && the_mode == 12);
+
+  calls[0] = 0; t = GetTickCount(); graph30_car_says(0);
+  check("0: the picture is away when the call comes back, long before the camera's mode", GetTickCount() - t < 100 && !strcmp(calls, "set 2;disp 0;hide 1;") && the_mode == 2);
+  check("and stays away while the display's mode is still the old one", stays_away(700));
+  the_mode = 6; check("and while the camera has the display", stays_away(300) && the_mode == 6);
+  check("the log tells how long after the word the display changed", strstr(said, "the car says 0") && strstr(said, "the display went to mode 6"));
+  the_mode = 2; Sleep(200); check("the mode is back for a moment only: not yet", graph30_state() != G30_PICTURE);
+  t = GetTickCount(); up_again();
+  check("R is over and the car says nothing more: the picture comes back by itself", graph30_state() == G30_PICTURE && GetTickCount() - t < 2500);
+
+  graph30_car_says(0); t = GetTickCount(); Sleep(200); graph30_car_says(4);
+  check("0 and at once 4, the lever only passed R: not before the camera has had its second", stays_away(600));
+  up_again(); check("then it is back", graph30_state() == G30_PICTURE && GetTickCount() - t < 3500);
+
+  graph30_place(0, 0, 0, 0); graph30_car_says(0); graph30_place(10, 56, 748, 856);
+  check("a word that came while the picture had no place counts as well", stays_away(500));
+  the_mode = 6; Sleep(300); the_mode = 2; up_again(); check("and ends as well", graph30_state() == G30_PICTURE);
+
+  graph30_place(0, 0, 0, 0); the_mode = 7; graph30_car_says(0); Sleep(300); graph30_place(10, 56, 748, 856); the_mode = 2;
+  up_again(); check("a camera of another mode that was there first does not keep the picture away for good", graph30_state() == G30_PICTURE);
+  graph30_car_says(0); the_mode = 7; Sleep(300); the_mode = 3; Sleep(1200);      /* never the old mode again: nothing new, but leaving the page and coming back has to help as before */
+  graph30_place(0, 0, 0, 0); graph30_place(10, 56, 748, 856);
+  up_again(); check("nor does a display that comes back in another mode, once the app has been left and opened", graph30_state() == G30_PICTURE);
+  graph30_place(0, 0, 0, 0); the_mode = 2; graph30_place(10, 56, 748, 856); up_again();
+  mode_stays = 1; said[0] = 0; graph30_car_says(0); Sleep(6000);
+  check("a display that does not leave our mode: the word ends all the same", strstr(said, "nothing covers the screen any more") != 0);
+  mode_stays = 0; graph30_place(0, 0, 0, 0); the_mode = 2; graph30_place(10, 56, 748, 856); up_again(); graph30_car_says(0); the_mode = 6; Sleep(300); the_mode = 2; up_again();
+  check("and all is as before", graph30_state() == G30_PICTURE);
+
+  for (int i = 0; i < 3; i++) {                          /* a word that means something else than we believe */
+    graph30_car_says(0); t = GetTickCount();
+    if (!i) check("0, and the display never changes: away for now", stays_away(3000));
+    for (int k = 0; k < 900 && graph30_state() != G30_PICTURE; k++) { picture(1); Sleep(10); }
+    if (!i) check("but never for good: back by itself within seven seconds", graph30_state() == G30_PICTURE && GetTickCount() - t < 7000);
+  }
+  graph30_car_says(0); check("three times in vain: the word is followed all the same", the_mode == 2 && strstr(said, "3 times in a row"));
+  the_mode = 6; check("the display's mode still is", until_state(G30_READY, 1000) && the_mode == 6);
+  the_mode = 2; graph30_close();
+}
+
 int main(void)
 {
   int n;
@@ -212,21 +266,33 @@ int main(void)
   check("every picture reaches the renderer", W.last == 6 && graph30_shown() == 6);
 
   calls[0] = 0; the_mode = 7;                           /* the camera, say, takes the display */
-  check("another mode on the display: the picture steps aside", until(&surfaces, 0, 1000) && graph30_state() == G30_READY);
-  check("and the mode that is not ours is left alone", !strcmp(calls, "disp 0;hide 1;") && the_mode == 7);
+  check("another mode on the display: the picture steps aside", until_state(G30_READY, 1000));
+  check("and neither the mode that is not ours nor the one video surface is touched: the camera has it", !strstr(calls, "disp") && !strstr(calls, "hide") && !strstr(calls, "set ") && the_mode == 7);
   n = (int)W.last; picture(0); picture(0); Sleep(400);
+  check("the filters are gone while the car has the screen, and with them the note on the disk", !strcmp(calls, "stop 3;stop 2;") && !file_there);
   check("nothing is drawn meanwhile, and no whole picture is asked for", (int)W.last == n && !graph30_wants_key() && the_mode == 7);
   calls[0] = 0; the_mode = 2;
   for (n = 0; n < 400 && !graph30_wants_key(); n++) Sleep(10);
   check("when the old mode is back, a whole picture is asked for", n < 400);
   picture(0); Sleep(50); check("a part picture does not bring it up", the_mode == 2);
   picture(1);
-  check("and with it the picture is back by itself", until_state(G30_PICTURE, 2000) && !strcmp(calls, "show 10,56,748,856,0000;disp 3;set 12;") && !W.order_bad);
+  check("and with it the picture is back by itself", until_state(G30_PICTURE, 2000) && !strcmp(calls, "set 2;disp 0;hide 1;mode 1;add 2;add 3;show 10,56,748,856,0000;disp 3;set 12;place 0,0,748,840;style 0;style 5;pause 2;pause 3;run 2;run 3;") && !W.order_bad);
+
+  /* R once more while the filters are being made: never over the camera */
+  check("the disk is told before the filters are made anew", marks == 1);
+  the_mode = 7; until_state(G30_READY, 1000); Sleep(200); picture(1); W.slow = 300; calls[0] = 0; the_mode = 2;
+  for (n = 0; n < 400 && !strstr(calls, "mode 1;"); n++) { picture(1); Sleep(5); }
+  the_mode = 7; Sleep(700);
+  check("the camera comes back while the filters are made: our picture is not put up", n < 400 && !strstr(calls, "show") && the_mode == 7);
+  W.slow = 0; the_mode = 2; for (n = 0; n < 400 && graph30_state() != G30_PICTURE; n++) { picture(1); Sleep(10); }
+  check("and once it is over, it is", graph30_state() == G30_PICTURE);
 
   calls[0] = 0; graph30_place(0, 0, 0, 0);
   check("no place: away at once, the old mode first", !strcmp(calls, "set 2;disp 0;hide 1;") && the_mode == 2 && file_word == -1);
-  graph30_place(10, 56, 748, 856); picture(1);
-  check("and back", until_state(G30_PICTURE, 2000));
+  Sleep(400);                                          /* seen in a car: eight times of eighteen the renderer refused its pictures after it had been away, also as a tile or behind the app's own pages */
+  check("as a tile or behind the app's pages the filters are let go as well, and nothing is left to blame", strstr(calls, "stop 3;stop 2;") && !file_there && graph30_idle());
+  calls[0] = 0; n = marks; graph30_place(10, 56, 748, 856); picture(1);
+  check("and back, with new ones", until_state(G30_PICTURE, 2000) && !strncmp(calls, "mode 1;add 2;add 3;show", 23) && marks == n + 1);
   /* seen in a car: the phone was faster than the window, its first whole picture was thrown away, and the next one was refused */
   graph30_place(0, 0, 0, 0); until(&surfaces, 0, 1000);
   picture(1); picture(0); graph30_place(10, 56, 0, 0); Sleep(150);
@@ -263,6 +329,8 @@ int main(void)
   graph30_close();
   check("events that our own filters left behind do not keep us out", graph30_open(1280, 720, 320, 640, 748, 856) == 1 && strstr(said, "stay behind"));
   graph30_close(); CloseHandle(W.events); W.events = 0;
+
+  car_says();
 
   /* 5: a filter that never answers */
   fresh(); W.hang = REN;

@@ -15,11 +15,13 @@ int graph30_state(void);
 const char *graph30_error(void);                       /* "": none */
 unsigned graph30_shown(void);                          /* pictures the renderer has taken */
 int graph30_wants_key(void);                           /* 1, now and then: it could show, and waits for a whole picture */
+unsigned graph30_joins(void);                          /* how often the filters were made anew after the car had the screen; video_mark (video.c) is called before each */
 int graph30_idle(void);                                /* 1: the filters have run, and nothing is asked of them now */
 
 /* Where on the screen the picture may be; w 0: nowhere, and it is away when this comes back. Any thread.
  * It comes up by itself when a whole picture is there, and steps aside for anything else that takes the display. */
 void graph30_place(int x, int y, int w, int h);
+void graph30_car_says(int status);                     /* what the car tells its own Android Auto about the screen, see wheel.c. Any thread */
 int graph30_rows(void);                                /* how many rows of the place the picture fills, from its top; 0: none is open */
 void graph30_check(void);                              /* at the start: a run that died with its picture up left the display in its mode */
 void graph30_end(void);                                /* the program ends */

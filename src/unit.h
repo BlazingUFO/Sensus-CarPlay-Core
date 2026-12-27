@@ -133,6 +133,7 @@ void *vdp_copy(void *to, const void *from, size_t n);    /* from the video memor
 void vdp_close(void);
 
 /* ---- video.c ---- */
+void video_mark(void);                                 /* the mark on the disk, before the filters of a 3.0 are made anew */
 void video_start(int width, int height, int crop_x, int crop_y, int crop_w, int crop_h);     /* a new stream; once per session */
 void video_push(const u8 *p, u32 n, u32 ts, int config);
 void video_stop(void);

@@ -15,8 +15,9 @@
  *   the decoder      the car's app asks the car for it ("resource 1, client 24") before it plays. Not asked here: that goes through
  *                    the car's HMI. Instead nothing is opened while the display's mode says that a picture of the car's is up, and a
  *                    decoder that does not answer as it should is let go in order (video.c tries once more, then says so)
- *   being in front   the car's HMI told that program when to show. Here the window's own place decides (shell.cpp), and the
- *                    display's mode is watched: when anything else takes it, the camera for one, the picture steps aside
+ *   being in front   the car's HMI told that program when to show. Here the window's own place decides (shell.cpp), what the HMI tells the
+ *                    car's own Android Auto is read along (graph30_car_says), and the display's mode is watched: when anything else
+ *                    takes it, the camera for one, the picture steps aside
  *   priority         none of its own there, none here
  * Never used: video plane 4, the display's registers, the car's HMI.
  *
@@ -57,8 +58,22 @@ static volatile int state, gate, quit, on, lit, mode, started;     /* gate: deco
 static volatile u32 busy;                              /* when the graph thread went into a filter; 0: it is not in one */
 static volatile int need_key = 1, ended;
 static volatile int want_x, want_y, want_w, want_h, rows;
+static volatile int nowhere;                           /* the picture has no place: the app is a tile, or shows its own pages */
 static int up_x, up_y, up_w, up_h, aside, waits = -2;  /* aside: something else took the display; the picture waits for the mode it knew */
-static u32 up_at, up_fed, key_since, key_asked, key_asks;
+/* Something covers the screen, the car has said: see graph30_car_says. covered: the number of that word; home: the display's mode before it, if
+ * the picture was up; went: the display has changed since */
+enum { CAR_LEAST = 1000, CAR_MOST = 5000, CAR_BACK = 500 };
+static volatile int covered, words, uncovered, home, went, cover_word, cover_up;
+static volatile u32 cover_at;
+static u32 back_at;
+static int vain[2];                                    /* how often in a row a word of 0, of 1, was not followed by anything on the display */
+static volatile unsigned joins;
+unsigned graph30_joins(void) { return joins; }
+static volatile int inside;                            /* the decoder is giving us a picture */
+static volatile int away;                              /* the filters are let go for as long as the car has the screen, see part */
+static int cures;                                      /* so often because they refused, without a picture since */
+static u32 cured_at;
+static u32 shows, asks, up_at, up_fed, key_since, key_asked, key_asks;
 static HANDLE thread, gone, qev, qm, pm, cm;
 static char why[120];
 
@@ -80,7 +95,7 @@ int graph30_state(void)
 }
 const char *graph30_error(void) { return graph30_state() == G30_HUNG ? "one of the unit's filters does not answer" : why; }
 unsigned graph30_shown(void) { return I.drawn; }
-int graph30_idle(void) { return started && !gate && !busy; }
+int graph30_idle(void) { return !gate && !busy && (started || away); }     /* away: there are none that could do harm */
 int graph30_rows(void) { return rows; }
 static int ready(void)
 {
@@ -150,9 +165,16 @@ static int put_back(int old, int also)
   if ((m == PLANE_MODE || (also && m == old)) && old >= 0 && old != PLANE_MODE) { mode_set(old); m = plane_mode(); }
   return m >= 0 && m != PLANE_MODE;
 }
+/* In another mode than ours and the old one the display is somebody else's, the reversing camera's for one, and there is only one video surface.
+ * Hidden then, it is the camera's picture that goes: seen in a car, its buttons were there and the picture was black. So it is left as it is,
+ * and hidden once the old mode is back (guard). */
+static volatile int left_up;
 static int plane_hide(int old)                         /* 1: the display has left the picture's mode */
 {
   if (plane_state != 1) return 0;
+  int now = plane_mode();
+  if (now >= 0 && now != old && now != PLANE_MODE) { left_up = 1; return 1; }
+  left_up = 0;
   put_back(old, 1);
   if (!made) { f.srf(surface); made = 1; }
   if (f.disp) f.disp(surface, 0);
@@ -162,8 +184,9 @@ static int plane_hide(int old)                         /* 1: the display has lef
 }
 static int plane_show(int old, int x, int y, int w, int h)     /* 0: it did not work, and what was done has been undone */
 {
-  if (plane_state != 1) return 0;
+  if (plane_state != 1 || plane_mode() != old) return 0;     /* the camera may have come since: its surface is the same one */
   if (!made) { f.srf(surface); made = 1; }
+  left_up = 0;
   f.show(surface, x, y, w, h, 0, 0, 0, 0);
   if (f.disp) f.disp(surface, 3);
   if (plane_mode() != old || !mode_set(PLANE_MODE)) { plane_hide(old); return 0; }     /* somebody took the display meanwhile: never over it */
@@ -418,11 +441,19 @@ OURS hr m_flushed(void *s) { (void)s; return ON(16)); }
 OURS hr m_noalloc(void *s, void **o) { (void)s; if (!o) return E_PTR; *o = 0; return E_NOALLOC; }
 OURS hr m_alloc(void *s, void *a, u32 b) { (void)s; return M(mid.to_mem, 4, void *, u32)(mid.to_mem, a, b); }
 OURS hr m_wants(void *s, void *a) { (void)s; return M(mid.to_mem, 5, void *)(mid.to_mem, a); }
+static hr give_on(void *sample);
 OURS hr m_picture(void *s, void *sample)
+{
+  (void)s;
+  ADD(inside, 1);
+  hr r = give_on(sample);
+  ADD(inside, -1);
+  return r;
+}
+static hr give_on(void *sample)
 {
   int moved = P.wide != P.w;
   u8 *d = 0;
-  (void)s;
   if (!sample) return E_PTR;
   I.decoded++;
   if (!I.bytes) { I.bytes = (u32)M(sample, 11)(sample); LOG("[graph] the first picture has come out of the decoder: it holds %u bytes", I.bytes); }
@@ -433,7 +464,7 @@ OURS hr m_picture(void *s, void *sample)
   hr r = M(mid.to_mem, 6, void *)(mid.to_mem, sample);
   if (moved) *(u32 *)d -= (u32)P.from;
   if (!r) { if (!I.drawn++) LOG("[graph] the renderer has taken the first picture"); I.fails = 0; if (gate && state == G30_READY) state = G30_PICTURE; }
-  else { if (!I.fails) LOGE("[graph] the renderer refuses a picture: %x", (unsigned)r); if (ADD(I.fails, 1) >= 30) fail("the renderer does not take the pictures", r); }
+  else { if (!I.fails) LOGE("[graph] the renderer refuses a picture: %x, %u ms after it was put up for time %u, the mode is %d", (unsigned)r, GetTickCount() - up_at, shows, plane_mode()); if (ADD(I.fails, 1) >= 30) fail("the renderer does not take the pictures", r); }
   return r;
 }
 OURS hr m_pictures(void *s, void **a, int n, int *done) { if (!a || !done) return E_PTR; *done = 0; for (int i = 0; i < n; i++) { hr r = m_picture(s, a[i]); if (r) return r; ++*done; } return 0; }
@@ -566,6 +597,12 @@ static void down(void)                                 /* the renderer first: it
   gate = 0;
   if (G.ren) M(G.ren, 4)(G.ren);
   if (G.dec) M(G.dec, 4)(G.dec);
+  for (int i = 0; inside && i < 100; i++) Sleep(5);
+  if (inside) {                                        /* never seen. What it is using is not given back then */
+    fail("a picture is still on its way through the renderer", 0);
+    G.ren = G.rin = 0; mid.to_mem = 0; G.dll[1] = 0;
+    return;
+  }
   if (G.graph) { if (G.rin) M(G.graph, 9, void *)(G.graph, G.rin); if (G.dout) M(G.graph, 9, void *)(G.graph, G.dout); if (G.din) M(G.graph, 9, void *)(G.graph, G.din); }
   let_go(&src.peer);
   if (G.graph && G.ren) M(G.graph, 4, void *)(G.graph, G.ren);
@@ -603,23 +640,106 @@ static int show(int old)
     LOG("[graph] the picture is put on the screen at %d,%d %dx%d, the mode was %d: %s", up_x, up_y, up_w, up_h, old, ok ? "up" : "refused, and undone");
     if (!ok || !gate) { on = !plane_hide(old); if (!on) note(JOINED); ok = 0; }     /* a hide that came meanwhile wins */
   }
-  if (ok) { lit = 1; up_at = GetTickCount(); up_fed = I.fed; }
+  if (ok) { shows++; LOG("[graph] up for time %u; %u pictures went in before, a whole one was asked for %u times", shows, I.fed, asks); asks = 0; lit = 1; up_at = GetTickCount(); up_fed = I.fed; }
   ReleaseMutex(pm);
   return ok;
 }
+/* What the car tells its own Android Auto about the screen: 0 and 1, something covers it, 2 to 4, nothing does. Seen in a car: 0 when R is
+ * chosen, the camera's mode on the display 0.5 to 0.7 s later (five times of five), the old mode when R is over, and often no word after that,
+ * nor a second 0 when R is chosen once more. So a word only takes the picture away sooner, and the display's mode decides when it may come back
+ * and is watched as before. Without a change of the display, the parking sensors for one, it holds for
+ * five seconds at most. It is followed however often that happens: five seconds without a picture are nothing beside a black camera. */
+void graph30_car_says(int s)
+{
+  u32 t = GetTickCount();
+  int was = on, m;
+  if (s == 0 || s == 1) {
+    m = was ? mode : -1;
+    covered = 0; uncovered = 0; went = 0; home = m; cover_up = was; cover_word = s; cover_at = t; FENCE();
+    covered = ++words; FENCE();
+    hide();
+    LOG("[graph] the car says %d, something covers the screen: the picture %s, %u ms after the word was read", s, !was ? "was not up" : on ? "does NOT go away" : "is away", GetTickCount() - t);
+  } else {
+    if (covered && s >= 2 && s <= 4) uncovered = 1;
+    LOG("[graph] the car says %d", s);
+  }
+}
+static int still_covered(int no, int m)                /* graph thread, ten times a second */
+{
+  u32 t = GetTickCount(), age = t - cover_at;
+  int there = m < 0 || (home >= 0 ? m == home : m != PLANE_MODE && m != FILM_MODE);
+  if (m == PLANE_MODE && !went && age >= CAR_MOST) there = 1;     /* it does not leave our mode, whatever we do */
+  if (!there && m != PLANE_MODE && !went && covered == no) { went = 1; LOG("[graph] the display went to mode %d, %u ms after the car's word", m, age); }
+  if (!there) { back_at = 0; return 1; }
+  if (!back_at) back_at = t ? t : 1;
+  if (went ? t - back_at < CAR_BACK : uncovered ? age < CAR_LEAST : age < CAR_MOST) return 1;
+  LOG("[graph] nothing covers the screen any more, %u ms after the car's word: %s", age, went ? "the display is back in its mode" : uncovered ? "the car says so" : "the display never changed");
+  if (went || uncovered) vain[cover_word] = 0;
+  else if (cover_up && ++vain[cover_word]) LOG("[graph] the car's word %d has meant nothing %d times in a row", cover_word, vain[cover_word]);
+  back_at = 0;
+  return !__atomic_compare_exchange_n(&covered, &no, 0, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);     /* not a word that has just come */
+}
+
+/* While the car has something else on the screen, the camera or the parking sensors, or the app is a tile or shows its own pages, the filters
+ * are gone, and they are made anew before the picture is put up again. Seen in a car: kept, the renderer refused the pictures afterwards, eight
+ * times of eighteen, and new ones took them each time, eleven of eleven; an older program of ours that did it this
+ * way got its picture back every time, and the camera was there at once. */
+static void part(void)                                 /* graph thread, only with the picture off the screen */
+{
+  if (away || on) return;
+  enter(); down(); leave();
+  started = 0; away = 1;
+  note(GONE);
+  LOG("[graph] the filters are let go while %s", nowhere ? "the picture has no place" : "the car has the screen");
+}
+static int join(void)                                  /* graph thread. 0: they could not be made, which has been said */
+{
+  u32 t = GetTickCount();
+  if (!away) return 1;
+  away = 0;
+  video_mark();                                        /* on the disk first: should this end the unit, the next start leaves the decoder alone */
+  joins++;
+  note(JOINED);
+  enter();
+  int ok = build();
+  leave();
+  if (ok) LOG("[graph] the filters are there again, after %u ms", GetTickCount() - t);
+  return ok;
+}
+static int cure(const char *who, hr r)                 /* graph thread: they refuse. 1: they will be made anew, on the next whole picture */
+{
+  if (cures && I.drawn - cured_at >= 300) cures = 0;
+  if (cures >= 2 || state == G30_FAILED) return 0;
+  cures++; cured_at = I.drawn;
+  LOGE("[graph] %s refuses the pictures (%x): new filters, for time %d", who, (unsigned)r, cures);
+  hide(); part(); I.fails = 0;
+  return 1;
+}
+
 /* each round of the graph thread: is the picture wanted, may it be up, and is the display still ours */
 static void guard(void)
 {
   static u32 looked;
   u32 t = GetTickCount();
-  int s = state, m;
-  if (!want_w) { if (on || gate) hide(); return; }
+  int s = state, m, no = covered;
+  if (left_up && !on && t - looked >= 100 && plane_mode() == mode && take(pm, 150)) {
+    if (left_up && !on) { plane_hide(mode); LOG("[graph] the display is in its old mode again: what was left of the picture is taken away"); }
+    ReleaseMutex(pm);
+  }
+  if (no) {
+    if (on || gate) hide();
+    part();
+    if (t - looked < 100) return;
+    looked = t;
+    if (still_covered(no, plane_mode())) return;
+  }
+  if (!want_w) { if (on || gate) hide(); if (nowhere && started) part(); return; }
   if (on && (want_x != up_x || want_y != up_y || want_w != up_w || want_h != up_h)) hide();
   if (t - looked < 100) return;
   looked = t;
   m = plane_mode();
   if (on) {
-    if (m != PLANE_MODE) { LOG("[graph] the display went to mode %d: the picture steps aside", m); aside = 1; hide(); }
+    if (m != PLANE_MODE) { LOG("[graph] the display went to mode %d: the picture steps aside", m); aside = 1; hide(); part(); }
     else if (started && s == G30_READY && I.fed - up_fed >= 10 && t - up_at > 6000) fail("pictures go into the decoder and none comes out", 0);
     return;
   }
@@ -630,24 +750,29 @@ static void guard(void)
   }
   waits = -2; aside = 0;
   if (need_key) return;                                /* and the gate stays closed: nothing may reach the renderer before its plane is up */
+  if (!join()) return;
+  if (quit || state == G30_FAILED || !want_w || covered || need_key) return;     /* that took a while: R may have been chosen again */
+  if (shows && plane_mode() != m) { mode = m; aside = 1; part(); return; }
   gate = 1; FENCE();
   show(m);
-  if (!want_w) hide();
+  if (!want_w || covered) hide();                      /* said while it came up */
 }
 int graph30_wants_key(void)
 {
   u32 t = GetTickCount();
   int s = state;
-  if (!want_w || !need_key || waits != -2 || (s != G30_READY && s != G30_PICTURE)) { key_since = 0; return 0; }
+  if (!want_w || covered || !need_key || waits != -2 || (s != G30_READY && s != G30_PICTURE)) { key_since = 0; return 0; }
   if (!key_since) { key_since = t ? t : 1; return 0; }
-  if (t - key_since < 1000 || (key_asked && t - key_asked < 3000)) return 0;
+  if (t - key_since < (away ? 250u : 1000u) || (key_asked && t - key_asked < 3000)) return 0;
+  asks++;
   if (++key_asks > 5) { fail("the phone sends no whole picture", 0); return 0; }
   key_asked = t ? t : 1;
   return 1;
 }
 void graph30_place(int x, int y, int w, int h)
 {
-  if (w <= 0 || h <= 0) { want_w = 0; aside = 0; hide(); return; }
+  nowhere = w <= 0 || h <= 0;
+  if (nowhere) { want_w = 0; aside = 0; if (went) home = -1; hide(); return; }
   want_w = 0; want_x = x; want_y = y; want_h = h; want_w = w;
   if (qev) SetEvent(qev);
 }
@@ -675,9 +800,16 @@ static DWORD run(void *unused)
     drop(x); I.fed++;
     if (r) bad++; else bad = 0;
     if (r && bad == 1) LOGE("[graph] the decoder refuses a picture: %x", (unsigned)r);
-    if (bad >= 30) fail("the decoder does not take the pictures", r);
+    if ((bad >= 3 && cure("the decoder", r)) || (I.fails >= 3 && cure("the renderer", 0))) { bad = 0; continue; }
+    if (bad >= 10) fail("the decoder does not take the pictures", r);
   }
   hide();
+  if (left_up && !on && take(pm, 150)) {               /* the phone goes while the camera is up: hidden now if it is over, else left as it is */
+    int m = plane_mode();
+    if (m >= 0 && m != FILM_MODE && m != PLANE_MODE) plane_hide(m);
+    LOG("[graph] the display is in mode %d at the end: what was left of the picture %s", m, left_up ? "stays, the camera has it" : "is taken away");
+    ReleaseMutex(pm);
+  }
   enter(); down(); leave();
   if (!on) note(GONE);
   LOG("[graph] the filters are let go: %u pictures went in, %u came out, %u were taken by the renderer; %u whole ones, %u unreadable, queue full %u times, %u in parts",
@@ -723,7 +855,7 @@ int graph30_open(int w, int h, int from, int wide, int pw, int ph)
   g = gcd(P.dw * h, P.dh * wide); P.ax = P.dw * h / g; P.ay = P.dh * wide / g;
   memset(&I, 0, sizeof I); I.sw = cfg_w; I.sh = cfg_h;
   tables();
-  gate = lit = quit = started = 0; busy = 0; aside = 0; waits = -2; key_since = key_asked = key_asks = 0;
+  gate = lit = quit = started = 0; busy = 0; away = cures = 0; aside = 0; waits = -2; key_since = key_asked = key_asks = 0;
   if (!take(qm, 100)) { fail("the queue is held", 0); ReleaseMutex(cm); return 0; }
   old = take_all(); need_key = 1;
   state = G30_OPENING; FENCE();
