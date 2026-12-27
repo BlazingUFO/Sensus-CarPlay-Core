@@ -15,6 +15,12 @@ What is different from Lysview:
 * The browser, news, Wikipedia, the game and the YouTube tile are gone, and with them the second program and its firewall rules.
 * The iPhone is asked for up to 60 pictures a second, and each is drawn as soon as it is decoded.
 
+| Opening | When CarPlay has given the screen back | Tile, no iPhone yet |
+|---|---|---|
+| ![The words Opening CarPlay](docs/opening.png) | ![The iPhone is connected, with a CarPlay button](docs/connected.png) | ![The words Connect the iPhone](docs/tile.png) |
+
+These are the app's own pages, rendered on a PC. While CarPlay runs, its picture fills the whole area instead; there is no photo of that yet.
+
 > [!CAUTION]
 > **Installing unofficial software can permanently damage your car's head unit.** This software is provided as is, with no
 > warranty. You use it entirely at your own risk, and the authors accept no responsibility for any damage.
