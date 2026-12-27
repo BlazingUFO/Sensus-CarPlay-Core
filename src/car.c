@@ -90,13 +90,40 @@ static void processors(void)
   if (o) LOGD("[car] processors busy: %s", t);
 }
 
+/* ---- day or night. The car sends it to the unit as it changes; the first word of QVICIFCarSignal's record has it: 0 nothing came yet,
+ * 1 day, 2 night. The unit also stores a value (GetNightMode, 1 is night), which the car's own programs read once, at their start: in a car
+ * it said day through a whole evening. So it counts only until the signal speaks. ---- */
+static int dark(void)
+{
+  static void *(*settings_make)(void *), *signals;
+  static void (*settings_drop)(void *), (*signal_info)(void *, void *);
+  static unsigned char (*stored_night)(void *);
+  static int looked, before = -1;
+  static u32 room[64];                                 /* the unit's object, or the 0x28 bytes of the record */
+  if (!looked) {
+    looked = 1;
+    HANDLE as = dll_load("AppSettingLib.dll");
+    settings_make = dll_function(as, "??0APS_UserDataSetting@@QAA@XZ");
+    stored_night = dll_function(as, "?GetNightMode@APS_UserDataSetting@@QAAEXZ");
+    settings_drop = dll_function(as, "??1APS_UserDataSetting@@UAA@XZ");
+    void *(*get)(void) = qvi("?GetInstance@QVICIFCarSignal@@SAPAV1@XZ");
+    void (*begin)(void *) = qvi("?Initialize@QVICIFCarSignal@@QAAXXZ");
+    signal_info = qvi("?GetInfo@QVICIFCarSignal@@QBA?AUQVICIF_CarSignal_Info@@XZ");
+    signals = get && begin && signal_info ? get() : 0;
+    if (signals) begin(signals);                       /* without it nothing is received; a second time it does nothing */
+  }
+  int stored = -1, signal = 0;
+  if (settings_make && stored_night && settings_drop) { settings_make(room); stored = stored_night(room) & 0xFF; settings_drop(room); }
+  if (signals) { memset(room, 0, sizeof room); signal_info(signals, room); signal = (int)room[0]; }
+  int n = signal == 1 || signal == 2 ? signal == 2 : stored == 1;
+  if (before != (signal << 16 | (stored & 0xFFFF))) LOG("[car] %s (signal %d, stored %d)", n ? "night" : "day", signal, stored);
+  before = signal << 16 | (stored & 0xFFFF);
+  return n;
+}
+
 /* ---- */
 static DWORD car_thread(void *unused)
 {
-  unsigned char (*map_mode)(void *) = 0;
-  void *(*settings_make)(void *) = 0;
-  void (*settings_drop)(void *) = 0;
-  static u32 user_settings[64];
   int night = -1;
   (void)unused;
   Sleep(1000);
@@ -110,15 +137,9 @@ static DWORD car_thread(void *unused)
   unsigned char (*listen)(void *, const void *) = qvi("?AddEventCallback@QVICIFHUInfo@@QAA_NPBVAbstractQVICIFHUInfoCallBack@@@Z");
   void *hu = info ? info() : 0;
   LOG("[car] the car's speed messages are heard: %d. Until one comes, the phone is told that the car drives", hu && listen ? listen(hu, hu_listener) & 0xFF : 0);
-  HANDLE as = dll_load("AppSettingLib.dll");
-  settings_make = dll_function(as, "??0APS_UserDataSetting@@QAA@XZ");
-  map_mode = dll_function(as, "?GetNightMode@APS_UserDataSetting@@QAAEXZ");
-  settings_drop = dll_function(as, "??1APS_UserDataSetting@@UAA@XZ");
-  if (!settings_make || !settings_drop) map_mode = 0;
   for (u32 i = 0; ; i++) {
-    int n = g_set.night == 2;
-    if (!g_set.night && map_mode) { settings_make(user_settings); n = (map_mode(user_settings) & 0xFF) == 1; settings_drop(user_settings); }
-    if (n != night) { night = n; LOG("[car] %s%s", n ? "night" : "day", g_set.night ? " (as set by hand)" : ""); session_night(n); }
+    int car = dark(), n = g_set.night ? g_set.night == 2 : car;      /* asked with a theme set by hand too: the log then tells what the car says */
+    if (n != night) { night = n; LOG("[car] Android Auto is told: %s%s", n ? "night" : "day", g_set.night ? " (as set by hand)" : ""); session_night(n); }
     if (i % 3 == 2) processors();
     if (i % 15 == 14) {
       DWORD m[8] = { 32 }, room[2] = { 0, 0 };

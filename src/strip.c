@@ -2,6 +2,8 @@
 #include "strip.h"
 #include "cluster.h"
 #include "letters.h"
+#include "lanes.h"
+#include "signs.h"
 
 enum { BACK = 0x1A2444, INK = 0xFFFFFF, VEIL = 200, EDGE = 18, ROUND = 16 };
 static u32 dot[STRIP_H][STRIP_W];                   /* colour, and in the top byte how much of it covers the map */
@@ -33,22 +35,25 @@ static const letter *find(const font *f, u32 c)
 }
 static int length(const font *f, const char *t) { int w = 0; while (*t) w += find(f, next_code(&t))->step; return w; }
 
+static void lay(int x, int y, u32 k, u32 ink)          /* k of 256 of the ink on this point */
+{
+  if (!k || x < 0 || x >= STRIP_W || y < 0 || y >= STRIP_H) return;
+  u32 old = dot[y][x], a = old >> 24;
+  a += (255 - a) * k >> 8;
+  dot[y][x] = a << 24 | mix(old & 0xFFFFFF, ink, k);
+}
 static void blot(const u8 *shade, int w, int h, int x, int y, u32 ink)     /* a picture in shades, laid on */
 {
   int row = 0;
   for (int r = 0; r < h; r++, row += w) for (int c = 0; c < w; c++) {
     u32 s = shade[(row + c) >> 1] >> ((row + c) & 1) * 4 & 15;
-    int ax = x + c, ay = y + r;
-    if (!s || ax < 0 || ax >= STRIP_W || ay < 0 || ay >= STRIP_H) continue;
-    u32 k = s * 17 + (s >> 3), old = dot[ay][ax], a = old >> 24;
-    a += (255 - a) * k >> 8;
-    dot[ay][ax] = a << 24 | mix(old & 0xFFFFFF, ink, k);
+    lay(x + c, y + r, s * 17 + (s >> 3), ink);
   }
 }
-static void print(const font *f, const char *t, int x, int y)     /* what does not fit ends in three dots */
+static void print(const font *f, const char *t, int x, int y, int end)     /* what does not fit ends in three dots */
 {
   const letter *dots = find(f, 0x2026);
-  int end = STRIP_W - EDGE, cut = x + length(f, t) > end;
+  int cut = x + length(f, t) > end;
   if (cut) end -= dots->step;
   while (*t) {
     const letter *l = find(f, next_code(&t));
@@ -58,24 +63,52 @@ static void print(const font *f, const char *t, int x, int y)     /* what does n
   }
 }
 
-int strip_set(int sign, const char *distance, const char *road)
+/* the lanes, right-aligned between `from` and `end`; where they begin */
+static int lanes_set(const char *t, int from, int end)
+{
+  enum { HIGH = 36, WIDE = 34, LEAST = 16 };
+  int count = *t != 0;
+  for (const char *c = t; *c; c++) count += *c == ' ';
+  if (!count) return end;
+  int wide = (end - from) / count;
+  if (wide < LEAST) return end;                        /* no room to know one from the other */
+  if (wide > WIDE) wide = WIDE;
+  int left = end - count * wide, high = wide * 2 < HIGH ? wide * 2 : HIGH;
+  for (int at = left; *t; at += wide) {
+    for (int y = 0; y < high; y++) for (int x = 0; x < wide; x++) {
+      u32 take, other;
+      lane_point(t, x, y, wide, high, &take, &other);
+      lay(at + x, 8 + (HIGH - high) / 2 + y, take * 16 + other * 6, INK);
+    }
+    while (*t && *t != ' ') t++;
+    if (*t) t++;
+  }
+  return left;
+}
+
+int strip_set(int sign, const u8 *picture, const char *distance, const char *road, const char *lanes)
 {
   static int was = -1;
-  static char d[60], r[170];
+  static const u8 *was_picture;
+  static char d[80], r[170], l[64];
   if (sign < 0 || sign >= AA_SIGNS) sign = 0;
-  if (sign == was && str_eq(d, distance) && str_eq(r, road)) return there;
-  was = sign;
+  if (sign == was && picture == was_picture && str_eq(d, distance) && str_eq(r, road) && str_eq(l, lanes)) return there;
+  was = sign; was_picture = picture;
+  fmt(l, sizeof l, "%s", lanes);
   fmt(d, sizeof d, "%s", distance); fmt(r, sizeof r, "%s", road);
-  there = sign || d[0] || r[0];
+  there = sign || d[0] || r[0] || l[0];
   if (!there) return 0;
   for (int j = 0; j < STRIP_H; j++) for (int i = 0; i < STRIP_W; i++) {
     int cx = i < ROUND ? ROUND - i : i >= STRIP_W - ROUND ? i - (STRIP_W - ROUND - 1) : 0, cy = j < ROUND ? ROUND - j : j >= STRIP_H - ROUND ? j - (STRIP_H - ROUND - 1) : 0;
     dot[j][i] = (cx && cy && cx * cx + cy * cy > ROUND * ROUND ? 0 : (u32)VEIL << 24) | BACK;
   }
-  int x = EDGE;
-  if (sign) { blot(sign_shade + (sign - 1) * SIGN_SIDE * SIGN_SIDE / 2, SIGN_SIDE, SIGN_SIDE, x, (STRIP_H - SIGN_SIDE) / 2, INK); x += SIGN_SIDE + 16; }
-  if (d[0]) print(&far_font, d, x, r[0] ? 6 : (STRIP_H - LARGE_H) / 2);
-  if (r[0]) print(&road_font, r, x, d[0] ? 46 : (STRIP_H - SMALL_H) / 2);
+  int x = EDGE, end = STRIP_W - EDGE;
+  if (sign && picture) for (int j = 0; j < CAR_SIGN; j++) for (int i = 0; i < CAR_SIGN; i++) lay(x + i, (STRIP_H - CAR_SIGN) / 2 + j, picture[j * CAR_SIGN + i] + (picture[j * CAR_SIGN + i] >> 7), INK);
+  else if (sign) blot(sign_shade + (sign - 1) * SIGN_SIDE * SIGN_SIDE / 2, SIGN_SIDE, SIGN_SIDE, x, (STRIP_H - SIGN_SIDE) / 2, INK);
+  if (sign) x += SIGN_SIDE + 16;
+  int upto = lanes_set(l, x + (d[0] ? length(&far_font, d) + 14 : 0), end), upper = d[0] || upto < end;      /* beside how far it is; both or one of them make the upper line */
+  if (d[0]) print(&far_font, d, x, r[0] || upto < end ? 6 : (STRIP_H - LARGE_H) / 2, end);
+  if (r[0]) print(&road_font, r, x, upper ? 46 : (STRIP_H - SMALL_H) / 2, end);
   return 1;
 }
 

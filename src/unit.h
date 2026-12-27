@@ -55,6 +55,7 @@ typedef struct {
   int from_car_start;                                  /* the service that keeps the car's own Android Auto from the phone while the app is closed. 0: on an IHU 3.0 only, 1: on, 2: off */
   int decoder_30;                                      /* an IHU 3.0. 0: the unit's own filters and video plane (graph30.c), 1: vdp.c, a test */
   int map_card;                                        /* 1: the phone draws the next turn into its live map itself, as a large card */
+  int wifi_aac;                                        /* 1: over Wi-Fi the music is asked for as AAC, which is much smaller; switched off by itself with a phone that sends none that can be used */
 } settings;
 extern settings g_set;
 void settings_load(void);
@@ -116,9 +117,11 @@ void session_screen(int ours);                         /* the picture can be see
 void session_part(int part);                           /* how much of its height, from the top, in 1/10000: the small view is wide, and the phone is asked to fit into it */
 
 enum { ID_GOOD = 1, ID_UNUSABLE, ID_MISSING };         /* 0: not looked yet */
-typedef struct { int stage, video_bad, connected, projecting, stock_app, identity, sign, guiding, playing;
+typedef struct { int stage, video_bad, connected, projecting, stock_app, identity, sign, guiding, playing, exit;      /* exit: of the roundabout, 0: none */
                  char head[80], detail[260], turn[170], distance[60], title[170], artist[170], album[170], phone[120], lanes[64]; } ui_state;
 void session_ui(ui_state *u);
+void ui_far(char *to, int cap, const ui_state *u);     /* how far, and the exit of a roundabout: "350 m, exit 2" */
+void session_plain_sound(const char *why);             /* the AAC cannot be used: plain samples from now on, and the phone is asked once more */
 int session_turn_ours(void);                            /* 1: the phone leaves the next turn out of its map on the driver display, and we show it */
 void ui_video_bad(int bad);                            /* 1: the decoder does not work, 2: it is left alone, see video_check */
 void ui_link(int connected, const char *head, const char *detail);     /* what the cable is doing, while there is no session */
@@ -142,6 +145,7 @@ void video_dare(void);                                 /* until the user wants i
 extern volatile unsigned video_pictures;               /* how many have been decoded */
 /* the newest picture: planes of w x h bytes and w/2 x h/2 pairs; 0: none. Drawing thread only; it stays valid until the next call. */
 const u8 *video_take(const u8 **uv, int *w, int *h, int *fresh);
+int picture_whole(const u8 *p, u32 n);                 /* cluster.c. 1: its first slice belongs to a picture that needs no other */
 
 /* ---- screen.c ---- */
 int screen_start(void);
@@ -154,6 +158,8 @@ extern volatile unsigned screen_drawn;
 /* ---- sound.c, mic.c ---- */
 void sound_start(void);
 void sound_data(int stream, const u8 *p, u32 n);
+void sound_aac(const u8 *p, u32 n);                    /* the music as AAC */
+void sound_way(int wireless);                          /* how much is kept in hand: through the air it comes in gusts */
 void sound_stream(int stream, int on);
 void sound_focus(int wish);                            /* the phone's: AA_EV_AUDIO_FOCUS */
 void sound_quiet(void);                                /* the session is over */

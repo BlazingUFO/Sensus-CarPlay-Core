@@ -4,6 +4,7 @@
  * On an 8-inch driver display the car always leaves the picture out (SoundArea.csc, DimSize 1), so the turn is in the first line in words too.
  * Its DIMManager.exe reads the picture itself (PNG, JPEG or BMP, 8 to 153599 bytes) and scales it. An IHU 3.0 takes the lines only. */
 #include "unit.h"
+#include "lanes.h"
 
 #define PICTURE_MOST 153599u
 #define SIDE 200                                       /* of a cover made smaller here, as a BMP: 120 kB */
@@ -152,30 +153,6 @@ static void take_map(void)
 #define SIGN 124                                       /* the sign's side then: the middle of it, as if it were WHOLE wide. The signs have wide margins */
 #define WHOLE 182
 #define ROW 64                                         /* the height of the arrows */
-/* the arrows to the right as strokes, in hundredths of their square, y down; those to the left are mirrored */
-static const u8 strokes[5][5][4] = {
-  { { 50, 94, 50, 14 }, { 50, 14, 34, 30 }, { 50, 14, 66, 30 } },                                              /* straight */
-  { { 50, 94, 50, 58 }, { 50, 58, 78, 30 }, { 78, 30, 56, 30 }, { 78, 30, 78, 52 } },                          /* slight */
-  { { 50, 94, 50, 44 }, { 50, 44, 88, 44 }, { 88, 44, 72, 28 }, { 88, 44, 72, 60 } },                          /* normal */
-  { { 50, 94, 50, 30 }, { 50, 30, 80, 60 }, { 80, 60, 58, 60 }, { 80, 60, 80, 38 } },                          /* sharp */
-  { { 40, 94, 40, 24 }, { 40, 24, 76, 24 }, { 76, 24, 76, 62 }, { 76, 62, 60, 46 }, { 76, 62, 92, 46 } } };    /* U-turn */
-
-static int on_arrow(int shape, int x, int y, int w, int h)     /* x, y in 1/400 of a point, in an arrow of w x h points */
-{
-  if (shape < 1 || shape > 9) return 0;
-  int thick = w * 44 < 1536 ? w * 44 : 1536;           /* half of a stroke: many lanes make the arrows narrow, not thin */
-  if (shape > 1 && shape % 2 == 0) x = 400 * w - x;
-  for (int i = 0; i < 5; i++) {
-    const u8 *k = strokes[shape / 2][i];
-    if (!k[1]) break;
-    int ax = k[0] * 4 * w, ay = k[1] * 4 * h, vx = k[2] * 4 * w - ax, vy = k[3] * 4 * h - ay, px = x - ax, py = y - ay, length = vx * vx + vy * vy, along = px * vx + py * vy;
-    if (along < 0) { if (px * px + py * py <= thick * thick) return 1; continue; }
-    if (along > length) { px -= vx; py -= vy; if (px * px + py * py <= thick * thick) return 1; continue; }
-    int64_t off = (int64_t)px * vy - (int64_t)py * vx;
-    if (off * off <= (int64_t)(thick * thick) * length) return 1;
-  }
-  return 0;
-}
 static u32 mix(u32 a, u32 b, u32 part, u32 of)         /* part/of of b */
 {
   u32 c = 0;
@@ -191,12 +168,8 @@ static void lanes_draw(u8 *b, const char *t, u32 ground)
   int cell = SIDE / count, wide = cell < ROW ? cell : ROW, high = wide * 2 < ROW ? wide * 2 : ROW, left = (SIDE - count * wide) / 2, top = SIDE - 4 - ROW + (ROW - high) / 2;
   for (; *t; left += wide) {
     for (int y = 0; y < high; y++) for (int x = 0; x < wide; x++) {
-      u32 take = 0, other = 0;
-      for (int k = 0; k < 16; k++) {                   /* 4 x 4 points of each */
-        int gx = (x * 4 + k % 4) * 100, gy = (y * 4 + k / 4) * 100, hit = 0;
-        for (const char *c = t; *c && *c != ' '; c++) if (hit < 2 && on_arrow(*c >= 'A' ? *c - 'A' : *c - '0', gx, gy, wide, high)) hit = *c >= 'A' ? 2 : 1;
-        take += hit == 2; other += hit == 1;
-      }
+      u32 take, other;
+      lane_point(t, x, y, wide, high, &take, &other);
       if (take || other) dot(b, left + x, top + y, mix(mix(ground, faint, other, 16 - take ? 16 - take : 1), 0xFFFFFF, take, 16));
     }
     while (*t && *t != ' ') t++;
@@ -204,7 +177,7 @@ static void lanes_draw(u8 *b, const char *t, u32 ground)
   }
 }
 
-static const char *lanes_picture(int sign, const wchar_t *file, const char *t)     /* the path of sign and lanes together, "" if it does not work */
+static const char *lanes_picture(int sign, const wchar_t *file, const char *t)     /* the path of sign and lanes together, "" if it does not work. sign 0: the lanes alone, on the ground of this file */
 {
   static char path[300], drawn[64];
   static int drawn_sign, turn;
@@ -219,7 +192,7 @@ static const char *lanes_picture(int sign, const wchar_t *file, const char *t)  
       u32 ground = source_mean(&s, 0, 0, WHOLE);
       for (int y = 0; y < SIDE; y++) for (int x = 0; x < SIDE; x++) {
         int sx = x - (SIDE - SIGN) / 2;
-        dot(b, x, y, sx >= 0 && sx < SIGN && y < SIGN ? source_mean(&s, sx + (WHOLE - SIGN) / 2, y + (WHOLE - SIGN) / 2, WHOLE) : ground);
+        dot(b, x, y, sign && sx >= 0 && sx < SIGN && y < SIGN ? source_mean(&s, sx + (WHOLE - SIGN) / 2, y + (WHOLE - SIGN) / 2, WHOLE) : ground);
       }
       lanes_draw(b, t, ground);
     }
@@ -234,15 +207,15 @@ static const char *lanes_picture(int sign, const wchar_t *file, const char *t)  
     if (put == BMP_SIZE) narrow(path, sizeof path, w);
     ihu_free(b);
   }
-  LOG("[dim] lanes %s: %s", t, path[0] ? "drawn" : "cannot be drawn, the sign alone");
+  LOG("[dim] lanes %s: %s", t, path[0] ? "drawn" : "cannot be drawn");
   return path;
 }
 
 /* ---- what is to be seen ---- */
-typedef struct { char line[4][170], picture[300]; } view;
+typedef struct { char line[4][170], picture[300]; int far; } view;      /* far: the first line says how far it is */
 
 static const char *const words[AA_SIGNS] = { "", "Straight on", "Left", "Right", "Slight left", "Slight right", "Sharp left", "Sharp right", "U-turn left", "U-turn right",
-  "Keep left", "Keep right", "Merge", "Roundabout, left", "Roundabout, right", "Ferry", "Arriving" };
+  "Keep left", "Keep right", "Merge", "Roundabout", "Roundabout", "Ferry", "Arriving" };
 
 static int wanted(view *v, const ui_state *u)          /* 1: the turn, 2: the song, 3: the map, 0: nothing */
 {
@@ -251,16 +224,19 @@ static int wanted(view *v, const ui_state *u)          /* 1: the turn, 2: the so
   if (!g_set.display || u->stage != AA_RUNNING) return 0;
   int map = g_set.map && map_file[0];
   if (g_set.display == 2 && u->guiding) {
-    const char *word = words[u->sign > 0 && u->sign < AA_SIGNS ? u->sign : 0];
-    fmt(v->line[0], sizeof v->line[0], "%s%s%s", word, word[0] && u->distance[0] ? ", " : "", u->distance);
+    int sign = u->sign > 0 && u->sign < AA_SIGNS ? u->sign : 0;      /* 0: the phone does not say which, and a wrong arrow is worse than none */
+    const char *word = words[sign];
+    char exit[20] = "";
+    if (u->exit > 0) fmt(exit, sizeof exit, ", exit %d", u->exit);
+    fmt(v->line[0], sizeof v->line[0], "%s%s%s%s", word, word[0] ? exit : "", word[0] && u->distance[0] ? ", " : "", u->distance);
+    v->far = u->distance[0] != 0;
     fmt(v->line[1], sizeof v->line[1], "%s", u->turn);
     fmt(v->line[2], sizeof v->line[2], "%s", u->artist);
     fmt(v->line[3], sizeof v->line[3], "%s", u->title);
-    int sign = u->sign > 0 && u->sign < AA_SIGNS ? u->sign : AA_SIGN_STRAIGHT;
-    wsprintfW(w, L"%sturn%d.png", g_app, sign);
+    wsprintfW(w, L"%sturn%d.png", g_app, sign ? sign : AA_SIGN_STRAIGHT);
     if (map && g_set.map == 2) memcpy(v->picture, map_file, sizeof map_file);      /* the words tell the turn, the picture is the map's */
     else if (u->lanes[0]) fmt(v->picture, sizeof v->picture, "%s", lanes_picture(sign, w, u->lanes));
-    if (!v->picture[0]) narrow(v->picture, sizeof v->picture, w);
+    if (!v->picture[0] && sign) narrow(v->picture, sizeof v->picture, w);
     return 1;
   }
   if (!map && !u->title[0] && !u->artist[0]) return 0;
@@ -321,7 +297,7 @@ static DWORD dim_thread(void *unused)
     } else {
       once_more = 1;
       /* only the distance is new: not so often, as the car sends the picture to the display again each time */
-      if (kind == 1 && before == 1 && good == 1 && since < 2000 && str_eq(now.picture, shown.picture) && str_eq(now.line[1], shown.line[1]) && str_eq(now.line[3], shown.line[3])) continue;
+      if (kind == 1 && before == 1 && good == 1 && since < 2000 && shown.far && str_eq(now.picture, shown.picture) && str_eq(now.line[1], shown.line[1]) && str_eq(now.line[3], shown.line[3])) continue;
     }
     if (!dim && !(dim = reach())) { lock_in(&lk); cover[0] = 0; lock_out(&lk); return 0; }
     text t[5];

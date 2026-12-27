@@ -7,6 +7,7 @@
  * all are decoded, but what is late is not drawn. With a slow decoder that would win nothing: there every picture is drawn. */
 #include "cluster.h"
 #include "strip.h"
+#include "signs.h"
 
 #define SLOTS 8                                        /* more than the phone sends ahead, see session.c */
 #define PART_MOST (1024u * 1024)
@@ -23,7 +24,7 @@ static struct { int x, y, w, h; } crop;
 static u8 config[1024];                                /* the stream's settings: they go in front of every whole picture */
 static u32 config_n;
 
-static int is_whole(const u8 *p, u32 n)                /* the first slice belongs to a picture that needs no other */
+int picture_whole(const u8 *p, u32 n)
 {
   for (u32 i = 0; i + 3 < n; i++) if (!p[i] && !p[i + 1] && p[i + 2] == 1) {
     int kind = p[i + 3] & 31;
@@ -62,7 +63,7 @@ void cluster_push(const u8 *p, u32 n, u32 ts, int is_config)
     if (n <= sizeof config) { memcpy(config, p, n); config_n = n; } else LOGE("[cluster] settings too large: %u bytes", n);
     owed++;
   } else {
-    int whole = is_whole(p, n);
+    int whole = picture_whole(p, n);
     if ((!blind || whole) && store(p, n, whole)) { if (whole) blind = asking = 0; }
     else {
       if (!blind) LOGE("[cluster] a part of %u bytes is lost: the map is not drawn fast enough", n);
@@ -80,7 +81,10 @@ int cluster_turn(void)                                 /* our own sign, when the
   static ui_state u;
   static int told;
   session_ui(&u);
-  int on = u.guiding && session_turn_ours(), w = strip_set(on ? u.sign : 0, on ? u.distance : "", on ? u.turn : "");
+  char far[80] = "";
+  int on = u.guiding && session_turn_ours();
+  if (on) ui_far(far, sizeof far, &u);
+  int w = strip_set(on ? u.sign : 0, on ? car_sign(u.sign) : 0, far, on ? u.turn : "", on ? u.lanes : "");
   if (w && !told) { told = 1; LOG("[cluster] the next turn is shown by us, over the map"); }
   return w;
 }

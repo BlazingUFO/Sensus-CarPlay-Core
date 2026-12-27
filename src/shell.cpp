@@ -173,7 +173,11 @@ public:
     switch (what) {
     case 1: usb_retry(); return;
     case 2: session_show(); return;
-    case 3: g_set.resolution = v; break;
+    case 3:                                            /* 1280: upright, 720 x 1280 */
+      if (v == 1280 && ihu30()) return;
+      g_set.portrait = v == 1280;
+      g_set.resolution = v == 1280 ? 720 : v;
+      break;
     case 4: g_set.fps = v; break;
     case 5: g_set.size = v; g_set.dpi = 0; break;
     case 6: g_set.night = v; break;
@@ -396,7 +400,7 @@ private:
     if (!same(u.head, said.head)) set("head", u.head);
     if (!same(u.detail, said.detail)) set("detail", u.detail);
     if (!same(u.turn, said.turn)) set("turn", u.turn);
-    if (!same(u.distance, said.distance)) set("distance", u.distance);
+    if (!same(u.distance, said.distance) || u.exit != said.exit) { char far[80]; ui_far(far, sizeof far, &u); set("distance", far); }
     if (!same(u.title, said.title)) set("songTitle", u.title);
     if (!same(u.artist, said.artist)) set("songArtist", u.artist);
     static char cover[300], cover_said[300];
@@ -406,7 +410,7 @@ private:
     if (u.guiding != said.guiding) set("guiding", u.guiding);
     if (u.playing != said.playing) set("playing", u.playing);
     if (u.identity != said.identity) set("identity", u.identity);
-    if (told_size != g_set.resolution) showSettings();
+    if (told_size != resolution()) showSettings();
     if (!same(u.phone, said.phone)) set("phone", u.phone);
     if (u.stage != said.stage) set("stage", u.stage);
     if (u.connected != said.connected) set("connected", u.connected);
@@ -420,10 +424,12 @@ private:
     if (shown != 1 && logs_seen != log_count) { logs_seen = log_count; log_tail(lines, sizeof lines, 14); set("lines", lines); }
   }
 
+  static int resolution() { return g_set.portrait && g_set.resolution != 480 && !ihu30() ? 1280 : g_set.resolution; }     /* as the page has it, see command 3 */
+
   void showSettings()
   {
-    told_size = g_set.resolution;
-    set("resolution", g_set.resolution); set("fps", g_set.fps); set("size", g_set.size); set("dpi", g_set.dpi); set("dpiNormal", session_dpi_normal()); set("oldUnit", ihu30()); set("mapHeld", old_unit() ? clusterout_held() : plane_held()); set("night0", g_set.night); set("mic", g_set.mic); set("wireless", g_set.wireless); set("display", g_set.display); set("map", g_set.map); set("fullScreen", g_set.full);
+    told_size = resolution();
+    set("resolution", resolution()); set("fps", g_set.fps); set("size", g_set.size); set("dpi", g_set.dpi); set("dpiNormal", session_dpi_normal()); set("oldUnit", ihu30()); set("mapHeld", old_unit() ? clusterout_held() : plane_held()); set("night0", g_set.night); set("mic", g_set.mic); set("wireless", g_set.wireless); set("display", g_set.display); set("map", g_set.map); set("fullScreen", g_set.full);
     set("version", APP_VERSION);
   }
 

@@ -17,12 +17,12 @@ def ok(what, good, more=""):
 
 
 def build():
-    src = [os.path.join(HERE, "tests", "clusterout_host.c"), os.path.join(HERE, "core", "util.c"), os.path.join(HERE, "src", "strip.c"), os.path.join(HERE, "src", "clusterout.c"), os.path.join(HERE, "src", "strip.h"), os.path.join(HERE, "src", "letters.h"), os.path.join(HERE, "src", "cluster.h"),
+    src = [os.path.join(HERE, "tests", "clusterout_host.c"), os.path.join(HERE, "core", "util.c"), os.path.join(HERE, "src", "strip.c"), os.path.join(HERE, "src", "lanes.c"), os.path.join(HERE, "src", "clusterout.c"), os.path.join(HERE, "src", "strip.h"), os.path.join(HERE, "src", "lanes.h"), os.path.join(HERE, "src", "signs.h"), os.path.join(HERE, "src", "letters.h"), os.path.join(HERE, "src", "cluster.h"),
            os.path.join(HERE, "src", "unit.h"), os.path.join(HERE, "tests", "host", "ihu", "ihu.h")]
     if os.path.exists(EXE) and os.path.getmtime(EXE) > max(os.path.getmtime(f) for f in src): return
     # the first time zig builds its 32-bit C library, which takes minutes; after that seconds
     cmd = [sys.executable, "-m", "ziglang", "cc", "-target", "x86-windows-gnu", "-O2", "-Wall", "-Wextra", "-Wno-unused-parameter", "-fno-sanitize=undefined",
-           "-I", os.path.join(HERE, "tests", "host"), "-I", os.path.join(HERE, "core"), "-I", os.path.join(HERE, "src"), "-o", EXE] + src[:3]
+           "-I", os.path.join(HERE, "tests", "host"), "-I", os.path.join(HERE, "core"), "-I", os.path.join(HERE, "src"), "-o", EXE] + src[:4]
     p = subprocess.run(cmd, capture_output=True, text=True, errors="replace")
     if p.returncode: sys.exit("the stand-in does not build:\n" + p.stdout + p.stderr)
     ok("builds without a warning", "warning" not in p.stderr, p.stderr)
@@ -216,6 +216,17 @@ c, wide, box, wrong, top = line("line-short", "sign=3", "distance=300 m", "road=
 ok("the next turn lies along the upper edge between the gauges, and nothing else of the map changes", not c and not wrong and wide == 1 and top == {255} and box == (100, 50, 539, 133), (c, wide, box, wrong))
 c, wide, box, wrong, top = line("line-long", "sign=13", "distance=1.2 km", "road=towards a street with a name that is far too long for the driver display, exit 14")
 ok("a long name stays inside it", not c and not wrong and wide == 1 and box == (100, 50, 539, 133), (c, wide, box, wrong))
+def shot(name): from_ = __import__("PIL.Image").Image.open(os.path.join(OUT, name + ".png")).convert("RGB"); return lambda x, y: from_.getpixel((x, y))
+def white(at, x0, y0, x1, y1, least=235): return sum(min(at(x, y)) >= least for y in range(y0, y1) for x in range(x0, x1))
+c, wide, box, wrong, top = line("line-lanes", "sign=3", "distance=300 m", "road=Molenstraat", "lanes=2 1 D"); a, b = shot("line-lanes"), shot("line-short")
+ok("the lanes are at the right of the upper line: the one to take is white, the others are dim", not c and not wrong and box == (100, 50, 539, 133)
+   and white(a, 488, 56, 522, 96) > 80 and not white(a, 420, 56, 486, 96) and white(a, 420, 56, 486, 96, 110) > 100, (white(a, 488, 56, 522, 96), white(a, 420, 56, 486, 96), white(a, 420, 56, 486, 96, 110)))
+ok("what was there before stays as it was", all(a(x, y) == b(x, y) for y in range(50, 134) for x in range(100, 415)))
+c, wide, box, wrong, top = line("line-many", "sign=3", "distance=300 m, exit 2", "road=Molenstraat", "lanes=" + " ".join(["1"] * 12)); line("line-exit", "sign=3", "distance=300 m, exit 2", "road=Molenstraat"); a, b = shot("line-many"), shot("line-exit")
+ok("more lanes than there is room for are left out", not wrong and all(a(x, y) == b(x, y) for y in range(50, 134) for x in range(100, 540)))
+c, wide, box, wrong, top = line("line-only", "lanes=2 1 D"); ok("lanes alone are shown too", wide == 1 and white(shot("line-only"), 488, 56, 522, 96) > 80)
+c, wide, box, wrong, top = line("line-own", "sign=3", "own=1", "distance=300 m", "road=Molenstraat"); a = shot("line-own")
+ok("the car's own arrow takes the place of ours", white(a, 138, 82, 158, 102) == 400 and white(a, 118, 62, 178, 122) == 400, (white(a, 138, 82, 158, 102), white(a, 118, 62, 178, 122)))
 ok("without a turn there is nothing", line("line-none")[1:3] == (0, None))
 ok("broken text does no harm", not line("line-odd", "sign=99", "distance=\x01", "road=~\x7f" * 60)[3])
 

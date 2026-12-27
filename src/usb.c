@@ -128,7 +128,7 @@ static HANDLE open_dummy(int i)
   return CreateFileW(name, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, 0, OPEN_EXISTING, 0, 0);
 }
 
-static void look(plugged *p)                           /* the first device that may be a phone: best one with a serial number that is not mute, then a mute one */
+static void look(plugged *p)                           /* the first device that may be a phone: best one with a serial number that is not mute, then a mute one, an iPhone only if there is no other */
 {
   static BYTE info[INFO_SIZE + 2];
   static u32 told;                                     /* each place is written to the log once */
@@ -156,7 +156,7 @@ static void look(plugged *p)                           /* the first device that 
     if (!ok || !vendor || vendor == 0x0424 || vendor == 0x1E3A) continue;      /* the last two: the car's own hubs */
     wchar_t number[128];
     memcpy(number, info + 0x252, 254); number[127] = 0;
-    int good = !serial ? 0 : is_mute(number) ? 1 : 2;
+    int good = vendor == 0x05AC ? 0 : !serial ? 1 : is_mute(number) ? 2 : 3;
     if (good <= best) continue;
     best = good;
     p->there = 1; p->at = i; p->vendor = vendor; p->product = product;
@@ -553,7 +553,7 @@ static DWORD reader(void *unused)
       /* still there: once more by itself after a failure, otherwise when the user says so or the phone is plugged in anew */
       if (crossed && crossings < 3) { crossings++; LOG("[usb] two programs on one phone: connected anew, %d of 3", crossings); Sleep(300); }
       else if (failed == 1) { Sleep(1500); }
-      else { LOG("[usb] waiting for the button or for the phone to be plugged in again"); while (cable() && !again) Sleep(200); failed = 0; crossings = 0; }
+      else { LOG("[usb] waiting for the button or for the phone to be plugged in again"); while (cable() && !again) { Sleep(200); took_check(); } failed = 0; crossings = 0; }
       again = 0;
       if (cable()) { reconnect(); if (cable()) mark = attached; }
       continue;

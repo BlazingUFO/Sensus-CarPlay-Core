@@ -13,6 +13,7 @@ Android Auto+ (AAProdigy until 0.1.3) is under the GPL 3.0 (`LICENSE`), the lice
 | `assets/default-cert.pem`, `assets/default-key.pem` | the head unit certificate shipped with [aasdk](https://github.com/opencardev/aasdk) (`cert/headunit.crt`, `headunit.key`): a publicly available Android Auto head unit certificate, which aasdk's own notes call "not a secret". Google-issued to JVC Kenwood. The app shows it so a phone will connect; a user can override it with their own | as published by aasdk (GPL 3.0 project) |
 | `third_party/bearssl/` | [BearSSL](https://bearssl.org) (Thomas Pornin), unmodified | MIT, see `third_party/bearssl/LICENSE.txt` |
 | `third_party/ffmpeg/` | [FFmpeg](https://ffmpeg.org) 7.1.6 (the FFmpeg developers, see `third_party/ffmpeg/CREDITS`): its H.264 decoder, unmodified files. `ihu/h264/`, which puts it into the program, is ours | LGPL 2.1 or later, see `third_party/ffmpeg/COPYING.LGPLv2.1` |
+| `core/aac_tables.h` | the code books and bands of AAC, taken from `libavcodec/aactab.c` of the same FFmpeg 7.1.6 (Oded Shimon, Maxim Gavrilov) and put into another form. The decoder that uses them, `core/aac.c`, is ours | LGPL 2.1 or later, see `third_party/ffmpeg/COPYING.LGPLv2.1` |
 | `ihu/openihu/` | [OpenIHU](https://github.com/x119/OpenIHU) (X119) | MIT, see `ihu/openihu/LICENSE` |
 
 The one bundled certificate is aasdk's public, shared head unit certificate (above), not a secret and not taken from Volvo. No Volvo file or key, and no

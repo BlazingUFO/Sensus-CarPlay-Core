@@ -13,6 +13,10 @@ static u32 stats_at, started_at, part_at;
 static int map_ours, map_over;                         /* an IHU 3.0 with the live map: this session's map goes to cluster.c; over: not in this session any more */
 static u32 map_quiet;                                  /* since when the phone has stopped it, 0: it has not */
 static aa_counts before;
+static int aac_asked, aac_proven, aac_refused, got_to;   /* this session's music is asked for as AAC; it came once; a phone broke off over it, or so it seems; the last stage */
+static u32 runs_at;
+static const char *volatile plain_why;                 /* session_plain_sound */
+static u32 far_at;                                     /* when the phone last said how far it is */
 
 /* ---- what the screen shows ---- */
 static void put(char *to, int cap, const char *t) { fmt(to, cap, "%s", t ? t : ""); }
@@ -34,6 +38,13 @@ void session_ui(ui_state *u)
   ui.stock_app = car_stock_app;
   memcpy(u, &ui, sizeof ui);
   lock_out(&ui_lk);
+}
+
+void ui_far(char *to, int cap, const ui_state *u)
+{
+  char e[16] = "";
+  if (u->exit > 0) fmt(e, sizeof e, u->distance[0] ? ", exit %d" : "Exit %d", u->exit);
+  fmt(to, cap, "%s%s", u->distance, e);
 }
 
 void ui_video_bad(int bad) { lock_in(&ui_lk); ui.video_bad = bad; lock_out(&ui_lk); }
@@ -66,7 +77,7 @@ out:
   if (stage == AA_VERSION) dim_cover(0, 0);            /* the last song belongs to the last session */
   lock_in(&ui_lk);
   ui.stage = stage;
-  if (stage != AA_RUNNING) ui.projecting = ui.guiding = ui.playing = ui.lanes[0] = 0;
+  if (stage != AA_RUNNING) ui.projecting = ui.guiding = ui.playing = ui.exit = ui.lanes[0] = 0;
   if (stage == AA_VERSION) ui.title[0] = ui.artist[0] = ui.album[0] = 0;
   lock_out(&ui_lk);
 }
@@ -87,17 +98,23 @@ static void on_map(void *c, const u8 *p, u32 n, int config)
 static void on_cover(void *c, const u8 *p, u32 n) { (void)c; dim_cover(p, n); }
 static void on_audio(void *c, int stream, const u8 *p, u32 n) { (void)c; sound_data(stream, p, n); }
 
+static void on_aac(void *c, const u8 *p, u32 n) { (void)c; sound_aac(p, n); }
+
 static int turn_ours, turn_refused, turn_proven;                    /* the next turn on the driver display's map is ours to show; the phone would not have it */
 int session_turn_ours(void) { return turn_ours; }
 
 static void on_event(void *c, int e, int a, int b, const char *t)
 {
+  static int other_exit;
   (void)c;
   switch (e) {
   case AA_EV_STAGE:
     if (a == AA_ENDED || a == AA_FAILED) { video_stop(); map_start(0); cluster_stop(); sound_quiet(); mic_open(0); }
     if (a == AA_RUNNING) turn_proven = 1;              /* what goes wrong after that has another cause */
     if (a == AA_FAILED && turn_ours && !turn_proven) { turn_refused = 1; LOGE("[session] it failed with version 4.3: from now on 1.6 is asked for, and the phone draws the next turn itself"); }
+    if ((a == AA_ENDED || a == AA_FAILED) && aac_asked && !aac_proven && got_to >= AA_DISCOVERY && got_to < AA_RUNNING && !aac_refused) { aac_refused = 1; LOGE("[session] it ended while the channels were being set up, with the music offered as AAC: as plain samples from now on, until the app is started again"); }
+    got_to = a;
+    if (a == AA_RUNNING) runs_at = GetTickCount();
     show_stage(a, t);
     break;
   case AA_EV_PHONE: lock_in(&ui_lk); put(ui.phone, sizeof ui.phone, t); lock_out(&ui_lk); break;
@@ -116,8 +133,16 @@ static void on_event(void *c, int e, int a, int b, const char *t)
   case AA_EV_AUDIO: sound_stream(a, b); break;
   case AA_EV_AUDIO_FOCUS: sound_focus(a); break;
   case AA_EV_MIC: mic_open(a); break;
-  case AA_EV_TURN: lock_in(&ui_lk); put(ui.turn, sizeof ui.turn, t); ui.sign = a; ui.guiding = b; if (!b) ui.distance[0] = ui.lanes[0] = 0; lock_out(&ui_lk); break;
-  case AA_EV_DISTANCE: lock_in(&ui_lk); put(ui.distance, sizeof ui.distance, t); lock_out(&ui_lk); break;
+  case AA_EV_EXIT: lock_in(&ui_lk); ui.exit = a; other_exit = 1; lock_out(&ui_lk); break;
+  case AA_EV_TURN:                                     /* how far it was to the last turn is not left standing beside a new one. Some phones say how far first, and then which turn */
+    lock_in(&ui_lk);
+    if ((a != ui.sign || other_exit || !str_eq(ui.turn, t)) && GetTickCount() - far_at > 100) ui.distance[0] = 0;
+    other_exit = 0;
+    put(ui.turn, sizeof ui.turn, t); ui.sign = a; ui.guiding = b;
+    if (!b) ui.distance[0] = ui.lanes[0] = 0, ui.exit = 0;
+    lock_out(&ui_lk);
+    break;
+  case AA_EV_DISTANCE: lock_in(&ui_lk); put(ui.distance, sizeof ui.distance, t); far_at = GetTickCount(); lock_out(&ui_lk); break;
   case AA_EV_SONG: lock_in(&ui_lk); if (a == 2) put(ui.album, sizeof ui.album, t); else if (a) put(ui.artist, sizeof ui.artist, t); else put(ui.title, sizeof ui.title, t); lock_out(&ui_lk); break;
   case AA_EV_LANES: lock_in(&ui_lk); put(ui.lanes, sizeof ui.lanes, t); lock_out(&ui_lk); break;
   case AA_EV_PLAYING: lock_in(&ui_lk); ui.playing = a; lock_out(&ui_lk); break;
@@ -181,11 +206,11 @@ __attribute__((noinline)) void touch_stack(int pages)
 
 /* ---- the connection ---- */
 #define FINGERS 10
-static struct { int used, id, x, y; } finger[FINGERS];
+static struct { int used, id, x, y, moved; } finger[FINGERS];
 
 void session_start(void)
 {
-  static const aa_host host = { 0, on_log, on_event, on_video, on_audio, on_wake, on_ms, on_cover, on_map };
+  static const aa_host host = { 0, on_log, on_event, on_video, on_audio, on_wake, on_ms, on_cover, on_map, on_aac };
   lock_init(&lk);
   lock_init(&ui_lk);
   core = aa_new(&host, ihu_alloc, ihu_free);
@@ -258,14 +283,18 @@ void session_open(int wireless)
     if (turn_ours) { c.map_edge_top = STRIP_Y + STRIP_H + 6; c.protocol = 43; }      /* the lowest that leaves the card out. From 5.0 on other things change as well */
     else if (c.protocol < 6) c.protocol = 6;           /* 1.1 knows nothing of displays; aasdk, which has their fields, asks for 1.6 */
   }
+  aac_asked = c.aac = wireless && g_set.wifi_aac && !aac_refused;
+  c.sound_ahead = wireless ? 16 : 0;
+  plain_why = 0; got_to = 0; far_at = GetTickCount() - 1000;
+  sound_way(wireless);
   put(c.bluetooth, sizeof c.bluetooth, g_set.bluetooth);
   put(c.name, sizeof c.name, "Android Auto+");
   put(c.version, sizeof c.version, APP_VERSION);
   random_bytes(c.seed, 32);
   LOG("[session] a new one, %s: %dx%d at %d, of which %dx%d from %d,%d is shown on %dx%d, %d dpi", wireless ? "over Wi-Fi" : "on the cable", w, h, c.fps, used_w, used_h, crop_x, crop_y, g_set.full_w, g_set.full_h, c.dpi);
-  LOG("[session] with: driver display %d, its map %d (%s), protocol %d, small layout %d, microphone %d, wireless %d, take over %d, %d pictures ahead, IHU 3.0 %d, OpenMAX %s", g_set.display, g_set.map,
-      !c.map_dpi ? "not offered" : map_ours ? "in the car's own way" : map_wide ? "live" : "still", c.protocol, g_set.small_layout, g_set.mic, g_set.wireless, g_set.take_over, c.unacked, ihu30(), old_unit() ? "no" : "yes");
-  lock_in(&ui_lk); ui.phone[0] = ui.turn[0] = ui.distance[0] = ui.title[0] = ui.artist[0] = 0; ui.projecting = ui.guiding = ui.playing = ui.sign = 0; lock_out(&ui_lk);
+  LOG("[session] with: driver display %d, its map %d (%s), protocol %d, small layout %d, microphone %d, wireless %d, take over %d, %d pictures ahead, music %s, IHU 3.0 %d, OpenMAX %s", g_set.display, g_set.map,
+      !c.map_dpi ? "not offered" : map_ours ? "in the car's own way" : map_wide ? "live" : "still", c.protocol, g_set.small_layout, g_set.mic, g_set.wireless, g_set.take_over, c.unacked, c.aac ? "as AAC" : "plain", ihu30(), old_unit() ? "no" : "yes");
+  lock_in(&ui_lk); ui.phone[0] = ui.turn[0] = ui.distance[0] = ui.title[0] = ui.artist[0] = 0; ui.projecting = ui.guiding = ui.playing = ui.sign = ui.exit = 0; lock_out(&ui_lk);
   video_start(w, h, crop_x, crop_y, used_w, used_h);
   lock_in(&lk);
   started_at = stats_at = GetTickCount();
@@ -344,6 +373,16 @@ void session_smaller(void)
   usb_retry();
 }
 
+void session_plain_sound(const char *why) { if (aac_asked) plain_why = why; }     /* called with the core at work: session_tick does it */
+static void plain_sound(void)
+{
+  LOGE("[session] %s: plain samples from now on, and the phone is asked once more", plain_why);
+  plain_why = 0; aac_asked = 0;
+  g_set.wifi_aac = 0;
+  settings_save();
+  usb_retry();
+}
+
 void session_show(void)                                /* back, after the user has left Android Auto in the phone's menu */
 {
   LOG("[session] back to Android Auto");
@@ -360,6 +399,12 @@ void session_tick(void)
     if (l >= 0) { look--; LOG("[session] small view, %d of %d lines: the phone %s (brightest point below: %d)", part_h, used_h, l < 24 ? "has laid itself out for it" : "still draws below it", l); }
   }
   if (map_ours && !map_over && (g_set.map != MAP_LIVE || !g_set.display)) { LOG("[session] the driver display's map is switched off"); map_over = 1; cluster_stop(); aa_map(core, 0); }
+  if (aac_asked && !aac_proven && !plain_why && aa_stage_of(core) == AA_RUNNING) {
+    aa_counts c;
+    aa_get_counts(core, &c);
+    if (c.music_kind == 4) { aac_proven = 1; LOG("[session] the phone sends its music as AAC"); }
+    else if (c.music_kind > 1 || (c.music_kind == 0 && now - runs_at > 10000)) session_plain_sound(c.music_kind ? "the phone has chosen a kind of sound that nobody offered" : "the phone has not set up its music, which was offered as AAC");
+  }
   if (map_quiet && (int)(now - map_quiet) >= 1000) { map_quiet = 0; cluster_stop(); }
   if (now - stats_at >= 5000 && aa_stage_of(core) >= AA_TLS) {
     static unsigned decoded, drawn;
@@ -372,6 +417,7 @@ void session_tick(void)
     before = c; decoded = video_pictures; drawn = screen_drawn; stats_at = now;
   }
   lock_out(&lk);
+  if (plain_why) plain_sound();
 }
 
 /* ---- fingers ---- */
@@ -384,13 +430,20 @@ void session_touch(int kind, int id, int x, int y)
   for (int i = 0; i < FINGERS; i++) if (finger[i].used && finger[i].id == id) at = i;
   if (kind == 0 && at < 0) for (int i = 0; i < FINGERS && at < 0; i++) if (!finger[i].used) { at = i; finger[i].used = 1; finger[i].id = id; }
   if (kind != 3 && at < 0) { lock_out(&lk); return; }
-  if (kind != 3) { finger[at].x = x * used_w / 10000; finger[at].y = y * part_h / 10000; }
+  if (kind != 3) {
+    x = x * used_w / 10000; y = y * part_h / 10000;
+    finger[at].moved = kind == 2 && (finger[at].moved || x != finger[at].x || y != finger[at].y);
+    finger[at].x = x; finger[at].y = y;
+  }
   if (kind == 2) { lock_out(&lk); return; }            /* told with 3, all of them at once */
   for (int i = 0; i < FINGERS; i++) if (finger[i].used) {
     if (i == at) index = n; else others++;
     p[n].id = i; p[n].x = finger[i].x; p[n].y = finger[i].y; n++;
   }
-  if (n) aa_touch(core, kind == 3 ? AA_MOVE : kind == 0 ? (others ? AA_DOWN_MORE : AA_DOWN) : others ? AA_UP_ONE : AA_UP, kind == 3 ? 0 : index, p, n);
+  /* Of a move the phone takes over the place of the one finger that is named, whatever is said of the others: so one is told for each that has moved, or two fingers
+   * could not turn the map */
+  if (kind == 3) { for (int i = 0, k = 0; i < FINGERS; i++) if (finger[i].used) { if (finger[i].moved) aa_touch(core, AA_MOVE, k, p, n); finger[i].moved = 0; k++; } }
+  else if (n) aa_touch(core, kind == 0 ? (others ? AA_DOWN_MORE : AA_DOWN) : others ? AA_UP_ONE : AA_UP, index, p, n);
   if (kind == 1) finger[at].used = 0;
   lock_out(&lk);
 }

@@ -105,11 +105,16 @@ static int fetch(const wchar_t *stick, const wchar_t *name, const wchar_t *as)
   if (!ihu_file_exists(w)) return 0;
   char *b = ihu_read_file(w, &n);
   if (!b || !n || n > 65536) { LOGE("[stick] %S cannot be used, %u bytes", name, n); if (b) ihu_free(b); return 0; }
+  if (as[0] == 's') {                                  /* the settings: only those that are in it change, so it is not copied over ours */
+    LOG("[stick] %d settings understood", settings_text(b, n));
+    ihu_free(b);
+    settings_save();
+    return 1;
+  }
   wsprintfW(w, L"%s%s", g_data, as);
   HANDLE h = CreateFileW(w, GENERIC_WRITE, 0, 0, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
   if (h != INVALID_HANDLE_VALUE) { WriteFile(h, b, n, &put, 0); FlushFileBuffers(h); CloseHandle(h); }
   LOG("[stick] %S taken over, %u of %u bytes", name, put, n);
-  if (as[0] == 's') LOG("[stick] %d settings understood", settings_text(b, n));
   ihu_free(b);
   return put == n;
 }

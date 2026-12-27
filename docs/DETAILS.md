@@ -34,6 +34,10 @@ If the phone takes the connection but does not answer, stop its head unit server
 
 **The network.** The car and the phone have to share one Wi-Fi network. The simplest way is to make a hotspot on the phone and join the car to it (the car's *Wi-Fi* settings); the phone is then the network's gateway, and the app looks for the head unit server there. The unit reaches that gateway through its connectivity module, so its own gateway in `GetAdaptersInfo` is the module, not the phone. When the module is in the way the app finds the phone by itself — it is the unit's second hop to the internet, so a short traceroute (an echo towards 8.8.8.8 that ends at the second hop) names it, and failing that it tries, one in each round of a few seconds, the addresses an Android hotspot hands out (`192.168.43.1`, then `.44.1`, `.45.1`). You should not need to set anything; but if your phone cannot be found this way, put its address in `phone_address` (see [below](#settings-from-a-stick)), which you can read by joining the phone's hotspot with a laptop and looking at its gateway (`ip route`).
 
+**The sound.** Over Wi-Fi the phone is asked for its music as AAC instead of plain samples, which is much smaller, and the app keeps 0.6 s of it in hand (0.2 s of speech), so that a short hold-up
+makes no hole. The app decodes it itself (`core/aac.c`). A phone that does not send usable AAC is asked once more, for plain samples, and `wifi_aac` goes to 0 by itself. On the cable nothing has
+changed. In the log, `[sound]` lines count the holes and say how long the decoding took. **Not tried in a car yet.**
+
 ## Beside the car's own Android Auto
 While Android Auto+ is open, the car's own Android Auto is kept off the phone. To use that one again, close the app and plug the phone in anew.
 
@@ -61,8 +65,9 @@ whether the phone listened.
 ## The driver display
 The display in front of the driver shows the song with its cover, and while the phone guides (Google Maps, Waze), the next turn in the
 cover's place: its sign as the picture, and the turn in words, the distance and the road as text ("Left, 350 m"). With `protocol = 7` in `settings.txt` (see below) the phone
-also tells the lanes at a junction: they are drawn below the sign, those to take in white (easy to read up to about eight; not with `driver_display_map = 2`, whose map has that place).
-The lanes are an experiment. In the settings file: `driver_display` 0 nothing, 1 the song, 2 the song and the turns (as it comes);
+also tells the lanes at a junction: they are drawn below the sign (in the live map: at the right of our card), those to take in white (easy to read up to about eight; not with `driver_display_map = 2`, whose map has that place).
+The lanes are an experiment. At a roundabout the exit is told as well ("Roundabout, exit 2, 350 m"), if the phone says it. When the phone does not say which turn it is, there is no arrow.
+In the settings file: `driver_display` 0 nothing, 1 the song, 2 the song and the turns (as it comes);
 it changes at once.
 
 The app hands four lines and a picture to the car through the call meant for that, `RequestSetNowPlayingInfo`. The car picks what to show by the source of the
@@ -93,7 +98,7 @@ Since 3.1.0 the colours are worked out sixteen points at a time here too (`src/c
 the log says it every five seconds (`[cluster] last ...`), and how often somebody else, such as the car's navigation, drew on the same surface (`[surface] the last 300 pictures ...`). The
 phone is told which part the gauges cover. The app asks it for protocol version 4.3, the lowest from which on the phone leaves its large card with the next turn out
 of the map when it is told so; sign, distance and street are drawn by the app instead, small, over the upper edge (`src/strip.c`). If the phone refuses 4.3, or with
-`map_card = 1`, 1.6 is asked for and the phone draws its card. **A 3.1 and a 3.2 have the same look**: the same is asked of the phone, and `src/plane.c` lays our card into the
+`map_card = 1`, 1.6 is asked for and the phone draws its card. **A 3.1 and a 3.2 have the same look**: the same is asked of the phone, and `src/plane.c` lays our card, with the car's own arrows from the unit's file `DIMTbT.symb` where they can be read, into the
 picture as it paints it. That was tried on a PC only. If the map cannot be shown, the log says why in lines with `[cluster]` and `[surface]`, and the rest goes on without it.
 
 ## The small view
@@ -114,8 +119,8 @@ It is shared, so Google could in principle revoke it one day. To use your own in
 folder named `AAProdigy`; the app takes them over and they override the built-in one.
 
 ## Settings from a stick
-`AAProdigy/settings.txt`, lines `name = value`: `resolution` 480/720/1080, `portrait` 0/1 (1: the phone is asked for 720x1280, of which
-720x824 is shown instead of 628x720; a phone with Android Auto 18.2 does it, no car's decoder has been tried; if it fails the app goes back to 0 by itself), `fps` 30/60, `size` 60-180, `dpi` 60-400 (instead of `size`; 0: by `size`), `wireless` 0/1, `driver_display` 0/1/2, `driver_display_map` 0/1/2/3, `phone_address` (rarely needed: the phone's address, for a
+`AAProdigy/settings.txt`, lines `name = value`; what is not in it stays as it is: `resolution` 480/720/1080, `portrait` 0/1 (1: the phone is asked for 720x1280, of which
+720x824 is shown instead of 628x720; also *Portrait* under Resolution on the settings page; a phone with Android Auto 18.2 does it, no car's decoder has been tried; if it fails the app goes back to 0 by itself), `fps` 30/60, `size` 60-180, `dpi` 60-400 (instead of `size`; 0: by `size`), `wireless` 0/1, `wifi_aac` 0/1 (1: over Wi-Fi the music comes as AAC), `driver_display` 0/1/2, `driver_display_map` 0/1/2/3, `phone_address` (rarely needed: the phone's address, for a
 phone the app cannot find on its own — not the network's gateway, not a usual Android hotspot one, and not reached by the traceroute), `night` 0 car/1 day/2 night, `microphone` 0/1 (0: the phone gets silence; its switch, and that of `wireless`, is on the settings page only while it is off; it does not work with a unit that has none),
 `take_over` 0/1/2 (0: never switch the phone over ourselves, 2: dare it once more after a take-over from the car's own Android Auto went wrong; take the stick out afterwards), `guidance_over_radio` 0/1,
 `from_car_start` 0/1/2 (only the [build for the 3.0](#beside-the-cars-own-android-auto): the service that keeps the car's own Android Auto from the phone while the app is closed. 0: on an IHU 3.0 only, 1: on, 2: off),

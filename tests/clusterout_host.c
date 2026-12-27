@@ -23,6 +23,14 @@ static const char *knob_text(const char *name)
   return "";
 }
 
+static const u8 *test_picture(void)                    /* own=1: a white square in the middle of a sign of the car's own */
+{
+  static u8 p[60 * 60];
+  if (!knob("own", 0)) return 0;
+  for (int y = 20; y < 40; y++) memset(p + y * 60 + 20, 255, 20);
+  return p;
+}
+
 /* ---- the unit ---- */
 const wchar_t *g_data = L"data\\", *g_app = L"app\\";
 void *(*copy_fast)(void *, const void *, size_t) = memcpy;
@@ -161,7 +169,7 @@ int main(int argc, char **argv)
   if (knob("check", 0)) clusterout_check();
   if (knob("dare", 0)) clusterout_dare();
   printf("held %d\n", clusterout_held());
-  if (*knob_text("road") || knob("sign", 0)) printf("strip %d\n", strip_set(knob("sign", 0), knob_text("distance"), knob_text("road")));
+  if (*knob_text("road") || *knob_text("lanes") || knob("sign", 0)) printf("strip %d\n", strip_set(knob("sign", 0), test_picture(), knob_text("distance"), knob_text("road"), knob_text("lanes")));
   int rounds = knob("rounds", 1), pictures_n = knob("pictures", 3), result = 0;
   for (int round = 0; round < rounds; round++) {
     int ok = clusterout_open();

@@ -329,7 +329,8 @@ static DWORD decoder(void *unused)
   static u8 config[1024];
   u32 config_n = 0, config_all = 0;
   int seen = 0, open = 0, bad = 0, tries = 0;          /* open: 1 it runs, -1 it does not work, -2 it is left alone, -3 the car has it, -4 and -5: see plane_fails */
-  u32 opened = 0, pictures = 0;
+  u32 opened = 0, pictures = 0, passed = 0, urged = 0;
+  int gate = 0;                                        /* 1: only a whole picture may be the first. On others a decoder that has just been opened draws grey, or smears */
   (void)unused;
   touch_stack(16);
   for (;;) {
@@ -377,7 +378,7 @@ static DWORD decoder(void *unused)
           int r = open_decoder(now.w, now.h);
           open = r > 0 ? 1 : r < 0 ? -3 : -1;
           if (open == -3) { ui_video_bad(1); mark(0); }
-          if (open > 0) ui_video_bad(0);
+          if (open > 0) { ui_video_bad(0); gate = !plane; passed = 0; urged = opened = GetTickCount(); }
           if (open == -1 && video_plane()) open = plane_fails(&tries);
           if (open == -1) { LOGE("[video] there will be no picture in this session"); ui_video_bad(1); shut(); mark(0); session_smaller(); }
         }
@@ -387,7 +388,11 @@ static DWORD decoder(void *unused)
         char h[200];
         LOG("[video] the stream's settings, %u bytes, profile %u, level %u: %s", slot[i].n, slot[i].n > 7 ? slot[i].p[5] : 0, slot[i].n > 7 ? slot[i].p[7] : 0, hex_text(h, sizeof h, slot[i].p, slot[i].n, 48));
         if (slot[i].n <= sizeof config) { memcpy(config, slot[i].p, slot[i].n); config_n = config_all = slot[i].n; } else LOGE("[video] settings too large");
+      } else if (open > 0 && gate && !picture_whole(slot[i].p, slot[i].n) && GetTickCount() - opened < 6000) {
+        if (!passed++) LOG("[video] the first picture needs others that this decoder has not had: it waits for a whole one");
+        if (GetTickCount() - urged >= 2000) { urged = GetTickCount(); session_video_again(); }
       } else if (open > 0) {
+        if (gate) { gate = 0; if (passed) { LOG("[video] %u pictures were passed over in %u ms", passed, GetTickCount() - opened); opened = GetTickCount(); } }
         if (fed < 3 || slot[i].n > 200000) { char h[80]; LOGD("[video] picture %u, %u bytes, time %u: %s", fed, slot[i].n, slot[i].ts, hex_text(h, sizeof h, slot[i].p, slot[i].n, 16)); }
         if (give(config, config_n, slot[i].p, slot[i].n, slot[i].ts)) { config_n = 0; bad = 0; } else bad++;
         if (bad > 3 || broken > 20) {
@@ -441,8 +446,16 @@ static void keep(const omx_buffer *b)
   const u32 *p = port[1];
   u32 row = p[14], rows = p[15] ? p[15] : p[13];
   if (!row) row = (u32)((now.w + 31) & ~31);
-  if (b->room && row * rows + row * (u32)now.ch / 2 > b->room) { LOGE("[video] a picture smaller than it should be: %u bytes, row %u, rows %u", b->room, row, rows); return; }
-  keep_from(b->data + b->offset, b->data + b->offset + row * rows, row, copy_fast);
+  if (b->room && row * rows + row * (u32)((now.y + now.ch) / 2) > b->room) { LOGE("[video] a picture smaller than it should be: %u bytes, row %u, rows %u", b->room, row, rows); return; }
+  /* Whether this memory is cached is not known, and the two ways differ by much if it is not: each has every other of the first pictures, and the faster one the rest */
+  static u32 n, took_by[2];
+  static int way;
+  int w = n < 120 ? (int)(n & 1) : way;
+  u32 t = GetTickCount();
+  keep_from(b->data + b->offset, b->data + b->offset + row * rows, row, w && row <= 2048 ? vdp_copy : copy_fast);
+  if (n >= 120) return;
+  took_by[w] += GetTickCount() - t;
+  if (++n == 120) { way = took_by[1] < took_by[0]; LOG("[video] 60 pictures were taken over in %u ms by the unit's memcpy and in %u ms in blocks: %s from now on", took_by[0], took_by[1], way ? "in blocks" : "memcpy"); }
 }
 
 /* the 3.0: takes what is ready. Patient: right after a picture was given, a moment is allowed for it to come out. */

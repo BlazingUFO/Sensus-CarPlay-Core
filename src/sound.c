@@ -4,6 +4,7 @@
  * at once when the car takes it back. For a spoken direction while the radio plays, the unit has a second, "infotainment", output;
  * whether it gives that to an app like this one is not known, so it is tried, and written down. All of it happens on one thread. */
 #include "unit.h"
+#include "aac.h"
 
 typedef struct { WORD tag, channels; DWORD rate, bytes_per_second; WORD block, bits, extra; } wave_format;
 typedef struct wave_header { char *data; DWORD length, recorded, user, flags, loops; struct wave_header *next; DWORD reserved; } wave_header;
@@ -16,7 +17,7 @@ volatile int sound_ours;
 
 /* ---- what has come from the phone ---- */
 #define RING 262144u                                   /* samples; a power of two */
-typedef struct { short s[RING]; volatile u32 in, out; u32 pos, lost, gaps; int playing; volatile int on; volatile u32 last; } ring;
+typedef struct { short s[RING]; volatile u32 in, out; u32 pos, lost, gaps, dry, holes, hole_ms; int playing; volatile int on; volatile u32 last; } ring;     /* dry: since when there is nothing to play. holes: it went on soon after */
 static ring rings[AA_STREAMS];
 static const int channels[AA_STREAMS] = { 2, 1, 1 };
 static const u32 rates[AA_STREAMS] = { 48000, 16000, 16000 };
@@ -24,6 +25,11 @@ static const char *const names[AA_STREAMS] = { "music", "directions", "voice" };
 static lock lk;
 static HANDLE wake;
 static int ready;
+
+/* Kept in hand before a stream starts: so much, or less if no more has come for `quiet`. Through the air it comes in gusts, and a hole is worse than a delay. */
+static const struct { u32 hand, speech_hand, quiet, speech_quiet, most, left; } ways[2] = { { 80, 80, 60, 60, 1500, 300 }, { 600, 200, 700, 250, 2000, 800 } };
+static volatile int way;
+void sound_way(int wireless) { way = wireless != 0; }
 
 void sound_data(int stream, const u8 *p, u32 n)
 {
@@ -38,8 +44,36 @@ void sound_data(int stream, const u8 *p, u32 n)
   SetEvent(wake);
 }
 
+/* ---- the music as AAC: made into samples as it comes, on the thread that reads from the phone ---- */
+static aac *dec;
+static u32 aac_came, aac_frames, aac_broken, aac_useless, aac_ms;
+static void aac_out(void *c, const short *pairs, int frames) { (void)c; aac_frames++; sound_data(AA_MEDIA, (const u8 *)pairs, (u32)frames * 4); }
+static void aac_tell(const char *when) { if (aac_frames) LOG("[sound] AAC%s: %u kB made into %u s of music in %u ms, %u of %u frames broken", when, aac_came >> 10, aac_frames * 64 / 3000, aac_ms, aac_broken, aac_frames); }
+void sound_aac(const u8 *p, u32 n)
+{
+  u32 t = GetTickCount(), before = aac_frames;
+  if (!ready) return;
+  if (!dec) {
+    if (!(dec = ihu_alloc(aac_size()))) { session_plain_sound("no memory for the AAC decoder"); return; }
+    aac_init(dec);
+    LOG("[sound] the AAC decoder is set up, %u ms", GetTickCount() - t);
+  }
+  int bad = aac_push(dec, p, n, aac_out, 0);
+  aac_came += n;
+  if (bad && aac_broken < 5) LOGE("[sound] AAC: %d frame(s) broken: %s", bad, aac_trouble(dec));
+  aac_broken += (u32)bad;
+  if (aac_frames - before > (u32)bad) aac_useless = 0; else if ((aac_useless += n) > 65536) { aac_useless = 0; session_plain_sound("the phone's AAC cannot be read"); }
+  aac_ms += GetTickCount() - t;
+  if (before / 3000 != aac_frames / 3000) aac_tell("");       /* about once a minute */
+}
+
 void sound_stream(int stream, int on)
 {
+  if (stream == AA_MEDIA) {
+    if (!on) aac_tell(" so far");
+    if (on && dec) aac_reset(dec);
+    aac_came = aac_frames = aac_broken = aac_useless = aac_ms = 0;
+  }
   LOG("[sound] %s %s", names[stream], on ? "starts" : "stops");
   rings[stream].on = on;
   SetEvent(wake);
@@ -121,24 +155,26 @@ DWORD sound_device(int type, const char *what)
 /* ---- mixing ---- */
 static int music_level = 256;
 
-/* adds a stream to the mix, brought to the output's rate; a stream starts with 80 ms in hand and again after a gap */
+/* adds a stream to the mix, brought to the output's rate; a stream starts with some in hand, see `ways`, and again after a gap */
 static int add(int s, int *mix, int frames, u32 rate, int level)
 {
   ring *r = &rings[s];
   u32 step = (rates[s] << 16) / rate, have = waiting(s);
   int c = channels[s];
   if (!r->playing) {
-    if (have < rates[s] * 8 / 100 && !(have && GetTickCount() - r->last > 60)) return 0;
-    r->playing = 1; r->pos = 0;
+    int w = way;
+    if (have < rates[s] / 100 * (s == AA_MEDIA ? ways[w].hand : ways[w].speech_hand) / 10 && !(have && GetTickCount() - r->last > (s == AA_MEDIA ? ways[w].quiet : ways[w].speech_quiet))) return 0;
+    if (r->dry && GetTickCount() - r->dry < 3000) { r->holes++; r->hole_ms += GetTickCount() - r->dry; }
+    r->playing = 1; r->pos = 0; r->dry = 0;
   }
-  if (s == AA_MEDIA && have > rates[s] * 15 / 10) {    /* the phone's clock runs faster, or something held us up. Speech is never cut */
-    u32 cut = have - rates[s] * 3 / 10;
+  if (s == AA_MEDIA && have > rates[s] / 1000 * ways[way].most) {    /* the phone's clock runs faster, or something held us up. Speech is never cut */
+    u32 cut = have - rates[s] / 1000 * ways[way].left;
     r->out += cut * (u32)c; have -= cut;
     LOGD("[sound] %s was %u ms behind, brought up", names[s], cut * 1000 / rates[s]);
   }
   for (int i = 0; i < frames; i++) {
     if (have < 2) {
-      r->playing = 0; r->out = r->in;
+      r->playing = 0; r->out = r->in; r->dry = r->on ? GetTickCount() | 1 : 0;
       if (r->on && r->gaps++ < 40) LOGD("[sound] %s: nothing more to play at the moment", names[s]);
       return 1;
     }
@@ -190,7 +226,7 @@ static void wishes(void)
 {
   if (quiet) {                                         /* the session is over */
     quiet = 0; wish_new = 0; music_wanted = 0; returned = 0; told_state = 0;
-    for (int i = 0; i < AA_STREAMS; i++) { rings[i].out = rings[i].in; rings[i].playing = rings[i].on = 0; }
+    for (int i = 0; i < AA_STREAMS; i++) { rings[i].out = rings[i].in; rings[i].playing = rings[i].on = 0; rings[i].dry = 0; }
   }
   if (told_state == AA_FOCUS_GAIN && !sound_ours) { LOG("[sound] another source has the car's sound now"); answer(AA_FOCUS_LOSS, 1); }
   if (returned) { returned = 0; if (music_wanted && sound_ours) { LOG("[sound] the car's sound is ours again"); answer(AA_FOCUS_GAIN, 1); } }
@@ -259,12 +295,13 @@ static int play_on(int music)
     fill(samples[i], tries[k], music);
     header[i].flags &= ~(DWORD)DONE;
     if ((e = w_write(out, &header[i], sizeof header[i]))) { LOGE("[sound] waveOutWrite: %d", e); result = 0; break; }
-    if (++written % 3000 == 0) LOGD("[sound] 30 s played; the output ran dry %u times; waiting: %u, %u, %u frames", short_of, waiting(0), waiting(1), waiting(2));
+    if (++written % 3000 == 0) LOGD("[sound] 30 s played; the output ran dry %u times; holes so far: music %u (%u ms), speech %u (%u ms); waiting: %u, %u, %u frames", short_of, rings[0].holes, rings[0].hole_ms,
+                                       rings[1].holes + rings[2].holes, rings[1].hole_ms + rings[2].hole_ms, waiting(0), waiting(1), waiting(2));
   }
 done:
   if (w_reset) w_reset(out);
   if (w_unprepare) for (int i = 0; i < BUFFERS; i++) w_unprepare(out, &header[i], sizeof header[i]);
-  LOG("[sound] waveOutClose: %d, %u ms were played", w_close(out), written * 10);
+  LOG("[sound] waveOutClose: %d, %u ms were played; holes so far: music %u (%u ms), speech %u (%u ms)", w_close(out), written * 10, rings[0].holes, rings[0].hole_ms, rings[1].holes + rings[2].holes, rings[1].hole_ms + rings[2].hole_ms);
   return result;
 }
 

@@ -183,7 +183,7 @@ class Phone:
         self.message(3, 0x8001, pb((1, 10), (2, 0)))
         self.message(2, 0x8002, pb((1, 84), (1, 85)))
         for ch in (1, 4, 5, 6):
-            self.message(ch, 0x8000, pb((1, 3 if ch == 1 else 1)))
+            if ch != getattr(self, "skips", 0): self.message(ch, 0x8000, pb((1, one(self.services[ch][1], 1, 1))))      # as a phone does: the coding that it was offered
         if 7 in self.services: self.message(7, 0x8000, pb((1, 1)))
         if 11 in self.services: self.message(11, 0x8000, pb((1, 3)))
 
