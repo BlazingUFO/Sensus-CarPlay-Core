@@ -307,21 +307,29 @@ void video_check(void)
 }
 void video_dare(void) { LOG("[video] the user wants the decoder all the same"); hold = 0; }
 
-/* The unit's own filters did not do it: all of it is let go, and after a pause it is tried once more in this session. Then it is
- * said, and left at that: no rounds. Gives what `open` is from now on. */
-static int plane_fails(int *tries)
+/* The unit's own filters did not do it: all of it is let go, and after a pause it is tried again, three times at most. Then it is said, and
+ * left at that: no rounds. A picture that had been there does not count: the unit's renderer may refuse the pictures once the car has had
+ * something else on the screen (seen in a car: the camera, the parking sensors), and then new filters are the cure, however often.
+ * Gives what `open` is from now on. */
+enum { AGAIN = 3, WORKED = 300 };
+static u32 pause;
+static int plane_fails(int *tries, u32 shown)
 {
+  if (shown >= WORKED) *tries = 0;
+  pause = shown >= WORKED ? 500 : 2000;
   LOGE("[video] the unit's filters: %s", graph30_error());
   if (plane) shut(); else graph30_close();
   mark(0);
-  if (!(*tries)++) { LOG("[video] all of it is let go; one more try in a moment"); return -4; }
-  LOGE("[video] the second try failed as well: no picture until the phone is plugged in again");
+  if ((*tries)++ < AGAIN) { LOG("[video] all of it is let go after %u pictures; try %d in %u ms", shown, *tries, pause); return -4; }
+  LOGE("[video] the last try failed as well: no picture until the phone is plugged in again");
   ui_video_bad(3);
   return -5;
 }
 
 static u32 gave_at, given;                                      /* pictures that the 3.0's decoder has given since it was opened */
 static int collect_other(int patient);
+
+void video_mark(void) { marked = 0; mark(1); }         /* the graph's thread: the filters are about to be made anew. The decoder's thread takes the mark off again */
 
 /* ---- the thread that feeds the decoder ---- */
 static DWORD decoder(void *unused)
@@ -350,16 +358,20 @@ static DWORD decoder(void *unused)
     }
     if (open == -2 && !hold) { open = 0; config_n = config_all; ui_video_bad(0); session_video_again(); }
     if (open == -3 && GetTickCount() - opened > 3000) { open = 0; config_n = config_all; session_video_again(); }
-    if (open == -4 && GetTickCount() - opened > 2000) { open = 0; config_n = config_all; session_video_again(); }
+    if (open == -4 && GetTickCount() - opened > pause) { open = 0; config_n = config_all; session_video_again(); }
     if (open > 0 && plane) {
       int s = graph30_state();
+      static unsigned joins;
+      static u32 at_join;
+      if (graph30_joins() != joins) { joins = graph30_joins(); at_join = video_pictures + graph30_shown() - plane_seen; }
+      else if (marked && video_pictures - pictures >= 30 && video_pictures - at_join >= 30 && s == G30_PICTURE && GetTickCount() - opened > 5000) mark(0);
       unsigned n = graph30_shown();
       video_pictures += n - plane_seen; plane_seen = n;
-      if (s == G30_FAILED || s == G30_HUNG) { open = plane_fails(&tries); opened = GetTickCount(); }
+      if (s == G30_FAILED || s == G30_HUNG) { open = plane_fails(&tries, video_pictures - pictures); opened = GetTickCount(); }
       else if (graph30_wants_key()) { LOG("[video] the phone is asked for a whole picture"); session_video_again(); }
       else if (marked && graph30_idle() && GetTickCount() - opened > 5000) mark(0);
     }
-    if (open > 0 && marked && video_pictures - pictures >= 30 && GetTickCount() - opened > 5000) mark(0);
+    if (open > 0 && !plane && marked && video_pictures - pictures >= 30 && GetTickCount() - opened > 5000) mark(0);
     if (open > 0 && !plane && fed >= 10 && video_pictures == pictures && GetTickCount() - opened > 6000) {
       LOGE("[video] %u pictures went in and none has come out", fed);
       open = -1; ui_video_bad(1); shut(); mark(0); session_smaller();
@@ -379,7 +391,7 @@ static DWORD decoder(void *unused)
           open = r > 0 ? 1 : r < 0 ? -3 : -1;
           if (open == -3) { ui_video_bad(1); mark(0); }
           if (open > 0) { ui_video_bad(0); gate = !plane; passed = 0; urged = opened = GetTickCount(); }
-          if (open == -1 && video_plane()) open = plane_fails(&tries);
+          if (open == -1 && video_plane()) open = plane_fails(&tries, 0);
           if (open == -1) { LOGE("[video] there will be no picture in this session"); ui_video_bad(1); shut(); mark(0); session_smaller(); }
         }
       }

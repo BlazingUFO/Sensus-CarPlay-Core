@@ -1749,7 +1749,7 @@ def live_map(part):
             at = [0xFFFFFFFF] * 1020; at[1006] = at[1007] = 0; open(os.path.join(d, "DIMTbT.symb"), "wb").write(struct.pack("<8I", 32, 0x1234, 32, 4080, 4112, 0, 0, 0) + struct.pack("<1020I", *at) + arrow)
         if part == 7:
             p = connect(); check("the phone is asked for 4.3, and to leave its card out", p.asked == 43 and left_out() == [5], (p.asked, left_out()))
-            check("it knows what the gauges and the card cover", room() == [{1: 140, 2: 44, 3: 80, 4: 80}] and dict(unpb(one(p.services[11][1], 4)))[5] == 140, room())
+            check("it knows what the gauges and the card cover", room() == [{1: 140, 2: 72, 3: 80, 4: 80}] and dict(unpb(one(p.services[11][1], 4)))[5] == 140, room())
             begin(); draw(1000); check("without a route: the map alone", colours(Plane.frames[-1][1]) and "shown by us" not in the_log())
             at, white = card(); xs, ys = [x for x, _ in at], [y for _, y in at]
             check("a route: our card between the gauges, and nothing beside it", at and 100 <= min(xs) < 115 and 525 < max(xs) < 540 and 50 <= min(ys) < 60 and 125 <= max(ys) < 134, (min(xs), max(xs), min(ys), max(ys)) if at else at)

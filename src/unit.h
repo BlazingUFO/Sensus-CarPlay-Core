@@ -137,6 +137,7 @@ void *vdp_copy(void *to, const void *from, size_t n);    /* from the video memor
 void vdp_close(void);
 
 /* ---- video.c ---- */
+void video_mark(void);                                 /* the mark on the disk, before the filters of a 3.0 are made anew */
 void video_start(int width, int height, int crop_x, int crop_y, int crop_w, int crop_h);     /* a new stream; once per session */
 void video_push(const u8 *p, u32 n, u32 ts, int config);
 void video_stop(void);
@@ -195,6 +196,7 @@ void map_end(void);                                    /* the app closes */
 /* ---- plane.c: the live map, on the driver display itself. All on map.c's thread but for the first two. ---- */
 typedef struct { const u8 *y, *u, *v; int y_row, uv_row, w, h; } cluster_picture;     /* 4:2:0 in three planes, limited range */
 void row_to_bgra(u32 *to, const u8 *y, const u8 *u, const u8 *v, int n);     /* convert.c */
+u64 row_differs(const u32 *a, const u32 *b, int n);
 void plane_check(void);                                /* at the start, as video_check */
 void plane_dare(void);
 int plane_held(void);                                  /* 1: left alone, as the last run ended while it was starting */

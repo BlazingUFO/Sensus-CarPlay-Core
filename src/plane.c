@@ -48,6 +48,9 @@ static object window[2] __attribute__((aligned(64)));
 static int view_built[2], view_open[2];
 static void *piece[2];
 static u8 *mem[2];
+static u32 *copy[2];                                   /* what is in mem, in memory that is quick to read. 0: there was none left, all is written every time */
+static int filled[2];                                  /* copy says what is there */
+static struct { u32 n, waited, put; } cost;            /* since the last line in the log: pictures, ms before the buffer was free, groups of 16 points written */
 static u32 phys[2], cars[2];                           /* ours, and the car's */
 static volatile int ours;                              /* the display may be reading our memory */
 static volatile int changing;                          /* between the last look at `stop` and the end of the write */
@@ -246,6 +249,8 @@ static void let_go(void)                               /* the car's addresses fi
     if (view_built[i]) f.view_end(window[i].body);
     if (piece[i]) f.release(piece[i]);
     view_open[i] = view_built[i] = 0; piece[i] = 0; mem[i] = 0; phys[i] = 0;
+    if (copy[i]) ihu_free(copy[i]);
+    copy[i] = 0; filled[i] = 0;
   }
   uncovered = 0;
 }
@@ -298,26 +303,42 @@ static int open_it(void)
     if (!whole(&window[i])) return refuse("the memory object is larger than expected", (u32)i, 0);
     if (!view_open[i] || !writable((u8 *)(size_t)at)) return refuse("a buffer is not all there", phys[i], at);
     mem[i] = (u8 *)(size_t)at;
+    copy[i] = ihu_alloc(BYTES); filled[i] = 0;
   }
   if (!apart(phys[0], phys[1]) || !apart(phys[0], a) || !apart(phys[0], b) || !apart(phys[1], a) || !apart(phys[1], b)) return refuse("our memory is not our own", phys[0], phys[1]);
   LOG("[plane] ours are %x and %x", phys[0], phys[1]);
   own_file(w);
   if (!keep(w, phys, sizeof phys)) { DeleteFileW(w); return refuse("no note of it can be kept on the disk", 0, 0); }
-  frames = taken = slowest = 0; next = 0; last_at = GetTickCount() - REST;
+  frames = taken = slowest = 0; next = 0; last_at = GetTickCount() - REST; memset(&cost, 0, sizeof cost);
   return 1;
 }
 
-/* ---- the picture ---- */
-static void paint(u8 *to, const cluster_picture *p, int turn)      /* the W x H in the middle, point for point; turn: our card over it */
+/* ---- the picture ----
+ * The display's memory is slow to write, and most of a map is one colour: only the groups of 16 points that are not in this buffer yet are
+ * written. A few rows are written in any case, others each time, so that nothing wrong could stay. */
+enum { GROUPS = W / 16, ANYWAY = 32 };
+static void paint(int k, const cluster_picture *p, int turn)       /* the W x H in the middle, point for point; turn: our card over it */
 {
   static u32 line[W] __attribute__((aligned(64)));     /* the memory is slow to write in small pieces */
   int left = ((p->w - W) / 2) & ~1, top = ((p->h - H) / 2) & ~1;
+  u8 *to = mem[k];
+  u32 *was = copy[k];
   for (int r = 0; r < H; r++, to += W * 4) {
     int c = (top + r) / 2 * p->uv_row + left / 2;
     row_to_bgra(line, p->y + (top + r) * p->y_row + left, p->u + c, p->v + c, W);
     if (turn) strip_row(r, line, 0, W);
-    copy_fast(to, line, sizeof line);
+    u64 other = !was || !filled[k] || (r + frames / 2) % ANYWAY == 0 ? ~0ull : row_differs(was, line, W);
+    for (int g = 0; g < GROUPS; g++) {
+      int from = g;
+      while (g < GROUPS && other >> g & 1) g++;
+      if (g == from) continue;
+      copy_fast(to + from * 64, line + from * 16, (size_t)(g - from) * 64);
+      if (was) copy_fast(was + from * 16, line + from * 16, (size_t)(g - from) * 64);
+      cost.put += (u32)(g - from);
+    }
+    if (was) was += W;
   }
+  filled[k] = was != 0;
 }
 
 static int give_up(const char *why, u32 a, u32 b)
@@ -338,8 +359,9 @@ int plane_draw(const cluster_picture *p, int turn)     /* 0: it does not work, n
     if (state < 0) { mark(0); LOGE("[plane] no live map: the still one instead"); return 0; }
     t = GetTickCount();
   }
-  if (frames && t - last_at < REST) Sleep(REST - (t - last_at));      /* the other buffer may be on the display still */
-  paint(mem[next], p, turn);
+  if (frames && t - last_at < REST) { cost.waited += REST - (t - last_at); Sleep(REST - (t - last_at)); }      /* the other buffer may be on the display still */
+  paint(next, p, turn);
+  cost.n++;
   /* only now, so that next to nothing can happen between this look and the change */
   if (!read_register(FIRST, &a) || !read_register(SECOND, &b) || !read_register(ORDER, &order)) return give_up("the display's driver does not answer", GetLastError(), 0);
   if (ours && !(is_ours(a) && is_ours(b))) {           /* the unit has set up its display anew, or another program does what we do */
@@ -369,7 +391,10 @@ int plane_draw(const cluster_picture *p, int turn)     /* 0: it does not work, n
   if (t > slowest) slowest = t;
   if (!frames++) LOG("[plane] the first frame is given, after %u ms", t);
   if (frames == 30) mark(0);
-  if (frames % 900 == 30) LOG("[plane] %u frames, taken back %u times, the slowest took %u ms", frames, taken, slowest);
+  if (frames % 900 == 30) {
+    LOG("[plane] %u frames, taken back %u times, the slowest took %u ms; %u of 100 points written, %u ms waited for each", frames, taken, slowest, cost.put / (cost.n * (GROUPS * H / 100)), cost.waited / cost.n);
+    memset(&cost, 0, sizeof cost);
+  }
   return 1;
 }
 
