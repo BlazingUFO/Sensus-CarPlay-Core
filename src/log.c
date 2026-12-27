@@ -76,23 +76,37 @@ void log_flush(void)
 static void to_disk(void)
 {
   static char piece[16384];
+  int wrote_any = 0, has_upto = 0;
+  u32 last_upto = 0, drained = 0;
   for (;;) {
-    u32 n, l, upto;
+    u32 n = 0, l, upto;
     lock_in(&lk);
-    n = put_at - got_at;
-    if (n > sizeof piece) n = sizeof piece;
-    for (u32 i = 0; i < n; i++) piece[i] = mem[(got_at + i) % ROOM];
-    while (n && piece[n - 1] != '\n') n--;              /* whole lines: the shared log may go on in a new file after any piece */
-    got_at += n; upto = got_at;
+    if (drained < ROOM) {
+      n = put_at - got_at;
+      if (n > sizeof piece) n = sizeof piece;
+      for (u32 i = 0; i < n; i++) piece[i] = mem[(got_at + i) % ROOM];
+      while (n && piece[n - 1] != '\n') n--;              /* whole lines: the shared log may go on in a new file after any piece */
+      got_at += n;
+    }
+    upto = got_at;
     l = lost; lost = 0;
     lock_out(&lk);
     DWORD put;
-    if (l) { char t[80]; int k = fmt(t, sizeof t, "ERROR [log] %u lines lost here: too many at once\r\n", l); WriteFile(out, t, (DWORD)k, &put, 0); applog_write(t, (unsigned)k); }
-    if (!n) return;
+    if (l) {
+      char t[80];
+      int k = fmt(t, sizeof t, "ERROR [log] %u lines lost here: too many at once\r\n", l);
+      if (out != INVALID_HANDLE_VALUE) { WriteFile(out, t, (DWORD)k, &put, 0); wrote_any = 1; }
+      applog_write(t, (unsigned)k);
+    }
+    if (!n) {
+      if (wrote_any && out != INVALID_HANDLE_VALUE) FlushFileBuffers(out);
+      if (has_upto) { __sync_synchronize(); on_disk = last_upto; }
+      return;
+    }
     applog_write(piece, n);
-    if (out != INVALID_HANDLE_VALUE) { WriteFile(out, piece, n, &put, 0); FlushFileBuffers(out); }
-    written += n;
-    on_disk = upto;
+    if (out != INVALID_HANDLE_VALUE) { WriteFile(out, piece, n, &put, 0); wrote_any = 1; }
+    written += n; drained += n;
+    last_upto = upto; has_upto = 1;
   }
 }
 

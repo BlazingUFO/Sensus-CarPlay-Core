@@ -206,10 +206,12 @@ int vdp_next(const u8 **y, const u8 **uv, u32 *row)
 void *vdp_copy(void *to, const void *from, size_t n)
 {
   static u8 line[ROW + 128] __attribute__((aligned(64)));
-  u32 off = (u32)from & 63, k = (off + n + 63) / 64;
+  u32 off = (u32)from & 63;
+  if (!n) return to;
+  if (n > ROW + 64 - off) return 0;
+  u32 k = (off + (u32)n + 63) / 64;
   const u8 *s = (const u8 *)from - off;
   u8 *d = line;
-  if (off + n > ROW + 64) return 0;
   __asm__ volatile("1: vldmia %0!, {d0-d7}\n subs %2, %2, #1\n vstmia %1!, {d0-d7}\n bne 1b" : "+r"(s), "+r"(d), "+r"(k) : : "d0", "d1", "d2", "d3", "d4", "d5", "d6", "d7", "cc", "memory");
   return copy_fast(to, line + off, n);
 }
