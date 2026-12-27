@@ -20,6 +20,7 @@ enum { S_DATA = 0, S_CONFIG_DATA = 1, S_SETUP = 0x8000, S_START, S_STOP, S_CONFI
 enum { I_REPORT = 0x8001, I_BIND, I_BOUND };
 enum { X_ASK = 0x8001, X_ANSWER, X_BATCH };            /* sensors */
 enum { SENSOR_NIGHT = 10, SENSOR_DRIVING = 13 };
+enum { PLAIN = 1, AAC_ADTS = 4 };                      /* codings of sound */
 
 static const char *message_name(int ch, int control, int id)
 {
@@ -62,6 +63,8 @@ struct aa {
   int below, below_told, layout_trouble;               /* aa_layout */
   u32 layout_at;
   char lanes[64];                                      /* as last told */
+  int exit;                                            /* the same: of the roundabout ahead, 0: none */
+  u32 input_ms; u64 input_now, input_us;               /* the time of touches and keys, see input_time */
   int video_focus, video_started, mic_open, mic_unacked, mic_window, mic_acked;
   int driving, night, want_driving, want_night;
   int focus_wanted; u32 focus_at;
@@ -306,11 +309,11 @@ static void send_services(aa *s)
   for (int i = 0; i < 2; i++) { pb_init(&v, b2, sizeof b2); pb_int(&v, 1, sensors[i]); pb_sub(&w, 1, &v); }
   add_service(&all, CH_SENSOR, 2, &w);
 
-  /* the three sounds */
+  /* the three sounds. A service names one coding only */
   static const struct { int ch, type, rate, channels; } sounds[] = { { CH_MEDIA, 3, 48000, 2 }, { CH_GUIDANCE, 1, 16000, 1 }, { CH_SPEECH, 2, 16000, 1 } };
   for (int i = 0; i < 3; i++) {
     pb_init(&w, b, sizeof b);
-    pb_int(&w, 1, 1); pb_int(&w, 2, sounds[i].type);
+    pb_int(&w, 1, c->aac && sounds[i].ch == CH_MEDIA ? AAC_ADTS : PLAIN); pb_int(&w, 2, sounds[i].type);
     audio_format(&w, 3, sounds[i].rate, sounds[i].channels);
     pb_int(&w, 5, 1);
     add_service(&all, sounds[i].ch, 3, &w);
@@ -524,14 +527,17 @@ static void on_stream(aa *s, int ch, int id, const u8 *p, u32 n)
     } else if (ch == CH_MAP) s->host.map(s->host.ctx, p, n, id == S_CONFIG_DATA);
     else if (stream >= 0 && stream < AA_STREAMS) {
       s->n.audio_bytes[stream] += n;
-      if (id == S_DATA) { s->host.audio(s->host.ctx, stream, p, n); ack(s, ch, 1); }
+      if (ch == CH_MEDIA && s->n.music_kind == AAC_ADTS) { if (id == S_DATA) s->host.aac(s->host.ctx, p, n); }      /* its settings are in every frame's header */
+      else if (id == S_DATA) s->host.audio(s->host.ctx, stream, p, n);
+      ack(s, ch, 1);
     }
     return;
   }
   case S_SETUP:
+    if (ch == CH_MEDIA) s->n.music_kind = (u32)pb_get(p, n, 1, PLAIN);
     say(s, AA_INFO, "[aa] %s: setup, kind %d", channel_name[ch], (int)pb_get(p, n, 1, 0));
     pb_int(&w, 1, 2);                                  /* ready */
-    pb_int(&w, 2, ch == CH_VIDEO ? s->conf.unacked : ch == CH_MIC ? 1 : ch == CH_MAP ? s->conf.map_ahead > 1 ? s->conf.map_ahead : 1 : 4);
+    pb_int(&w, 2, ch == CH_VIDEO ? s->conf.unacked : ch == CH_MIC ? 1 : ch == CH_MAP ? s->conf.map_ahead > 1 ? s->conf.map_ahead : 1 : s->conf.sound_ahead > 0 ? s->conf.sound_ahead : 4);
     pb_int(&w, 3, 0);
     send_pb(s, ch, S_CONFIG, &w);
     if (ch == CH_VIDEO) { s->video_started = 0; s->below_told = 0; send_video_focus(s, 0); }
@@ -618,8 +624,16 @@ static const u8 sign_of[51] = {
   0, 0, AA_SIGN_ROUND_LEFT, AA_SIGN_ROUND_LEFT, AA_SIGN_ROUND_RIGHT, AA_SIGN_ROUND_RIGHT, AA_SIGN_STRAIGHT, AA_SIGN_FERRY, AA_SIGN_FERRY, AA_SIGN_THERE,
   AA_SIGN_THERE, AA_SIGN_THERE, AA_SIGN_THERE, AA_SIGN_ROUND_LEFT, AA_SIGN_ROUND_LEFT, AA_SIGN_ROUND_RIGHT, AA_SIGN_ROUND_RIGHT, AA_SIGN_FERRY, AA_SIGN_FERRY, AA_SIGN_FERRY, AA_SIGN_FERRY };
 
-static int old_sign(int what, int right)               /* the older messages have the kind and the side apart */
+/* Which way round, when the phone does not say: as the traffic goes. Driving on the left, a roundabout is entered to the left. */
+static int round_sign(const aa *s) { return s->conf.right_hand_drive ? AA_SIGN_ROUND_LEFT : AA_SIGN_ROUND_RIGHT; }
+static int is_round(int what) { return (what >= 30 && what <= 35) || (what >= 43 && what <= 46); }
+static int new_sign(const aa *s, int what) { return what == 30 || what == 31 ? round_sign(s) : what > 0 && what < 51 ? sign_of[what] : AA_SIGN_NONE; }
+
+static int old_sign(const aa *s, int what, int side)   /* the older messages have the kind and the side apart, 1 left, 2 right. Without a side: no arrow, rather than a wrong one */
 {
+  int right = side == 2, known = side == 1 || right;
+  if (what >= 11 && what <= 13) return known ? AA_SIGN_ROUND_LEFT + right : round_sign(s);
+  if (!known && what >= 3 && what <= 9) return AA_SIGN_NONE;
   switch (what) {
   case 1: case 2: case 14: return AA_SIGN_STRAIGHT;
   case 3: return AA_SIGN_SLIGHT_LEFT + right;
@@ -628,7 +642,6 @@ static int old_sign(int what, int right)               /* the older messages hav
   case 6: return AA_SIGN_U_LEFT + right;
   case 9: return AA_SIGN_FORK_LEFT + right;
   case 10: return AA_SIGN_MERGE;
-  case 11: case 12: case 13: return AA_SIGN_ROUND_LEFT + right;
   case 16: case 17: return AA_SIGN_FERRY;
   case 19: return AA_SIGN_THERE;
   }
@@ -673,37 +686,53 @@ static void lanes(aa *s, const u8 *step, u32 n)        /* see AA_EV_LANES. Twelv
   event(s, AA_EV_LANES, count, 0, t);
 }
 
+static void meters(char *d, int cap, int m)            /* negative: just past it */
+{
+  if (m < 0) m = 0;
+  if (m >= 1000) fmt(d, cap, "%d.%d km", m / 1000, m % 1000 / 100); else fmt(d, cap, "%d m", m);
+}
+
+static void leave_at(aa *s, int round, int number, int angle)     /* see AA_EV_EXIT */
+{
+  if (!round || number < 1 || number > 30) number = 0;
+  if (number == s->exit) return;
+  s->exit = number;
+  if (number) say(s, AA_DETAIL, "[aa] a roundabout: exit %d, angle %d", number, angle);      /* what the angle is counted from is not known: it is only written down */
+  event(s, AA_EV_EXIT, number, angle, 0);
+}
+
 static void on_navigation(aa *s, int id, const u8 *p, u32 n)
 {
   char t[160] = "", d[60] = "";
   pbr r, q, x;
-  if (id == 0x8003) { int state = (int)pb_get(p, n, 1, 0); if (state != 1 && state != 3) { s->lanes[0] = 0; event(s, AA_EV_TURN, 0, 0, ""); } }     /* 1 it guides, 3 it looks for another way */
+  if (id == 0x8003) { int state = (int)pb_get(p, n, 1, 0); if (state != 1 && state != 3) { s->lanes[0] = 0; s->exit = 0; event(s, AA_EV_TURN, 0, 0, ""); } }     /* 1 it guides, 3 it looks for another way */
   else if (id == 0x8004) {
-    int side = 0, what = 0;
+    int side = 0, what = 0, number = 0, angle = 0;
     pb_read(&r, p, n);
     while (pb_next(&r)) if (r.field == 1 && r.type == 2) copy_text(t, sizeof t, &r); else if (r.field == 2) side = (int)r.v; else if (r.field == 3) what = (int)r.v;
-    event(s, AA_EV_TURN, old_sign(what, side == 2), 1, t);
+      else if (r.field == 5) number = (int)r.v; else if (r.field == 6) angle = (int)r.v;
+    leave_at(s, what >= 11 && what <= 13, number, angle);
+    event(s, AA_EV_TURN, old_sign(s, what, side), 1, t);
   } else if (id == 0x8005) {
-    u32 m = (u32)pb_get(p, n, 1, 0), shown = (u32)pb_get(p, n, 3, 0);
-    int unit = (int)pb_get(p, n, 4, 0);
-    if (shown && unit > 0 && unit < 8) {               /* as the phone shows it, in its own unit, in thousandths */
-      if (unit == 3 || unit == 5 || ((unit == 2 || unit == 4) && shown < 10000 && shown % 1000 >= 100)) fmt(d, sizeof d, "%u.%u %s", shown / 1000, shown % 1000 / 100, unit_name(unit));
-      else fmt(d, sizeof d, "%u %s", shown / 1000, unit_name(unit));
-    } else if (m >= 1000) fmt(d, sizeof d, "%u.%u km", m / 1000, m % 1000 / 100);
-    else fmt(d, sizeof d, "%u m", m);
+    int m = (int)pb_get(p, n, 1, 0), shown = (int)pb_get(p, n, 3, 0), unit = (int)pb_get(p, n, 4, 0);
+    if (shown > 0 && unit > 0 && unit < 8) {               /* as the phone shows it, in its own unit, in thousandths */
+      if (unit == 3 || unit == 5 || ((unit == 2 || unit == 4) && shown < 10000 && shown % 1000 >= 100)) fmt(d, sizeof d, "%d.%d %s", shown / 1000, shown % 1000 / 100, unit_name(unit));
+      else fmt(d, sizeof d, "%d %s", shown / 1000, unit_name(unit));
+    } else meters(d, sizeof d, m);
     event(s, AA_EV_DISTANCE, 0, 0, d);
   } else if (id == 0x8006) {                           /* the steps ahead: the first is the next */
     if (!inner(p, n, 1, &r)) return;
-    int what = inner(r.data, r.len, 1, &q) ? (int)pb_get(q.data, q.len, 1, 0) : 0;
+    int there = inner(r.data, r.len, 1, &q), what = there ? (int)pb_get(q.data, q.len, 1, 0) : 0;
+    leave_at(s, is_round(what), there ? (int)pb_get(q.data, q.len, 2, 0) : 0, there ? (int)pb_get(q.data, q.len, 3, 0) : 0);
     if (inner(r.data, r.len, 2, &q) && inner(q.data, q.len, 1, &x)) copy_text(t, sizeof t, &x);
     if (!t[0] && inner(r.data, r.len, 4, &q) && inner(q.data, q.len, 1, &x)) copy_text(t, sizeof t, &x);
-    event(s, AA_EV_TURN, what > 0 && what < 51 ? sign_of[what] : 0, 1, t);
+    event(s, AA_EV_TURN, new_sign(s, what), 1, t);
     lanes(s, r.data, r.len);
   } else if (id == 0x8007) {
     if (!inner(p, n, 1, &r) || !inner(r.data, r.len, 1, &q)) return;
     int unit = (int)pb_get(q.data, q.len, 3, 0);
     if (inner(q.data, q.len, 2, &x)) { copy_text(t, 40, &x); fmt(d, sizeof d, "%s%s%s", t, unit_name(unit)[0] ? " " : "", unit_name(unit)); }
-    else fmt(d, sizeof d, "%u m", (u32)pb_get(q.data, q.len, 1, 0));
+    else meters(d, sizeof d, (int)pb_get(q.data, q.len, 1, 0));
     event(s, AA_EV_DISTANCE, 0, 0, d);
   }
 }
@@ -851,10 +880,11 @@ void aa_start(aa *s, const aa_config *c)
   s->kinds = 0;
   s->map_on = 1; s->map_set = 0; s->map_told = -1;
   s->below = s->below_told = 0; s->layout_at = 0;
-  s->video_started = -1; s->mic_open = 0; s->want_driving = s->want_night = 0; s->focus_wanted = 0; s->mic_window = 2; s->lanes[0] = 0;
+  s->video_started = -1; s->mic_open = 0; s->want_driving = s->want_night = 0; s->focus_wanted = 0; s->mic_window = 2; s->lanes[0] = 0; s->exit = 0;
   for (int i = 0; i < CHANNELS; i++) { s->ch[i].n = 0; s->ch[i].open = s->ch[i].busy = 0; s->session[i] = 0; s->told[i] = 0; }
   memset(&s->n, 0, sizeof s->n); memset(&s->before, 0, sizeof s->before);
-  s->started = s->heard = s->summed = s->stage_at = now;
+  s->started = s->heard = s->summed = s->stage_at = s->input_ms = now;
+  s->input_now = now; s->input_us = 0;
   say(s, AA_INFO, "[aa] a new session: picture %dx%d at %d, margins %d,%d, %d dpi, touch %dx%d, %d ahead, microphone %d, bluetooth %s", c->width, c->height, c->fps, c->margin_w,
       c->margin_h, c->dpi, c->touch_w, c->touch_h, c->unacked, c->mic, c->bluetooth[0] ? "offered" : "not offered");
   s->stage = AA_IDLE;
@@ -916,6 +946,18 @@ void aa_tick(aa *s)
   }
 }
 
+/* The time of a touch or a key, in microseconds. No two have the same and none is earlier than the last: to Android a movement without time has no speed,
+ * and several come within one tick of the unit's clock. That clock begins anew after 49 days; this one goes on. */
+static u64 input_time(aa *s)
+{
+  u32 now = s->host.ms(s->host.ctx);
+  s->input_now += now - s->input_ms;
+  s->input_ms = now;
+  u64 us = s->input_now * 1000;
+  s->input_us = us > s->input_us ? us : s->input_us + 1000;
+  return s->input_us;
+}
+
 void aa_touch(aa *s, int action, int index, const aa_point *p, int n)
 {
   u8 b[400], t[300], one[24]; pbw w, v, q;
@@ -929,7 +971,7 @@ void aa_touch(aa *s, int action, int index, const aa_point *p, int n)
   }
   pb_int(&v, 2, index); pb_int(&v, 3, action);
   pb_init(&w, b, sizeof b);
-  pb_u64(&w, 1, (u64)s->host.ms(s->host.ctx) * 1000);
+  pb_u64(&w, 1, input_time(s));
   pb_sub(&w, 3, &v);
   send_pb(s, CH_INPUT, I_REPORT, &w);
   if (action != AA_MOVE && s->n.touches++ < 40) say(s, AA_DETAIL, "[aa] > touch %s %d of %d at %d,%d", action == AA_DOWN || action == AA_DOWN_MORE ? "down" : "up", index, n, p[index < n ? index : 0].x, p[index < n ? index : 0].y);
@@ -943,7 +985,7 @@ static int key(aa *s, int code, int down, int held)
   pb_int(&q, 1, code); pb_int(&q, 2, down); pb_int(&q, 3, 0); pb_int(&q, 4, held);
   pb_init(&v, t, sizeof t); pb_sub(&v, 1, &q);
   pb_init(&w, b, sizeof b);
-  pb_u64(&w, 1, (u64)s->host.ms(s->host.ctx) * 1000);
+  pb_u64(&w, 1, input_time(s));
   pb_sub(&w, 4, &v);
   send_pb(s, CH_INPUT, I_REPORT, &w);
   say(s, AA_DETAIL, "[aa] > key %d %s", code, held ? "held" : down ? "down" : "up");

@@ -25,9 +25,11 @@ enum aa_event {
   AA_EV_SONG,                                          /* a: 0 the title, 1 who plays it, 2 the album, text */
   AA_EV_PLAYING,                                       /* a: 1 it plays, 0 it does not */
   AA_EV_MAP,                                           /* a: 1 the small map starts, 0 it stops */
-  AA_EV_LANES                                          /* text: the lanes before the next turn, from the left, a space between them. Of a lane each arrow, 1 to 9 (LaneShape:
+  AA_EV_LANES,                                         /* text: the lanes before the next turn, from the left, a space between them. Of a lane each arrow, 1 to 9 (LaneShape:
                                                           straight, then left and right of slight, normal, sharp, U-turn; 0 unknown), and 'A' + this if it is one to take: "4 B1 B".
                                                           "": none. Only when it changes; an AA_EV_TURN with b 0 ends them too. */
+  AA_EV_EXIT                                           /* a: the next turn is a roundabout that is left at this exit, 0: it is not, or the phone does not say. Before its AA_EV_TURN,
+                                                          and only when it changes; an AA_EV_TURN with b 0 ends it too */
 };
 enum aa_sign { AA_SIGN_NONE, AA_SIGN_STRAIGHT, AA_SIGN_LEFT, AA_SIGN_RIGHT, AA_SIGN_SLIGHT_LEFT, AA_SIGN_SLIGHT_RIGHT, AA_SIGN_SHARP_LEFT, AA_SIGN_SHARP_RIGHT,
                AA_SIGN_U_LEFT, AA_SIGN_U_RIGHT, AA_SIGN_FORK_LEFT, AA_SIGN_FORK_RIGHT, AA_SIGN_MERGE, AA_SIGN_ROUND_LEFT, AA_SIGN_ROUND_RIGHT, AA_SIGN_FERRY,
@@ -43,6 +45,7 @@ typedef struct {
   u32 (*ms)(void *ctx);
   void (*cover)(void *ctx, const u8 *p, u32 n);        /* the song's picture as a file, PNG or JPEG; n 0: it has none. After AA_EV_SONG. */
   void (*map)(void *ctx, const u8 *p, u32 n, int config);               /* as video, of the small map; aa_map_done follows */
+  void (*aac)(void *ctx, const u8 *p, u32 n);          /* the music, in place of `audio`, when the phone has chosen to send it as AAC: a piece of a stream of ADTS frames */
 } aa_host;
 
 typedef struct {
@@ -61,6 +64,8 @@ typedef struct {
   int map_ahead;                                        /* so many of its pictures may be on their way unanswered; 0: one */
   int map_edge_x, map_edge_top, map_edge_y;            /* what is covered on it at each side, above and below: the map goes there, signs and text do not */
   int silence;                                         /* ms without a word from the phone, nor an answer to a ping, until it is given up */
+  int aac;                                             /* 1: the music is asked for as AAC with ADTS headers, a third of the size; 0: as plain samples */
+  int sound_ahead;                                     /* pieces of sound the phone may send ahead; 0: 4 */
   char bluetooth[20];                                  /* the car's address, "" to leave calls to the car's own Bluetooth */
   int protocol;                                        /* 1 to 7: version 1.x is asked for; from 10 on both numbers, 43 is 4.3. From there on the phone leaves its card with the next turn out of the map */
   char name[40], version[24];
@@ -103,7 +108,7 @@ void aa_audio_focus(aa *s, int state, int by_itself);  /* AA_FOCUS_..., by_itsel
 void aa_driving(aa *s, int bits);
 void aa_night(aa *s, int night);
 void aa_mic(aa *s, const short *pcm, int samples);
-typedef struct { u32 in_bytes, out_bytes, in_frames, video_frames, video_bytes, audio_bytes[AA_STREAMS], mic_bytes, mic_left_out, touches, ping_ms, queued, foreign; } aa_counts;      /* foreign: signs, before TLS is up, that another program reads or writes as well */
+typedef struct { u32 in_bytes, out_bytes, in_frames, video_frames, video_bytes, audio_bytes[AA_STREAMS], mic_bytes, mic_left_out, touches, ping_ms, queued, foreign, music_kind; } aa_counts;      /* music_kind: what the phone has set the music up as, 1 plain, 4 AAC, 0 not yet; foreign: signs, before TLS is up, that another program reads or writes as well */
 void aa_get_counts(const aa *s, aa_counts *c);
 #ifdef __cplusplus
 }

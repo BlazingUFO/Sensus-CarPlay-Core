@@ -36,7 +36,7 @@ def build():
     dll = os.path.join(OUT, "core.dll")
     rsp = os.path.join(OUT, "link.rsp")
     open(rsp, "w").write("\n".join('"%s"' % o.replace("\\", "/") for o in objs))
-    names = "aa_new aa_identity aa_start aa_feed aa_next_out aa_tick aa_bye aa_drop aa_stage_of aa_touch aa_key aa_voice aa_map aa_map_again aa_map_done aa_video_focus aa_video_done aa_audio_focus aa_driving aa_night aa_mic id_make pb_text"
+    names = "aa_new aa_identity aa_start aa_feed aa_next_out aa_tick aa_bye aa_drop aa_stage_of aa_touch aa_key aa_voice aa_map aa_map_again aa_map_done aa_video_focus aa_video_done aa_audio_focus aa_driving aa_night aa_mic id_make pb_text aac_size aac_init aac_reset aac_push aac_trouble"
     d = os.path.join(OUT, "core.def")
     open(d, "w").write("EXPORTS\n" + "\n".join(names.split()) + "\n")
     subprocess.check_call(zig + ["cc", "-shared", "-o", dll, "@" + rsp] + ([d] if os.name == "nt" else []))
@@ -50,11 +50,11 @@ class Host(C.Structure):
     COVER = C.CFUNCTYPE(None, C.c_void_p, C.POINTER(C.c_ubyte), C.c_uint32)
     MAP = C.CFUNCTYPE(None, C.c_void_p, C.POINTER(C.c_ubyte), C.c_uint32, C.c_int)
     WAKE, MS = C.CFUNCTYPE(None, C.c_void_p), C.CFUNCTYPE(C.c_uint32, C.c_void_p)
-    _fields_ = [("ctx", C.c_void_p), ("log", LOG), ("event", EVENT), ("video", VIDEO), ("audio", AUDIO), ("wake", WAKE), ("ms", MS), ("cover", COVER), ("map", MAP)]
+    _fields_ = [("ctx", C.c_void_p), ("log", LOG), ("event", EVENT), ("video", VIDEO), ("audio", AUDIO), ("wake", WAKE), ("ms", MS), ("cover", COVER), ("map", MAP), ("aac", COVER)]
 
 
 class Config(C.Structure):
-    _fields_ = [(n, C.c_int) for n in "width height fps margin_w margin_h dpi touch_w touch_h unacked rhd mic hide_clock map_dpi map_w map_beside map_ahead map_edge_x map_edge_top map_edge_y silence".split()] + \
+    _fields_ = [(n, C.c_int) for n in "width height fps margin_w margin_h dpi touch_w touch_h unacked rhd mic hide_clock map_dpi map_w map_beside map_ahead map_edge_x map_edge_top map_edge_y silence aac sound_ahead".split()] + \
                [("bluetooth", C.c_char * 20), ("protocol", C.c_int), ("name", C.c_char * 40), ("version", C.c_char * 24), ("seed", C.c_ubyte * 32)]
 
 
@@ -80,7 +80,7 @@ class Unit:
                   "aa_video_done", "aa_audio_focus", "aa_driving", "aa_night", "aa_mic"):
             getattr(L, n).argtypes = None
         self.now, self.lines, self.events, self.video, self.audio, self.covers = 5000, [], [], [], {0: b"", 1: b"", 2: b""}, []
-        self.maps = []
+        self.maps, self.aac = [], b""
 
         def log(_, level, t):
             self.lines.append(t.decode("latin-1"))
@@ -89,7 +89,7 @@ class Unit:
                          Host.VIDEO(lambda _, p, n, ts, c: self.video.append((C.string_at(p, n), ts, c))),
                          Host.AUDIO(lambda _, s, p, n: self.audio.__setitem__(s, self.audio[s] + C.string_at(p, n))), Host.WAKE(lambda _: None), Host.MS(lambda _: self.now),
                          Host.COVER(lambda _, p, n: self.covers.append(C.string_at(p, n) if n else b"")),
-                         Host.MAP(lambda _, p, n, c: self.maps.append((C.string_at(p, n), c))))
+                         Host.MAP(lambda _, p, n, c: self.maps.append((C.string_at(p, n), c))), Host.COVER(lambda _, p, n: setattr(self, "aac", self.aac + C.string_at(p, n))))
         self.s = C.c_void_p(L.aa_new(C.byref(self.host), ALLOC, FREE))
         self.outbuf = C.create_string_buffer(0x4000)
 
@@ -238,10 +238,12 @@ def main():
     check("sound between the parts of a picture mixes nothing up", u.video[-1][0] == m[10:] and u.audio[0] == b"\1\2\3\4" * 500 and p.last(4, 0x8004) == [(1, 3), (2, 1)])
 
     # ---- the rest ----
-    pts = (Point * 2)(Point(0, 10, 20), Point(1, 700, -5))
+    pts = (Point * 2)(Point(0, 10, 20), Point(1, 700, -5)); times = lambda: [one(m, 1) for c, _, i, m in p.got if (c, i) == (2, 0x8001)]
     u.touch(0, 0, pts, 1); u.touch(5, 1, pts, 2); u.key(87, 1); u.key(87, 0); talk(u, p)
     check("touches, kept inside the area", p.touches == [(0, 0, [(10, 20, 0)]), (5, 1, [(10, 20, 0), (627, 0, 1)])], p.touches)
     check("keys", p.keys == [(87, 1), (87, 0)], p.keys)
+    check("no two at the same time, although they came at once", len(times()) == 4 and all(b - a >= 1000 for a, b in zip(times(), times()[1:])) and times()[0] // 1000 == u.now, (times(), u.now))
+    was = u.now; before = len(times()); u.now += 400; u.touch(1, 0, pts, 1); talk(u, p); p.touches.clear(); check("and then the clock's own again", times()[-1] == u.now * 1000, (times()[-1], u.now))
     check("the voice button held: a long press of the search key", (u.voice(), talk(u, p), p.holds, len(p.keys)) == (1, None, [(84, 1)], 2), (p.holds, p.keys))
     p.message(0, 17, pb((1, 1))); talk(u, p); check("not while the phone listens already", (u.voice(), talk(u, p), len(p.holds)) == (-1, None, 1), p.holds)
     p.message(0, 17, pb((1, 2))); talk(u, p); check("but again after that", (u.voice(), talk(u, p), len(p.holds)) == (1, None, 2), p.holds)
@@ -290,6 +292,16 @@ def main():
     check("the lanes of the next turn, told once, and their end", [e for e in ev() if e[0] == LANES] == [(LANES, 3, 0, "4 1F F"), (LANES, 0, 0, "")], ev())
     u.events.clear(); ahead(*[lane(*[(9, 1)] * 9)] * 40); ahead(lane((77, 1)), (3, b""), (3, b"\xff\xff")); talk(u, p)
     check("more than there is room for, and nonsense", [e[1:] for e in ev() if e[0] == LANES] == [(12, 0, " ".join(["JJJJ"] * 12)), (3, 0, "A 0 0")], ev())
+    EXIT = 13; neg = lambda v: v & (1 << 64) - 1
+    u.events.clear(); p.message(9, 0x8004, pb((1, "Ring Road"), (2, 0), (3, 4))); p.message(9, 0x8004, pb((1, "Ring Road"), (3, 9))); p.message(9, 0x8004, pb((1, "Ring Road"), (2, 7), (3, 6))); p.message(9, 0x8004, pb((1, "Ring Road"), (2, 0), (3, 1))); talk(u, p)
+    check("a turn without a side has no arrow; straight on has", [e[1] for e in ev()] == [0, 0, 0, 1], ev())
+    u.events.clear(); p.message(9, 0x8004, pb((1, "Ring Road"), (2, 0), (3, 13), (5, 3), (6, 270))); p.message(9, 0x8004, pb((1, "Ring Road"), (2, 1), (3, 13), (5, 3))); talk(u, p)
+    check("a roundabout without a side goes round as the traffic does, and its exit is told once", ev() == [(EXIT, 3, 270, ""), (TURN, 14, 1, "Ring Road"), (TURN, 13, 1, "Ring Road")], ev())
+    kind = lambda k, *more: p.message(9, 0x8006, pb((1, pb((1, pb((1, k), *more)), (2, pb((1, "Ring Road")))))))
+    u.events.clear(); kind(35, (2, 2), (3, 180)); kind(30, (2, 2)); kind(8, (2, 2)); kind(34, (2, 0)); kind(34, (2, neg(-1))); talk(u, p)
+    check("and the new way: only a roundabout has an exit", [e for e in ev() if e[0] != LANES] == [(EXIT, 2, 180, ""), (TURN, 14, 1, "Ring Road"), (TURN, 14, 1, "Ring Road"), (EXIT, 0, 0, ""), (TURN, 3, 1, "Ring Road"), (TURN, 14, 1, "Ring Road"), (TURN, 14, 1, "Ring Road")], ev())
+    u.events.clear(); p.message(9, 0x8005, pb((1, neg(-7)))); p.message(9, 0x8005, pb((1, neg(-7)), (3, neg(-5000)), (4, 1))); [p.message(9, 0x8007, pb((1, pb((1, pb((1, m))))))) for m in (neg(-3), 999, 12345)]; talk(u, p)
+    check("just past a turn it is 0 m, not four million km; and from 1 km on in km", [e[3] for e in ev()] == ["0 m", "0 m", "0 m", "999 m", "12.3 km"], ev())
     u.events.clear(); p.message(9, 0x8003, pb((1, 2))); talk(u, p); check("the end of the way", ev() == [(TURN, 0, 0, "")], ev())
     u.events.clear(); p.message(10, 0x8003, pb((1, "Secret Song"), (2, "Secret Band"), (3, "Album"))); p.message(10, 0x8001, pb((1, 2), (2, "App"), (3, 12))); p.message(10, 0x8001, pb((1, 3))); talk(u, p)
     check("the song", ev() == [(SONG, 0, 0, "Secret Song"), (SONG, 1, 0, "Secret Band"), (SONG, 2, 0, "Album"), (PLAYING, 1, 0, ""), (PLAYING, 0, 0, "")], ev())
@@ -359,6 +371,10 @@ def main():
     check("two screens, each with its own input", p.displays == {0: [0, 1, [2]], 1: [1, 11, [12]]}, p.displays)
     p.open_all(); talk(u, p); check("it does not wait for the big picture", p.last(11, 0x8008) == [(1, 1)] and p.last(11, 0x8003) == [(1, 2), (2, 2), (3, 0)], (p.last(11, 0x8008), p.last(11, 0x8003)))
     p = told(protocol=6, **live); check("a phone that is asked for 1.6 is asked for 1.6", p.asked == 6, p.asked)
+    p = told(aac=1, sound_ahead=16); check("over Wi-Fi: only the music is asked for as AAC", [one(p.services[c][1], 1) for c in (4, 5, 6)] == [4, 1, 1])
+    p.open_all(); p.message(4, 0x8000, pb((1, 4))); p.message(4, 0x8001, pb((1, 6))); u.aac, u.audio[0] = b"", b""; p.message(4, 1, b"\x11\x90"); p.data(4, 7, b"part one, "); p.data(4, 8, b"part two"); p.data(5, 8, b"\1\0"); talk(u, p)
+    check("it comes as it is, more of it ahead, and every piece is answered, its settings too", (u.aac, u.audio[0], p.last(4, 0x8003)[1], p.acks[4], p.last(4, 0x8004)[0]) == (b"part one, part two", b"", (2, 16), 3, (1, 6)), (u.aac, u.audio[0], p.last(4, 0x8003), p.acks))
+    p.message(4, 0x8000, pb((1, 1))); u.aac = b""; p.data(4, 9, b"\1\2\3\4"); talk(u, p); check("a phone that sends samples all the same is heard as well", (u.aac, u.audio[0]) == (b"", b"\1\2\3\4"), (u.aac, u.audio[0]))
     check("and without it, all is as before", told(bluetooth=b"00:11:22:33:44:55", hide_clock=1).told == before)
 
     # ---- the letters of the driver display ----
