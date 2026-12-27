@@ -371,6 +371,33 @@ def main():
         want = "\u0104\u0106\u0118\u0141\u0143\u00d3\u015a\u0179\u017b\u0105\u0107\u0119\u0142\u0144\u00f3\u015b\u017a\u017c\u010d\u0159\u0151\u011f\u015f\u0416\u0457\u03a9"
         check("letters with accents, Greek and Cyrillic ones, each with a picture of its own: " + name, len({look.get(c) for c in want}) == len(want) and None not in {look.get(c) for c in want} and rows == sorted(rows), len(rows))
 
+    # ---- framing safety regressions: oversized total (u32 wraparound) and unknown channel interleaving ----
+    from phone import CRYPT, FIRST, LAST
+    for bad_total in (0xCCCCCCD0, 0xFFFFFFFF, 8 * 1024 * 1024 + 1):
+        for payload in (b"A" * 16384, b""):
+            p = phone(trusts=own); u.start(C.byref(u.config()))
+            p.frame(0, FIRST, payload, total=bad_total)
+            d, p.out = p.out, b""
+            u.feed(d, len(d))
+            check("pre-TLS oversized total %#x (%d B) fails cleanly" % (bad_total, len(payload)), u.stage == FAILED, u.stage)
+
+    p = phone(trusts=own); u.start(C.byref(u.config())); talk(u, p); p.open_all(); talk(u, p)
+    p.tls.write(b"\x00\x0b" + b"B" * 1024); ct = p.outb.read()
+    p.frame(0, FIRST | CRYPT, ct, total=0xCCCCCCD0)
+    d, p.out = p.out, b""
+    u.feed(d, len(d))
+    check("post-TLS oversized total 0xccccccd0 fails cleanly", u.stage == FAILED, u.stage)
+
+    p = phone(trusts=own); u.start(C.byref(u.config())); talk(u, p); p.open_all(); talk(u, p)
+    ping = struct.pack(">H", 11) + pb((1, 424242))
+    p.tls.write(ping[:2]); ct1 = p.outb.read()
+    p.frame(0, FIRST | CRYPT, ct1, total=len(ping))
+    p.message(14, 0x8001, b"\x08\x01" + b"X" * 32)
+    p.tls.write(ping[2:]); ct2 = p.outb.read()
+    p.frame(0, LAST | CRYPT, ct2)
+    talk(u, p)
+    check("unknown channel interleaved during fragmented control message keeps control intact", u.stage == RUNNING and p.last(0, 12) == [(1, 424242)], (u.stage, p.last(0, 12)))
+
     # ---- nonsense must not bring it down ----
     for i in range(400):
         p = phone(trusts=own); u.start(C.byref(u.config(cluster=i & 1)))

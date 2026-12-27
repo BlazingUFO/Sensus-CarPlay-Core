@@ -744,15 +744,23 @@ static void on_message(aa *s, int ch, int control, const u8 *p, u32 n)
 
 /* ---- coming in ---- */
 #define MESSAGE_MOST (8u * 1024 * 1024)
+static void discard(void *ctx, const u8 *p, u32 n) { (void)ctx; (void)p; (void)n; }
+
 static void collect(void *ctx, const u8 *p, u32 n)
 {
   aa *s = ctx;
   channel *c = &s->ch[s->cur];
-  if (!live(s) || !n) return;
-  if (c->n + n > c->cap) {
-    u32 cap = c->n + n > c->total ? c->n + n : c->total;
+  if (!live(s)) return;
+  if (c->total > MESSAGE_MOST || n > MESSAGE_MOST || c->n > MESSAGE_MOST - n) {
+    set_stage(s, AA_FAILED, "a message is too large, or there is no memory for it");
+    return;
+  }
+  if (!n) return;
+  u32 need = c->n + n;
+  if (need > c->cap) {
+    u32 cap = need > c->total ? need : c->total;
     cap = cap < 32768 ? 32768 : cap + cap / 4;
-    u8 *b = cap <= MESSAGE_MOST + MESSAGE_MOST / 4 ? s->alloc(cap) : 0;
+    u8 *b = s->alloc(cap);
     if (!b) { set_stage(s, AA_FAILED, "a message is too large, or there is no memory for it"); return; }
     if (c->n) memcpy(b, c->b, c->n);
     if (c->b) s->release(c->b);
@@ -765,24 +773,31 @@ static void collect(void *ctx, const u8 *p, u32 n)
 static void on_frame(aa *s, int ch, int flags, u32 total, const u8 *p, u32 n)
 {
   char t[260];
+  int drop = 0;
   s->n.in_frames++;
   if (ch >= CHANNELS) {
     /* encrypted data must pass through TLS all the same, or everything after it is unreadable */
     say(s, AA_ERROR, "[aa] a frame for channel %d, which is not ours", ch);
     if (!s->tls_on) s->n.foreign++;
-    ch = CH_CONTROL; flags &= ~F_LAST;
+    drop = 1;
+  } else {
+    channel *c = &s->ch[ch];
+    if (flags & F_FIRST) {
+      if (c->busy) say(s, AA_ERROR, "[aa] %s: a message was not finished", channel_name[ch]);
+      c->n = 0; c->total = total; c->busy = 1;
+    } else if (!c->busy) {
+      say(s, AA_ERROR, "[aa] %s: the middle of a message without its start", channel_name[ch]);
+      if (!s->tls_on) s->n.foreign++;
+      drop = 1;
+    }
+    s->cur = ch;
   }
-  channel *c = &s->ch[ch];
-  if (flags & F_FIRST) {
-    if (c->busy) say(s, AA_ERROR, "[aa] %s: a message was not finished", channel_name[ch]);
-    c->n = 0; c->total = total; c->busy = 1;
-  } else if (!c->busy) { say(s, AA_ERROR, "[aa] %s: the middle of a message without its start", channel_name[ch]); if (!s->tls_on) s->n.foreign++; }
-  s->cur = ch;
   if (flags & F_CRYPT) {
     if (!s->tls_on) { s->n.foreign++; say(s, AA_ERROR, "[aa] an encrypted frame before TLS is up: is another program talking to the phone as well?"); return; }
-    if (tls_push(&s->tls, p, n, send_tls, collect) < 0) { set_stage(s, AA_FAILED, tls_error(&s->tls, t, sizeof t)); return; }
-  } else collect(s, p, n);
-  if (!(flags & F_LAST)) return;
+    if (tls_push(&s->tls, p, n, send_tls, drop ? discard : collect) < 0) { set_stage(s, AA_FAILED, tls_error(&s->tls, t, sizeof t)); return; }
+  } else if (!drop) collect(s, p, n);
+  if (drop || !live(s) || !(flags & F_LAST)) return;
+  channel *c = &s->ch[ch];
   c->busy = 0;
   if (c->total && c->total != c->n) say(s, AA_ERROR, "[aa] %s: a message of %u bytes should have had %u", channel_name[ch], c->n, c->total);
   on_message(s, ch, (flags & F_CONTROL) != 0, c->b, c->n);
@@ -832,7 +847,8 @@ aa *aa_new(const aa_host *host, void *(*alloc)(size_t), void (*release)(void *))
   s->alloc = alloc; s->release = release;
   s->ring = alloc(RING);
   s->driving = AA_DRIVE_RESTRICTED;                    /* until the car says otherwise */
-  return s->ring ? s : 0;
+  if (!s->ring) { release(s); return 0; }
+  return s;
 }
 
 int aa_identity(aa *s, const u8 *cert, u32 cert_n, const u8 *key, u32 key_n)
