@@ -25,6 +25,7 @@ Item {
     property int dim: 0                           // the iPhone's map on the driver display: 0 off, 1 waits for the iPhone, 2 it has to be connected again, 3 it is asked, 4 it sends none, 5 there; below 0: why not (DIM_ in carplay_core.h)
     property int dimRate: 0                       // pictures a second that were chosen, 0: never
     property int dimChip: 0                       // 1: the car's video chip decodes the map, 0: the processor
+    property int route: 0                         // who guides a route: 0 nobody, 1 the iPhone, 2 the car's own navigation, which ends the iPhone's
     signal fullScreenAsked()
     signal command(int what, int value)           // 1: the full size, from the iPhone's next connection on; 2: show CarPlay, 0 ends it; 3: a finger comes down on it; 4: the map on the driver display, 30 or 60 a second, 0 off; 5: 1 the video chip decodes it, 0 the processor
     property bool large: size === 1 || size === 2 // what is wanted
@@ -67,15 +68,23 @@ Item {
         return "The iPhone is connected."
     }
 
+    // 60 a second, decoded by the processor: in the car an iPhone sent about half of what it was asked for, and the video chip is CarPlay's.
+    // 0.3.0 let one choose; what was chosen there is changed once. If the processor's decoder ends the app, the core takes the video chip by itself.
+    function dimBest() { command(5, 0); command(4, 60) }
+    onDimRateChanged: if (dimRate === 30 && dim === 1) dimBest()
+    onDimChanged: if (dimRate === 30 && dim === 1) dimBest()
+
     // The iPhone learns of the map when it connects, so it is chosen while CarPlay is not on the screen.
     property string dimSays: {
         if (dim === -5) return "It was turned off, as CarPlay fell behind. It is tried again when the iPhone connects."
-        if (dim === -4) return "No decoder could be had for it. Try the other one."
+        if (dim === -4) return "No decoder could be had for it."
         if (dim === -3) return "This car has another CarPlay program. There is no map for it yet."
         if (dim === -2) return "The car's CarPlay program is out of reach."
         if (dim === -1) return "The iPhone did not connect with it, so it was turned off."
+        if (dim > 0 && route === 2) return "The car's own navigation is guiding, which ends the iPhone's route. Cancel it there."
         if (dim === 0) return "An experiment: it may stutter, freeze or stop CarPlay. If it does, turn it off here."
-        if (dim === 1) return "Show the car's own map on the driver display, then connect the iPhone."
+        if (dim === 1) return "Show the car's own map on the driver display, but start no route in it. Then connect the iPhone."
+        if (dim === 3) return "Asking the iPhone for its map."
         if (dim === 4) return "This iPhone sends no map."
         if (dim === 5) return "The map is there."
         return "Unplug the iPhone and connect it again."
@@ -125,27 +134,13 @@ Item {
             Row {
                 spacing: 12
                 Repeater {
-                    model: [0, 30, 60]
+                    model: ["Off", "On"]
                     Key {
-                        objectName: "dim" + modelData
-                        width: (dimPart.width - 24) / 3; height: 84; size: 28
-                        on: modelData === (plane.dim > 0 || plane.dim < -3 ? plane.dimRate : 0)
-                        label: modelData === 0 ? "Off" : modelData + " a second"
-                        onTapped: plane.command(4, modelData)
-                    }
-                }
-            }
-            Row {
-                spacing: 12
-                visible: plane.dim > 0 || plane.dim < -3
-                Repeater {
-                    model: ["Processor", "Video chip"]
-                    Key {
-                        objectName: "way" + index
+                        objectName: "dim" + index
                         width: (dimPart.width - 12) / 2; height: 84; size: 28
-                        on: plane.dimChip === index
+                        on: index === (plane.dim > 0 || plane.dim < -3 ? 1 : 0)
                         label: modelData
-                        onTapped: plane.command(5, index)
+                        onTapped: if (index) plane.dimBest(); else plane.command(4, 0)
                     }
                 }
             }

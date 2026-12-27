@@ -25,7 +25,7 @@ These are the app's own pages, rendered on a PC. While CarPlay runs, its picture
 > **Installing unofficial software can permanently damage your car's head unit.** This software is provided as is, with no
 > warranty. You use it entirely at your own risk, and the authors accept no responsibility for any damage.
 >
-> It has run in **one car**, an XC40 with an IHU 3.2. 0.2.1 is the last version that was tried there; the map on the driver display (0.3.0) has not been yet.
+> It has run in **one car**, an XC40 with an IHU 3.2. 0.3.0 is the last version that was tried there, with the map on the driver display; 0.3.1 has not been yet.
 
 > [!IMPORTANT]
 > **This project is not affiliated with Volvo or Apple in any way**, and **no Volvo VBF files or firmware are included or will be
@@ -52,7 +52,7 @@ pip install ziglang pillow
 python carplay-core/build.py --app . usb AA
 ```
 
-This makes one file, `build/usb/CarPlayF_v0.3.0.vbf`.
+This makes one file, `build/usb/CarPlayF_v0.3.1.vbf`.
 
 `AA` are the version letters: two capital letters. The car skips a file whose letters it already has, so **use higher ones for
 every new file** (`AB`, `AC`, ... `BA`). Other community apps installed from USB can use the same part number (31667039), so also
@@ -83,13 +83,13 @@ If the car says *"a newer version is installed"*, build the file again with high
 > It may stutter, freeze or stop CarPlay, and the head unit may restart. It is off until you turn it on.
 
 1. Unplug the iPhone. The app says **Connect the iPhone.**
-2. In full view, choose **30** or **60 a second** under **Map on the driver display**. In the tile, a tap on that leads to full view.
-3. Have the driver display show the car's own map: the iPhone's takes its place.
+2. In full view, choose **On** under **Map on the driver display**. In the tile, a tap on that leads to full view.
+3. Have the driver display show the car's own map: the iPhone's takes its place. Start no route in the car's own navigation: only one can guide, so
+   that ends the iPhone's route.
 4. Connect the iPhone.
 
 The iPhone's own map is there whatever is open in CarPlay, and the choice is kept. If CarPlay falls behind beside it, the map goes away until
-the iPhone connects again. To turn it off, unplug the iPhone and choose **Off**. If it stutters, try 30, or **Video chip**.
-There is no map with the car's CarPlay program `0F5D5C05`.
+the iPhone connects again. To turn it off, unplug the iPhone and choose **Off**. There is no map with the car's CarPlay program `0F5D5C05`.
 
 Good to know:
 
