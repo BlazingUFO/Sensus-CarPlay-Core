@@ -54,7 +54,7 @@ class Host(C.Structure):
 
 
 class Config(C.Structure):
-    _fields_ = [(n, C.c_int) for n in "width height fps margin_w margin_h dpi touch_w touch_h unacked rhd mic hide_clock map_dpi map_w map_beside map_ahead map_edge_x map_edge_top map_edge_y silence aac sound_ahead".split()] + \
+    _fields_ = [(n, C.c_int) for n in "width height fps margin_w margin_h dpi touch_w touch_h unacked rhd mic hide_clock map_dpi map_w map_beside map_ahead map_theme map_edge_x map_edge_top map_edge_y silence aac sound_ahead".split()] + \
                [("bluetooth", C.c_char * 20), ("protocol", C.c_int), ("name", C.c_char * 40), ("version", C.c_char * 24), ("seed", C.c_ubyte * 32)]
 
 
@@ -361,6 +361,11 @@ def main():
         p = phone(trusts=own); u.start(C.byref(u.config(map_dpi=240 * (i % 2), map_w=480)))
     # ---- the live map of an IHU 3.0: beside the big picture, and the next turn is ours to show ----
     def told(**k): p = phone(trusts=own); u.start(C.byref(u.config(**k))); talk(u, p); return p
+    live = dict(map_dpi=140, map_w=640, map_beside=1, map_ahead=2, map_edge_x=80, map_edge_top=140, map_edge_y=44)
+    t = told(protocol=43, **live); check("no theme is told for the map unless one is chosen: the phone goes by the hour", 4 not in dict(unpb(dict(unpb(one(t.services[11][1], 4)))[11])), t.services[11])
+    for theme in (1, 2):
+        t = told(protocol=43, map_theme=theme, **live); check("the map's theme %d is told with what the gauges cover, and not for the big picture" % theme, dict(unpb(dict(unpb(one(t.services[11][1], 4)))[11])).get(4) == theme and 11 not in dict(unpb(one(t.services[1][1], 4))), t.services[11])
+    t = told(map_dpi=240, map_w=480, map_theme=2); check("the still map has it too", dict(unpb(dict(unpb(one(t.services[11][1], 4)))[11])).get(4) == 2, t.services[11])
     before = told(bluetooth=b"00:11:22:33:44:55", hide_clock=1).told
     live = dict(map_dpi=140, map_w=640, map_beside=1, map_ahead=2, map_edge_x=80, map_edge_top=140, map_edge_y=44)
     p = told(protocol=43, hide_clock=1, **live); o, m = (dict(unpb(one(p.services[k][1], 4))) for k in (11, 1))

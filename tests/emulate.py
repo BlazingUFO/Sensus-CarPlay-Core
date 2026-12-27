@@ -2324,6 +2324,43 @@ def story_115():
     check("no mark is written: the old one lies there untouched", open(mark).read() == "old", open(mark).read())
 
 
+def story_137():
+    """the live map's size and its theme are the user's: settings.txt says them, the phone is told. What cannot be is not taken"""
+    d = os.path.join(UNIT, "UH7", "AAProdigy"); os.makedirs(d, exist_ok=True)
+    open(os.path.join(d, "settings.txt"), "w", newline="").write("driver_display_map = 3\r\nlive_map_dpi = 110\r\nmap_theme = 2\r\nlive_map_dpi = 500\r\nmap_theme = 7\r\n")
+    start(); place(4); advance(4000); p = new_phone(); plug(p); check("up", session(p))
+    v = dict(unpb(one(p.services[11][1], 4))); more = dict(unpb(v[11]))
+    check("the live map is offered at the size that was chosen", v[5] == 110, v)
+    check("and the phone is asked to draw it dark", more.get(4) == 2, more)
+    check("the big picture is not", 4 not in dict(unpb(dict(unpb(one(p.services[1][1], 4))).get(11, b""))))
+    check("a size and a theme that cannot be, further down in the file, are not taken", "live_map_dpi" in the_log() and "map_theme" in the_log(), [l for l in the_log().splitlines() if "[settings]" in l][-4:])
+    unplug(); advance(2500)
+
+
+def story_138():
+    """an IHU 3.0: what the car tells its own Android Auto about the screen is heard too. 0 comes half a second before the camera"""
+    AA = 0x210000
+    if CPU == "A9": make_30(plane=True)
+    info = unit_memory("UI_FUNCDB_SHAREDINFO_MEMORY", 0x43C4); wput(info + 0x88, "ANDROIDAUTO"); w32(info + 0x80, 1)
+    q = unit_memory("UI_FUNCDB_QUEUE_FUNCTION_00", 0x2010); w32(q, 0x2000); w32(q + 16, AA, 0)
+    def tell(*words, slow=0):
+        for _ in hmi_call(0, *words):
+            if slow: advance(slow)
+    heard = lambda: [(int(a), int(b)) for a, b in re.findall(r"(\d+)\.\d+[ .]+\[graph\] the car says (\d)", the_log())]
+    stamps = lambda: [round(float(a) * 1000) for a, b in re.findall(r"(\d+\.\d+)[ .]+\[graph\] the car says (\d)", the_log())]
+    words = lambda: [b for _, b in heard()]
+    start(); place(4); advance(5000)
+    check("a word from before the app was there is no news", "can be heard" in the_log() and not words(), the_log()[-900:])
+    tell(AA | 4, 0); advance(50); tell(AA, 4, slow=1); advance(50)
+    check("a call that is still being written is not taken for a 0", 0 not in words(), words())
+    said = now; tell(AA, 0); advance(500); n = words()             # the log is written to the disk a few times a second
+    if CPU != "A9": check("no IHU 3.0: nothing is done about it", not n, n); return
+    check("0 is heard within some milliseconds", n[-1:] == [0] and stamps()[-1] - said <= 12, (n, stamps(), said, the_log()[-900:]))
+    tell(AA | 1, 7, 0x12345678); advance(50); tell(AA, 0); advance(500)
+    check("said again after another call it is heard again", words().count(0) == 2, words())
+    t = the_log(); check("each call and the screen's word stand in the log, and no other call's values", "the car calls 210000, value 0," in t and "the car calls 210001" in t and "12345678" not in t, t[-900:])
+
+
 def story_117():
     """the live map on a 3.2 looks as it does on a 3.0: our small card in place of the phone's, and room for the gauges"""
     live_map(7)
@@ -2361,16 +2398,16 @@ def story_118():
 
 def story_110():
     """an IHU 3.0 as it comes: the unit's own filters and its video plane. Never beside a picture of the car's, never the test decoder
-    by itself; filters that do not join (here they are not there at all) are let go, tried once more, and then it is said"""
+    by itself; filters that do not join (here they are not there at all) are let go, tried three times more, and then it is said"""
     s = make_30(plane=True); Car.mode = 12; start(); place(4); advance(1500)
     p = new_phone(); plug(p); check("up", session(p)); [(video(p, i, config=True), advance(1000)) for i in range(5)]
     v = dict(unpb(one(p.services[1][1], 4)))
     check("the phone is asked for 1280x720 with the middle 640 columns used, at 30", (v[1], v[2], v[3]) == (2, 2, 640), v)
     check("a picture of the car's is up, says the display's mode: nothing is made", props["videoBad"] == 1 and "CoCreateInstance" not in called and "the car itself has a picture up" in the_log(), props["videoBad"])
-    Car.mode = 2; advance(3500); video(p, 1, config=True); advance(6000); video(p, 2, config=True); advance(3000); t = the_log()
-    check("filters that do not join: all is let go, one more try, then it is said", props["videoBad"] == 3 and t.count("[graph] no filter graph can be made") == 2 and "one more try" in t and "second try failed" in t, (props["videoBad"], t[-1500:]))
+    Car.mode = 2; advance(3500); video(p, 1, config=True); advance(6000); [(video(p, i, config=True), advance(3000)) for i in range(2, 7)]; t = the_log()
+    check("filters that do not join: all is let go, three more tries, then it is said", props["videoBad"] == 3 and t.count("[graph] no filter graph can be made") == 4 and "try 3 in 2000 ms" in t and "last try failed" in t, (props["videoBad"], t[-1500:]))
     [(video(p, i, config=True), advance(1000)) for i in range(8)]
-    check("and no rounds after that: the session lives, at the same size", the_log().count("[graph] no filter graph can be made") == 2 and props["stage"] == 6 and props["resolution"] == 720 and Usb.phone is p, props["stage"])
+    check("and no rounds after that: the session lives, at the same size", the_log().count("[graph] no filter graph can be made") == 4 and props["stage"] == 6 and props["resolution"] == 720 and Usb.phone is p, props["stage"])
     check("the test decoder is never tried by itself, and the display was never set", not (s.cpm or s.vdp or s.trace) and not [n for n in called if "SetMonitorMode" in n or "NVideoSurface" in n])
     check("no mark is left behind", not os.path.exists(os.path.join(DATA, "decoder.try")) and not os.path.exists(os.path.join(UNIT, "Temp", "AAProdigy-decoder.open")))
     unplug(); advance(3000)

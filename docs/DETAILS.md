@@ -14,7 +14,12 @@ nothing there. What a 3.1 has inside is not known.
 
 The app does without the leave that the car's own program asks the car for before it decodes. Instead it opens nothing while the display says that a picture of the
 car's is up, while the car's decoder is at work, or after a program has ended with the decoder open. If the filters do not join, everything is let go, it is tried
-once more, and then the page says so.
+again, three times at most, and then the page says so. While the car has something else on the screen (the camera, the parking sensors) they are gone, and they are made anew before the picture comes back.
+
+**The reversing camera on an IHU 3.0.** The car tells its own Android Auto when something covers the screen: in one car, 0 came each time R was chosen, and the display changed for the
+camera 0.5 to 0.7 seconds later. The app reads that word along, as it does for the [voice button](#the-voice-button), and takes its picture away at once. When the camera has gone, seen
+by the display's mode, the picture comes back. The mode is still watched by itself, for a word that does not come. A word that is not followed by a change of the display holds for five
+seconds at most. In the log: `[graph] the car says 0`, then `the display went to mode 6` with the time between them.
 
 **Tested on a PC:** `tests/graph30.py` runs `graph30.c` against stand-ins for the filters and the display, and stories 101 to 114 of `tests/emulate.py` the whole app
 on a 3.0. The stand-ins do what was read out of the unit's files; a car may do something else.
@@ -127,6 +132,7 @@ phone the app cannot find on its own — not the network's gateway, not a usual 
 `take_over` 0/1/2 (0: never switch the phone over ourselves, 2: dare it once more after a take-over from the car's own Android Auto went wrong; take the stick out afterwards), `guidance_over_radio` 0/1,
 `from_car_start` 0/1/2 (only the [build for the 3.0](#beside-the-cars-own-android-auto): the service that keeps the car's own Android Auto from the phone while the app is closed. 0: on an IHU 3.0 only, 1: on, 2: off),
 `pictures_ahead` 1-10, `decoder_30` 0/1 (an IHU 3.0; 1: the test decoder `vdp.c`), `protocol` 1-7 (version 1.x; with the live map see above), `map_card` 0/1 (1: the phone draws the next turn into the live map itself), `card_transparency` 0-100 (percent, of our card there; also *Transparency* on the settings page),
+`live_map_dpi` 80-240 (how large the phone draws things on the live map, 140 unless set; smaller is smaller; our card with the turn keeps its size), `map_theme` 0/1/2 (the driver display's map by day and night as the car, always light, always dark; seen to work with a Pixel 10, other phones have not been tried),
 `hide_clock` 0/1, `right_hand_drive` 0/1, `bluetooth_address`, `keep_pictures` 0/1, `full_screen` 0/1, `small_layout` 0/1 (0: the phone is not asked to fit into the small view)
 
 ## Logs

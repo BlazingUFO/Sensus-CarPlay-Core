@@ -57,6 +57,8 @@ typedef struct {
   int map_card;                                        /* 1: the phone draws the next turn into its live map itself, as a large card */
   int wifi_aac;                                        /* 1: over Wi-Fi the music is asked for as AAC, which is much smaller; switched off by itself with a phone that sends none that can be used */
   int card_transparency;                               /* of the card with the next turn on the live map (strip.c), in percent: 0 hides the map behind it, 100 leaves only what is written */
+  int live_dpi;                                        /* how large things are on the live map; 140 is what was seen in a car */
+  int map_theme;                                       /* what the phone is asked to draw the driver display's map in. 0: day and night as the car, 1: light, 2: dark. A Pixel 10 does it; not seen in a car */
 } settings;
 extern settings g_set;
 void settings_load(void);

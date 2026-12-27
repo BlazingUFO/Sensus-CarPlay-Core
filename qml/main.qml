@@ -26,7 +26,7 @@ Item {
     property int got: 0                            // the last step reached, kept when it fails there
     property int connected: 0
     property int projecting: 0
-    property int videoBad: 0                       // 1: the decoder does not work, 2: it is left alone until the user wants it, 3: an IHU 3.0's did not start, twice
+    property int videoBad: 0                       // 1: the decoder does not work, 2: it is left alone until the user wants it, 3: an IHU 3.0's does not start
     property int planeRows: 0                      // an IHU 3.0: the unit itself draws the picture under this window, so many rows from the top of the place
     property int stockApp: 0
     property int identity: 0                       // 1: the certificate is good, 2: it cannot be used, 3: there is none, 0: not looked yet
@@ -209,7 +209,7 @@ Item {
                     x: 28; y: 160; width: parent.width - 56; height: 104; visible: !plane.lacking
                     wrapMode: Text.WordWrap; maximumLineCount: 3; elide: Text.ElideRight; textFormat: Text.PlainText
                     text: plane.videoBad === 2 ? "The last run ended while the car's video decoder was starting, so it is left alone. Try it only when parked."
-                        : plane.videoBad === 3 ? "The car's video decoder did not start, twice. Unplug the phone, wait ten seconds and plug it in again."
+                        : plane.videoBad === 3 ? "The car's video decoder does not start. Unplug the phone, wait ten seconds and plug it in again."
                         : plane.videoBad ? "The car's video decoder could not be used. The log says at which step." : plane.detail
                     color: plane.soft; font.pixelSize: 25
                 }

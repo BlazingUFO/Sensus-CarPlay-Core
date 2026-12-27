@@ -234,7 +234,7 @@ static void audio_format(pbw *w, int field, int rate, int channels)
 }
 
 /* What of a picture is not to be used, in the newer way. A phone that finds this no longer looks at the two margins beside it, so they are in it again. */
-static void more_of_it(pbw *v, int margin_w, int margin_h, int edge_x, int edge_top, int edge_y, int ours)     /* ours: what the phone leaves out as we show it. 1 the clock, 5 the next turn */
+static void more_of_it(pbw *v, int margin_w, int margin_h, int edge_x, int edge_top, int edge_y, int ours, int theme)     /* ours: what the phone leaves out as we show it. 1 the clock, 5 the next turn */
 {
   u8 a[80], b[24]; pbw all, side;
   pb_init(&all, a, sizeof a);
@@ -244,6 +244,7 @@ static void more_of_it(pbw *v, int margin_w, int margin_h, int edge_x, int edge_
     pb_int(&side, 1, top); pb_int(&side, 2, i == 1 ? margin_h - top : edge_y); pb_int(&side, 3, x); pb_int(&side, 4, i == 1 ? margin_w - x : x);
     pb_sub(&all, i, &side);
   }
+  if (theme) pb_int(&all, 4, theme);                   /* 1 light, 2 dark; without it the phone goes by the hour */
   pb_int(&all, 5, ours);
   pb_sub(v, 11, &all);
 }
@@ -265,7 +266,7 @@ static void send_services(aa *s)
   pb_int(&v, 7, 800);                                  /* mm from the eyes to the screen, as the stock app says */
   pb_int(&v, 9, c->dpi);
   pb_int(&v, 10, 3);                                   /* H.264, for phones that look here */
-  if (c->protocol >= 43 && c->hide_clock) more_of_it(&v, c->margin_w, c->margin_h, 0, 0, 0, 1);     /* from 4.3 on the clock is left out for this, and no longer for field 13 below */
+  if (c->protocol >= 43 && c->hide_clock) more_of_it(&v, c->margin_w, c->margin_h, 0, 0, 0, 1, 0);     /* from 4.3 on the clock is left out for this, and no longer for field 13 below */
   pb_init(&w, b, sizeof b);
   pb_int(&w, 1, 3);                                    /* H.264 */
   pb_sub(&w, 4, &v);
@@ -282,7 +283,7 @@ static void send_services(aa *s)
     pb_int(&v, 5, c->map_dpi);
     if (c->map_beside) { pb_int(&v, 7, 800); pb_int(&v, 9, c->map_dpi); } else pb_int(&v, 8, 10000);
     pb_int(&v, 10, 3);
-    more_of_it(&v, 2 * side, 0, c->map_edge_x, c->map_edge_top, c->map_edge_y, 5);      /* the turns are shown by us: the phone need not draw them on it */
+    more_of_it(&v, 2 * side, 0, c->map_edge_x, c->map_edge_top, c->map_edge_y, 5, c->map_theme);      /* the turns are shown by us: the phone need not draw them on it */
     pb_init(&w, b, sizeof b);
     pb_int(&w, 1, 3);
     pb_sub(&w, 4, &v);
