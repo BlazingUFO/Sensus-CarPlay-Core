@@ -23,7 +23,7 @@
 enum { W = 640, H = 480, BYTES = W * H * 4 };
 enum { FIRST = 0x1B6, SECOND = 0x1B7, ORDER = 0x27D, PLACE = 0xF0, OURS = 0x20 };      /* the driver's numbers: the two addresses of plane 2; the planes of the second output, four bits each */
 enum { READ = (int)0x8000000Cu, WRITE = (int)0x80000008u, VERSION = 0x12090003 };
-enum { OBJECT = 0x400, TAKEN_MOST = 10, REST = 20 };   /* the largest object is known to have 0xD4 bytes; REST: a picture of the display takes 17 ms */
+enum { OBJECT = 0x400, TAKEN_MOST = 10, TAKEN_SPAN = 60000, REST = 20 };   /* so often in a row, less than a minute apart, may the car take the display back; the largest object is known to have 0xD4 bytes; REST: a picture of the display takes 17 ms */
 #define GUARD 0x5AFE0B1Du
 
 typedef struct { u32 body[OBJECT / 4], guard[4]; } object;
@@ -58,6 +58,7 @@ static volatile int stop;                              /* the program ends or ha
 static int state;                                      /* 0 closed, 1 open, -1 it cannot be done on this unit or did not work */
 static int next, uncovered;                            /* uncovered: the navigation had hidden the plane and it was shown for us */
 static u32 frames, taken, slowest, last_at;
+static u32 taken_row, taken_at;                        /* how many times in a row, and when last */
 static volatile int hold;                              /* the last run ended while this was starting */
 static int marked;
 
@@ -277,13 +278,16 @@ static int other_display(void)
   void *(*make)(void *) = dll_function(as, "??0APS_SystemSetting@@QAA@XZ");
   unsigned char (*kind)(void *) = dll_function(as, "?GetCombinedInstrument@APS_SharedMemoryCarConfigGetter@@QAAEXZ");
   void (*drop)(void *) = dll_function(as, "??1APS_SystemSetting@@UAA@XZ");
+  static int silent;                                   /* the unit did not say it in 3 s once: no second wait in this run */
   if (!make || !kind || !drop) return 0;
   make(setting);
   int k = kind(setting) & 0xFF;
+  if (!k && silent) { drop(setting); return 0; }
   if (!k) mark(0);                                     /* the app may be closed meanwhile: that is no crash */
   for (int i = 0; !k && i < 300 && !stop; i++) { Sleep(10); k = kind(setting) & 0xFF; }      /* not known yet: the navigation asks for 3 s too, then takes it for 2 */
   drop(setting);
   if (stop) return 0;
+  if (!k) silent = 1;
   mark(1);
   LOG("[plane] the unit says its driver display is of kind %d", k);
   return k && k != 2;
@@ -322,7 +326,7 @@ static int open_it(void)
   LOG("[plane] ours are %x and %x", phys[0], phys[1]);
   own_file(w);
   if (!keep(w, phys, sizeof phys)) { DeleteFileW(w); return refuse("no note of it can be kept on the disk", 0, 0); }
-  frames = taken = slowest = 0; next = 0; last_at = GetTickCount() - REST; memset(&cost, 0, sizeof cost);
+  frames = taken = slowest = taken_row = 0; next = 0; last_at = GetTickCount() - REST; memset(&cost, 0, sizeof cost);
   return 1;
 }
 
@@ -380,7 +384,9 @@ int plane_draw(const cluster_picture *p, int turn)     /* 0: it does not work, n
   if (ours && !(is_ours(a) && is_ours(b))) {           /* the unit has set up its display anew, or another program does what we do */
     u32 now[2] = { 0, 0 };
     if (!cars_own(&now[0], &now[1], 0) || a != now[0] || b != now[1]) return give_up("another program has the driver display", a, b);
-    if (++taken > TAKEN_MOST) return give_up("the car takes the driver display back again and again", a, b);
+    if (t - taken_at >= TAKEN_SPAN) taken_row = 0;     /* now and then on a long drive is not "again and again" */
+    taken_at = t; taken++;
+    if (++taken_row > TAKEN_MOST) return give_up("the car takes the driver display back again and again", a, b);
     changing = 1;
     __sync_synchronize();
     cars[0] = a; cars[1] = b;

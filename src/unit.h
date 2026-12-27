@@ -106,6 +106,8 @@ int session_voice(void);                               /* see aa_voice */
 void session_touch(int kind, int id, int x, int y);    /* kind 0 down, 1 up, 2 moved, 3: that was all of a move; x, y within the picture on the screen, in 1/10000 */
 void session_show(void);
 void session_video_again(void);
+int  car_small_display(void);                           /* 1: the car says it has the 8-inch one, which shows no picture of an app. Never on an IHU 3.0 */
+int  car_display_view(void);                            /* what the car's menu has the driver display show, 0 to 2, -1 not known. 2 is taken for the map: by the order of the menu, not proven */
 void session_map(int on);
 void session_map_again(void);
 void session_map_done(int frames);

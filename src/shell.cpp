@@ -412,6 +412,9 @@ private:
     if (u.playing != said.playing) set("playing", u.playing);
     if (u.identity != said.identity) set("identity", u.identity);
     if (told_size != resolution()) showSettings();
+    static int small_said = 0, view_said = -1;
+    if (car_small_display() != small_said) { small_said = car_small_display(); set("smallDisplay", small_said); }
+    if (car_display_view() != view_said) { view_said = car_display_view(); set("mapView", view_said); }
     if (!same(u.phone, said.phone)) set("phone", u.phone);
     if (u.stage != said.stage) set("stage", u.stage);
     if (u.connected != said.connected) set("connected", u.connected);

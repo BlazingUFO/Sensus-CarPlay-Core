@@ -68,6 +68,8 @@ Item {
     property int fullScreen: 1                     // by itself, when it is opened and when the car starts
     property int oldUnit: 0                        // 1: an IHU 3.0
     property int mapHeld: 0                        // the live map is left alone, as a run ended while it was starting
+    property int smallDisplay: 0                   // 1: not the 12.3-inch driver display, which alone shows a map
+    property int mapView: -1                       // what the car has the driver display show, 2 is taken for the map, -1: not known
     property int map: 0                            // a small map on the driver display, 1: when no route runs, 2: always, 3: a live one
     property int transparency: 20                  // of the card with the next turn on that live map, in percent
     property int pages: 0                          // 1: these pages although the phone's picture could be shown, from the small view's gear
@@ -277,7 +279,7 @@ Item {
         // -- settings --
         Column {
             objectName: "settings"; visible: plane.leaf === 1
-            property bool carded: plane.display > 0 && plane.map === 3
+            property bool carded: plane.display > 0 && plane.map === 3 && !plane.smallDisplay
             property int more: (plane.mic ? 0 : 1) + (carded ? 1 : 0)      // cards that are not always there
             property int lineHeight: [88, 80, 68][more]
             property int cardHeight: [116, 96, 82][more]
@@ -300,7 +302,8 @@ Item {
                 }
             }
             Flip { objectName: "maps"; width: parent.width; height: rows.cardHeight; name: "Maps on the driver display"; now: plane.display > 0 && plane.map > 0 ? 1 : 0; onPicked: plane.pickMaps(value)
-                   hint: now && plane.mapHeld ? "Stopped after a restart. Turn off and on to retry." : "Set the driver display application to Map" }
+                   hint: plane.smallDisplay ? "Only the turns: a map needs the 12.3-inch display" : now && plane.mapHeld ? "Stopped after a restart. Turn off and on to retry."
+                       : now && plane.mapView >= 0 && plane.mapView !== 2 ? "No map there? Set its application to Map in the car" : "Set the driver display application to Map" }
             Slide { objectName: "transparency"; visible: rows.carded; width: parent.width; height: rows.cardHeight; name: "Transparency"; hint: "Turn card on the map"; now: plane.transparency; onPicked: plane.command(16, value) }
             Row {
                 width: parent.width; spacing: rows.spacing

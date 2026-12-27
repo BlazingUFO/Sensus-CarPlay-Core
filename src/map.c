@@ -95,13 +95,14 @@ static int take(const cluster_picture *p)
   return any;
 }
 
-/* before the phone draws, and if it draws no map, all is black */
-static int lit(const cluster_picture *p)
+/* before the phone draws, and if it draws no map, all is black. shown: the live map is up, and half as much keeps it there,
+ * so that a dark map near the mark does not close and open the plane picture by picture */
+static int lit(const cluster_picture *p, int shown)
 {
   const u8 *y = p->y;
   u32 n = 0, all = 0, w = (u32)p->w, h = (u32)p->h, row = (u32)p->y_row;
   for (u32 r = 8; r < h; r += 16) for (u32 c = 8; c < w; c += 16) { all++; n += y[r * row + c] > 36; }
-  return n > all / 50;
+  return n > all / (shown ? 100 : 50);
 }
 
 /* 1: on the driver display, 0: there is nothing to draw, -1: not this way */
@@ -109,7 +110,7 @@ static int is_live(void) { return g_set.map == MAP_LIVE && session_map_wide(); }
 static int live(const cluster_picture *p)
 {
   if (!is_live()) { if (drawing) { plane_close(); drawing = 0; } return -1; }
-  int any = lit(p), was = drawing;
+  int any = lit(p, drawing), was = drawing;
   drawing = any && plane_draw(p, cluster_turn());
   if (was && !any) plane_close();
   if (drawing) { lock_in(&lk); ready = 0; lock_out(&lk); }      /* the cover stays beside it */

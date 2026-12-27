@@ -125,7 +125,7 @@ static void on_event(void *c, int e, int a, int b, const char *t)
     break;
   case AA_EV_MAP:
     LOG("[session] the map %s", a ? "starts" : "stops");
-    if (!map_ours) { map_start(a && g_set.map); break; }
+    if (!map_ours) { map_start(a && g_set.map && !car_small_display()); break; }
     if (map_over) break;
     map_quiet = a ? 0 : GetTickCount() | 1;            /* session_tick ends it: when a whole picture is asked for, it stops and starts at once */
     if (a) cluster_start(AA_MAP_W, AA_MAP_H, (AA_MAP_W - CLUSTER_W) / 2, 0, CLUSTER_W, CLUSTER_H);
@@ -272,7 +272,7 @@ void session_open(int wireless)
   c.right_hand_drive = g_set.right_hand_drive; c.mic = 1 /* switched off it is silent, see mic.c */; c.hide_clock = g_set.hide_clock;
   c.protocol = g_set.protocol;
   c.silence = wireless ? 10000 : 5000;                 /* seen on the cable: a phone that takes and gives nothing until it is reset */
-  c.map_dpi = g_set.map && g_set.display ? g_set.map_dpi : 0;
+  c.map_dpi = g_set.map && g_set.display && !car_small_display() ? g_set.map_dpi : 0;
   wide = g_set.map == MAP_LIVE;
   c.map_w = wide ? AA_MAP_LIVE_W : AA_MAP_H;
   wide = wide && c.map_dpi;
@@ -308,6 +308,7 @@ void session_open(int wireless)
   memset(&before, 0, sizeof before);
   memset(finger, 0, sizeof finger);                    /* one that was down when the last session broke off never came up */
   aa_start(core, &c);
+  if (car_small_display()) aa_map(core, 0);            /* it may have become known since the offer was made */
   aa_driving(core, restricted ? AA_DRIVE_RESTRICTED : AA_DRIVE_FREE);
   aa_night(core, at_night);
   aa_video_focus(core, on_screen);
@@ -328,6 +329,7 @@ void session_map_done(int frames) { lock_in(&lk); aa_map_done(core, frames); loc
 void session_map(int on)
 {
   if (!core) return;
+  if (car_small_display()) on = 0;
   lock_in(&lk);
   if (!map_ours) { aa_map(core, on); map_start(on); }  /* the one on an IHU 3.0: session_tick */
   lock_out(&lk);

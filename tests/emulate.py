@@ -28,7 +28,7 @@ import second  # noqa: E402
 STORY = sys.argv[1] if len(sys.argv) > 1 else "1"
 VERBOSE = "-v" in sys.argv
 PKG = os.path.join(HERE, "build", "pkg")
-TEST = os.path.join(HERE, "build", "ihu", "test.exe") if STORY in ("106", "107", "113", "119") else None      # python build.py test: with stand-ins for the map's decoder and surface
+TEST = os.path.join(HERE, "build", "ihu", "test.exe") if STORY in ("106", "107", "113", "119", "135") else None      # python build.py test: with stand-ins for the map's decoder and surface
 CPU = os.environ.get("CPU", "A9")                        # A9: the processor of an IHU 3.0; A15: of a 3.2
 OUT = os.path.join(HERE, "build", "emulate", CPU + "-" + STORY)
 CERTS = os.path.join(HERE, "build", "host", "certs")
@@ -214,6 +214,7 @@ class Car:
     signal, signals = 0, False                         # day or night as the car tells it: 0 not yet, 1 day, 2 night; whether anybody listens
     log, played, mic_open, mic_add, ends = [], {}, 0, [], {}
     mode = 2                                           # of the display; 12: a picture is on the unit's video plane
+    view, theme = 2, 0                                 # what the car's menu has the driver display show, and its look
     decodes = False                                    # on an IHU 3.0: the car's own decoder is at work, in another program, so its named events exist
 
 
@@ -715,6 +716,8 @@ def on_call(_uc, at, _size, _):
     elif n.startswith("?Initialize@QVICIFCarSignal"): Car.signals = True
     elif n.startswith("?GetInfo@QVICIFCarSignal"): uc.mem_write(arg(1), struct.pack("<10I", Car.signal if Car.signals else 0, 0, 0, 4, 2, 2, 0, 0, 0, 0)); r = arg(1)      # 0x28 bytes, as the unit's own: 0 not known, 1 day, 2 night first
     elif n.startswith("?GetCombinedInstrument"): r = Plane.kind
+    elif n.startswith("?GetDriverDisplayBackGround"): r = Car.view
+    elif n.startswith("?GetDriverDisplaySkin"): r = Car.theme
     elif n.startswith("?GetMonitorMode"): r = Car.mode
     elif n.startswith("??0"): r = arg(0)
     uc.reg_write(R[0], r & 0xFFFFFFFF)
@@ -1784,6 +1787,23 @@ def live_map(part):
             p = new_phone(); p.oldest = 1; plug(p); check("the next try is with 1.6, and it works", session(p) and p.asked == 6, (p.stage, p.asked)); advance(500)
             begin(); draw(500); at, _ = card(); check("the phone draws its card, we do not", mine() and not at, at[:4])
         return
+    if part == 10:
+        dim_head, dim = pieces("map-dim.h264"); one_of = lambda h, f: (begin(h), p.data(11, 0, f), state.update(sent=state["sent"] + 1), advance(600))
+        emit("command(int,int)", 12, 3); p = connect(); one_of(dim_head, dim[0]); check("a faint picture, 20 of 1500 points lit: the live map does not open for it", not Plane.frames and not Plane.calls)
+        begin(); draw(1000); check("a map: it is on the display", mine()); n = len(Plane.frames)
+        closed = the_log().count("[plane] closed after"); p.message(11, 1, dim_head); p.data(11, 0, dim[0]); state["sent"] += 2; advance(600)      # in the stream that runs: a beginning would close it anyway
+        check("the same faint picture does not close it", mine() and len(Plane.frames) > n and the_log().count("[plane] closed after") == closed and not colours(Plane.frames[-1][1]), (Plane.whose(), len(Plane.frames) - n, the_log().count("[plane] closed after") - closed))
+        one_of(black[0], black[1][0]); check("a black one does", given_back())
+        begin(); draw(600); check("back", mine())
+        for i in range(12): Plane.regs.update({0x1B6: Plane.cars[0], 0x1B7: Plane.cars[1]}); draw(150); advance(61000)
+        draw(300); check("the car takes the display back twelve times, each a minute after the last: the map stays", mine() and "again and again" not in the_log() and the_log().count("ours once more") == 12, the_log().count("ours once more"))
+        unplug(); advance(2500); Plane.kind = 0; p = connect(); begin(); draw(1500); check("a unit that does not say its display's kind: 3 s are waited", not mine())
+        draw(2500); check("then the map is there", mine()); one_of(black[0], black[1][0]); check("the phone draws nothing for a moment", given_back()); n = len(Plane.frames)
+        begin(); draw(700); check("and no second wait when it draws again", mine() and len(Plane.frames) > n + 5, len(Plane.frames) - n); unplug(); advance(2500)
+        Plane.kind = 2; Plane.size = (800, 480); p = connect(); song(); p.message(4, 0x8001, pb((1, 1), (2, 0))); p.message(0, 18, pb((1, 1))); begin(); draw(4000)
+        check("the live map cannot be had: the still one stands in", not mine() and Dim.shown[-1][2].endswith(".img"), Dim.shown[-1][1:3])
+        one_of(black[0], black[1][0]); advance(5000); check("the phone draws nothing any more: the still goes, the cover or nothing is there", not Dim.shown[-1][2].endswith(".img"), Dim.shown[-1][1:3])
+        Plane.size = (640, 480); unplug(); advance(2500); return
     if part == 3:
         emit("command(int,int)", 12, 3); p = connect(); song(); begin(); draw(1000); check("it is on the display", mine())
         begin(black[0]); p.data(11, 0, black[1][0]); state["sent"] += 1; advance(500); check("the phone draws no map any more: the car's addresses are back, then our memory is freed", given_back(), Plane.whose())
@@ -1842,10 +1862,13 @@ def live_map(part):
     for what, change in (("the 8-inch display", dict(kind=1)), ("another driver", dict(version="11.104")), ("another size", dict(size=(800, 480))), ("another plane", dict(number=3)), ("other addresses in the registers", dict(cars=[0x50000000, 0x50260000])),
                          ("no driver", dict(fails="DTD1:")), ("no memory", dict(fails="NGFX_CreatePixmapSurface")), ("a view that is not all there", dict(fails="VirtualQuery")), ("a write that fails", dict(fails="write")), ("a read that fails", dict(fails="read")), ("a full disk", dict(fails="note")))[5 * part - 5:5 * part + (part == 2)]:
         old = {k: getattr(Plane, k) for k in change}; [setattr(Plane, k, v) for k, v in change.items()]
+        small = "kind" in change
+        if small: advance(4500)                            # the car is asked every 2 s, and believed when it said it twice
         n = len(Plane.frames); before = dict(Plane.regs); p = connect(); song(); p.message(4, 0x8001, pb((1, 1), (2, 0))); p.message(0, 18, pb((1, 1))); begin(); draw(4000)
-        check("%s: the small still map instead, and nothing is changed" % what, len(Plane.frames) == n and Dim.shown[-1][2].endswith(".img") and Plane.regs == before and not os.path.exists(marker), (len(Plane.frames) - n, Dim.shown[-1][1:3], Plane.regs))
+        check("%s: %s, and nothing is changed" % (what, "no map at all, as it shows no picture" if small else "the small still map instead"), len(Plane.frames) == n and Dim.shown[-1][2].endswith(".img") != small and (11 in p.services) != small and Plane.regs == before and not os.path.exists(marker), (len(Plane.frames) - n, Dim.shown[-1][1:3], Plane.regs))
         check("and no memory is kept", not Plane.pieces and not os.path.exists(own), Plane.pieces)
         [setattr(Plane, k, v) for k, v in old.items()]; unplug(); advance(2500)
+        if small: advance(2500); emit("command(int,int)", 12, 3)
     if part == 1: return
     Plane.kind = 0; n = len(Plane.frames); p = connect(); begin(); draw(2000); check("not known which display it has: asked again for 3 s, without the mark of a start on the disk", len(Plane.frames) == n and not os.path.exists(os.path.join(DATA, "plane.try"))); draw(2500); check("and with the next connection it works again, also if the unit does not say which display it has", mine() and colours(Plane.frames[-1][1])); unplug(); advance(2500)
     check("the cable is pulled: given back", Plane.whose() == "car" and Plane.regs[0x1B6] == Plane.cars[0], Plane.regs)
@@ -2241,6 +2264,50 @@ def story_120():
     start(); place(4); ok = until(lambda: Usb.accessory_resets == 1, 15000) and until(lambda: Usb.connected, 15000) and session(Usb.phone); check("taken from the car's app", ok and os.path.exists(mark))
     Usb.phone.message(0, 15, pb((1, 1))); advance(5000); check("ended on the phone: it waits, with the mark still there", os.path.exists(mark) and "waiting for the button" in the_log() and Usb.connected)
     advance(62000); check("a minute later the mark is gone", not os.path.exists(mark) and Usb.connected)
+
+
+def story_132():
+    """the 8-inch driver display shows no map: the phone is not asked for one. Known only later: the phone is told to stop. And the page hears what the car's menu says"""
+    Plane.kind, Car.view, Car.theme = 1, 0, 3; start(); place(4); advance(6000)
+    check("the log and the page know it", "of kind 1" in the_log() and "view 0, theme 3" in the_log() and (props["smallDisplay"], props["mapView"]) == (1, 0), (props["smallDisplay"], props["mapView"]))
+    emit("command(int,int)", 12, 3); p = new_phone(); plug(p); check("a phone connects", session(p)); advance(1000)
+    check("it is offered no second display, and the version is as without a map", 11 not in p.services and p.asked == 1, (list(p.services), p.asked))
+    p.message(9, 0x8003, pb((1, 1))); p.message(9, 0x8004, pb((1, "Main St"), (2, 1), (3, 4))); advance(3000)
+    check("the turn is still told in words", any("Main St" in t for t in Dim.shown[-1][1]), Dim.shown[-1])
+    check("nothing of the display's driver was touched", not Plane.calls and Plane.whose() == "car")
+    Car.view = 2; advance(3000); check("the car's menu is changed: the page hears of it", props["mapView"] == 2, props["mapView"]); unplug(); advance(2500)
+
+
+def story_133():
+    """the unit does not know at first which driver display it has"""
+    told = lambda: sum(x[0] == 11 and x[2] == 0x8008 for x in p.got)
+    Plane.kind = 0; start(); place(4); advance(1500); emit("command(int,int)", 12, 3); p = new_phone(); plug(p); check("a phone connects, and is offered the map", session(p) and 11 in p.services, list(p.services)); advance(500)
+    p.message(11, 0x8000, pb((1, 3))); advance(300); n = told(); check("nothing is said against it yet", props.get("smallDisplay", 0) == 0)
+    Plane.kind = 1; advance(5000); check("then it is known, an 8-inch one: the phone is told that the map is not seen", told() == n + 1 and props["smallDisplay"] == 1 and "the map is not wanted" in the_log(), (n, told()))
+    n = told(); emit("command(int,int)", 12, 0); emit("command(int,int)", 12, 3); advance(1000); check("switched off and on: still not", told() == n, (n, told()))
+    check("nothing of ours came on the display", not Plane.frames and Plane.whose() == "car")
+    Plane.kind = 2; advance(3000); check("the unit says 12.3-inch after all: the page is told, and the phone hears that the map is wanted", props["smallDisplay"] == 0 and told() == n + 1 and "after all" in the_log(), (n, told())); unplug(); advance(2500)
+    Plane.kind = 3; advance(5000); emit("command(int,int)", 12, 3); p = new_phone(); plug(p); check("a kind that is neither: the map is offered as before", session(p) and 11 in p.services and props["smallDisplay"] == 0, list(p.services)); unplug(); advance(2500)
+
+
+def story_134():
+    """a unit whose library lacks those functions: all as before"""
+    for f in ("?GetDriverDisplayBackGroundSettings@APS_UserDataSetting@@QAAEXZ", "?GetDriverDisplaySkinSettings@APS_UserDataSetting@@QAAEXZ", "?GetCombinedInstrument@APS_SharedMemoryCarConfigGetter@@QAAEXZ"): missing.add(f)
+    start(); place(4); advance(4000); check("nothing is known, nothing is said", (props.get("smallDisplay", 0), props.get("mapView", -1)) == (0, -1), props)
+    emit("command(int,int)", 12, 3); p = new_phone(); plug(p); check("the map is offered as ever", session(p) and 11 in p.services, list(p.services)); unplug(); advance(2500)
+
+
+def story_135():
+    """an IHU 3.0 that says another kind of driver display: what the number means there is not known, so its map is as before"""
+    want_map(); Plane.kind = 1; make_30(); start(); place(4); advance(4000); p = new_phone(); plug(p); check("up", session(p)); with_map(p); advance(300)
+    check("the phone is told of the second display all the same", p.displays == {0: [0, 1, [2]], 1: [1, 11, [12]]} and props.get("smallDisplay", 0) == 0, p.displays)
+    check("and its map is drawn", Map.drawn == [[80, 0, 640, 480]], Map.drawn)
+    advance(5000); check("nothing new is asked of its library", not [n for n in called if "APS_SystemSetting" in n or "GetCombinedInstrument" in n or "GetDriverDisplay" in n], [n for n in called if "APS_S" in n or "GetDriverDisplay" in n])
+
+
+def story_136():
+    """the live map: a faint picture, a car that takes its display back now and then, a unit that does not say its display's kind"""
+    live_map(10)
 
 
 def story_104(): story_103(True)
