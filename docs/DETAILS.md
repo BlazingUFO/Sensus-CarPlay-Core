@@ -124,7 +124,7 @@ folder named `AAProdigy`; the app takes them over and they override the built-in
 phone the app cannot find on its own — not the network's gateway, not a usual Android hotspot one, and not reached by the traceroute), `night` 0 car/1 day/2 night, `microphone` 0/1 (0: the phone gets silence; its switch, and that of `wireless`, is on the settings page only while it is off; it does not work with a unit that has none),
 `take_over` 0/1/2 (0: never switch the phone over ourselves, 2: dare it once more after a take-over from the car's own Android Auto went wrong; take the stick out afterwards), `guidance_over_radio` 0/1,
 `from_car_start` 0/1/2 (only the [build for the 3.0](#beside-the-cars-own-android-auto): the service that keeps the car's own Android Auto from the phone while the app is closed. 0: on an IHU 3.0 only, 1: on, 2: off),
-`pictures_ahead` 1-10, `decoder_30` 0/1 (an IHU 3.0; 1: the test decoder `vdp.c`), `protocol` 1-7 (version 1.x; with the live map see above), `map_card` 0/1 (1: the phone draws the next turn into the live map itself),
+`pictures_ahead` 1-10, `decoder_30` 0/1 (an IHU 3.0; 1: the test decoder `vdp.c`), `protocol` 1-7 (version 1.x; with the live map see above), `map_card` 0/1 (1: the phone draws the next turn into the live map itself), `card_transparency` 0-100 (percent, of our card there; also *Transparency* on the settings page),
 `hide_clock` 0/1, `right_hand_drive` 0/1, `bluetooth_address`, `keep_pictures` 0/1, `full_screen` 0/1, `small_layout` 0/1 (0: the phone is not asked to fit into the small view)
 
 ## Logs

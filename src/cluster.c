@@ -84,7 +84,7 @@ int cluster_turn(void)                                 /* our own sign, when the
   char far[80] = "";
   int on = u.guiding && session_turn_ours();
   if (on) ui_far(far, sizeof far, &u);
-  int w = strip_set(on ? u.sign : 0, on ? car_sign(u.sign) : 0, far, on ? u.turn : "", on ? u.lanes : "");
+  int w = strip_set(on ? u.sign : 0, on ? car_sign(u.sign) : 0, far, on ? u.turn : "", on ? u.lanes : "", g_set.card_transparency);
   if (w && !told) { told = 1; LOG("[cluster] the next turn is shown by us, over the map"); }
   return w;
 }

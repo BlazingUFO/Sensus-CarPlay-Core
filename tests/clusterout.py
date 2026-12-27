@@ -227,6 +227,10 @@ ok("more lanes than there is room for are left out", not wrong and all(a(x, y) =
 c, wide, box, wrong, top = line("line-only", "lanes=2 1 D"); ok("lanes alone are shown too", wide == 1 and white(shot("line-only"), 488, 56, 522, 96) > 80)
 c, wide, box, wrong, top = line("line-own", "sign=3", "own=1", "distance=300 m", "road=Molenstraat"); a = shot("line-own")
 ok("the car's own arrow takes the place of ours", white(a, 138, 82, 158, 102) == 400 and white(a, 118, 62, 178, 122) == 400, (white(a, 138, 82, 158, 102), white(a, 118, 62, 178, 122)))
+grounds = []
+for clear in (0, 20, 50, 100): line("line-clear%d" % clear, "sign=3", "distance=300 m", "road=Molenstraat", "clear=%d" % clear); a = shot("line-clear%d" % clear); grounds.append((a(520, 120), white(a, 190, 56, 300, 96)))
+line("line-none"); m = shot("line-none")(520, 120); want = [tuple(b + (c - b) * k / 100 for b, c in zip((0x1A, 0x24, 0x44), m)) for k in (0, 20, 50, 100)]
+ok("its ground from solid to not there at all, and the writing stays white", all(all(abs(x - y) <= 3 for x, y in zip(g, w)) and n > 200 for (g, n), w in zip(grounds, want)), (grounds, want))
 ok("without a turn there is nothing", line("line-none")[1:3] == (0, None))
 ok("broken text does no harm", not line("line-odd", "sign=99", "distance=\x01", "road=~\x7f" * 60)[3])
 

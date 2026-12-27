@@ -5,7 +5,7 @@
 #include "lanes.h"
 #include "signs.h"
 
-enum { BACK = 0x1A2444, INK = 0xFFFFFF, VEIL = 200, EDGE = 18, ROUND = 16 };
+enum { BACK = 0x1A2444, INK = 0xFFFFFF, EDGE = 18, ROUND = 16 };
 static u32 dot[STRIP_H][STRIP_W];                   /* colour, and in the top byte how much of it covers the map */
 static int there;
 typedef struct { const letter *l; int n, high; const u8 *shade; } font;
@@ -86,21 +86,22 @@ static int lanes_set(const char *t, int from, int end)
   return left;
 }
 
-int strip_set(int sign, const u8 *picture, const char *distance, const char *road, const char *lanes)
+int strip_set(int sign, const u8 *picture, const char *distance, const char *road, const char *lanes, int clear)
 {
-  static int was = -1;
+  static int was = -1, was_clear;
   static const u8 *was_picture;
   static char d[80], r[170], l[64];
   if (sign < 0 || sign >= AA_SIGNS) sign = 0;
-  if (sign == was && picture == was_picture && str_eq(d, distance) && str_eq(r, road) && str_eq(l, lanes)) return there;
-  was = sign; was_picture = picture;
+  if (clear < 0 || clear > 100) clear = 0;
+  if (sign == was && clear == was_clear && picture == was_picture && str_eq(d, distance) && str_eq(r, road) && str_eq(l, lanes)) return there;
+  was = sign; was_clear = clear; was_picture = picture;
   fmt(l, sizeof l, "%s", lanes);
   fmt(d, sizeof d, "%s", distance); fmt(r, sizeof r, "%s", road);
   there = sign || d[0] || r[0] || l[0];
   if (!there) return 0;
   for (int j = 0; j < STRIP_H; j++) for (int i = 0; i < STRIP_W; i++) {
     int cx = i < ROUND ? ROUND - i : i >= STRIP_W - ROUND ? i - (STRIP_W - ROUND - 1) : 0, cy = j < ROUND ? ROUND - j : j >= STRIP_H - ROUND ? j - (STRIP_H - ROUND - 1) : 0;
-    dot[j][i] = (cx && cy && cx * cx + cy * cy > ROUND * ROUND ? 0 : (u32)VEIL << 24) | BACK;
+    dot[j][i] = (cx && cy && cx * cx + cy * cy > ROUND * ROUND ? 0 : (u32)((100 - clear) * 255 / 100) << 24) | BACK;
   }
   int x = EDGE, end = STRIP_W - EDGE;
   if (sign && picture) for (int j = 0; j < CAR_SIGN; j++) for (int i = 0; i < CAR_SIGN; i++) lay(x + i, (STRIP_H - CAR_SIGN) / 2 + j, picture[j * CAR_SIGN + i] + (picture[j * CAR_SIGN + i] >> 7), INK);

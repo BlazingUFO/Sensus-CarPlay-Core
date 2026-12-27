@@ -1937,6 +1937,8 @@ def story_44():
     f(2, 1, 3000, 4000); f(2, 2, 7000, 6100); f(3, 0, 0, 0); advance(100); check("none has: nothing", not p.touches, p.touches); f(1, 1, 3000, 4000); f(1, 2, 7000, 6100); advance(100)
     d = os.path.join(UNIT, "UH7", "AAProdigy"); os.makedirs(d); open(os.path.join(d, "settings.txt"), "w", newline="").write("fps = 60\r\ntake_over = 2\r\n"); advance(7000); t = text()
     check("a stick with one setting leaves the others as they are", all(x in t for x in ("fps = 60", "take_over = 2", "size = 125", "night = 2")), t); shutil.rmtree(os.path.join(UNIT, "UH7"))
+    check("the turn card's transparency is 20 % as it comes", "card_transparency = 20" in t and props["transparency"] == 20, props.get("transparency"))
+    emit("command(int,int)", 16, 0); advance(300); a = text(); emit("command(int,int)", 16, 101); emit("command(int,int)", 16, 65); advance(300); check("and is kept as it is set", "card_transparency = 0" in a and "card_transparency = 65" in text() and props["transparency"] == 65, props["transparency"])
     emit("command(int,int)", 3, 1280); advance(300); t = text(); check("an upright picture, from the page", "portrait = 1" in t and "resolution = 720" in t and props["resolution"] == 1280, (t, props["resolution"]))
     unplug(); advance(2500); p = new_phone(); plug(p); check("the next session has it", session(p) and dict(unpb(one(p.services[1][1], 4)))[1] == 6, p.stage)
     emit("command(int,int)", 3, 1080); advance(300); t = text(); check("and back", "portrait = 0" in t and "resolution = 1080" in t and props["resolution"] == 1080, t)
