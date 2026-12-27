@@ -41,10 +41,7 @@ void carplay_start(void);
 void carplay_resize(void);                             /* the full size, for the next iPhone that connects; carplay_start does it too */
 void carplay_show(int on);                             /* it is shown whenever the app is on the screen, until 0 or until it fails */
 enum { ON_NOTHING, ON_TILE, ON_FULL };
-void carplay_full(int on);                             /* where the app is: ON_... */
-/* in the tile: where the picture's upper left corner would be on the screen, in its own scale, and which rows of the screen take touches for it.
- * from == to: none */
-void carplay_tile(int x, int y, int from, int to);
+void carplay_full(int on);                             /* where the app is: ON_... Only in full view are touches passed on */
 void carplay_press(void);                              /* a finger has come down on the picture */
 void carplay_end(void);                                /* before the program ends: the unit's own size again */
 
@@ -64,7 +61,6 @@ const u8 *video_take(const u8 **uv, int *w, int *h, int *fresh);
 /* ---- screen.c ---- */
 int screen_start(void);
 void screen_place(int x, int y, int w, int h, int rows);     /* w 0: nothing is drawn; rows: how much of the picture, its lowest ones, 0: all of it */
-void screen_hole(int x, int y, int r);                 /* a round place left out of the picture, for a button of the page; r 0: none */
 void screen_draw(void);
 extern volatile unsigned screen_drawn;
 
