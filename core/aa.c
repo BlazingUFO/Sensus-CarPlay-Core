@@ -990,7 +990,7 @@ void aa_touch(aa *s, int action, int index, const aa_point *p, int n)
   }
   pb_int(&v, 2, index); pb_int(&v, 3, action);
   pb_init(&w, b, sizeof b);
-  pb_u64(&w, 1, input_time(s));
+  pb_u64(&w, 1, input_time(s) * (s->conf.touch_micros ? 1 : 1000));      /* nanoseconds, see aa_config */
   pb_sub(&w, 3, &v);
   send_pb(s, CH_INPUT, I_REPORT, &w);
   if (action != AA_MOVE && s->n.touches++ < 40) say(s, AA_DETAIL, "[aa] > touch %s %d of %d at %d,%d", action == AA_DOWN || action == AA_DOWN_MORE ? "down" : "up", index, n, p[index < n ? index : 0].x, p[index < n ? index : 0].y);

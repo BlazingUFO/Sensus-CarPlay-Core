@@ -2,6 +2,7 @@
  * it. One lock is around the core; what it calls back only takes over what it is given. */
 #include "cluster.h"
 #include "round.h"
+#include "fingers.h"
 #include "strip.h"
 #include "graph30.h"
 
@@ -207,7 +208,7 @@ __attribute__((noinline)) void touch_stack(int pages)
 
 /* ---- the connection ---- */
 #define FINGERS 10
-static struct { int used, id, x, y, moved; } finger[FINGERS];
+static struct { int used, id, x, y; } finger[FINGERS];      /* as the page reports them */
 
 void session_start(void)
 {
@@ -270,6 +271,7 @@ void session_open(int wireless)
   c.dpi = g_set.dpi ? g_set.dpi : 160 * uw * g_set.size / (g_set.full_w * 100);
   c.touch_w = uw; c.touch_h = uh;
   c.unacked = wireless && g_set.unacked < 8 ? 8 : g_set.unacked;      /* an answer takes longer through the air */
+  c.touch_micros = g_set.touch_micros;
   c.right_hand_drive = g_set.right_hand_drive; c.mic = 1 /* switched off it is silent, see mic.c */; c.hide_clock = g_set.hide_clock;
   c.protocol = g_set.protocol;
   c.silence = wireless ? 10000 : 5000;                 /* seen on the cable: a phone that takes and gives nothing until it is reset */
@@ -308,6 +310,7 @@ void session_open(int wireless)
   __atomic_store_n(&map_wide, wide, __ATOMIC_RELEASE);
   started_at = stats_at = GetTickCount();
   memset(&before, 0, sizeof before);
+  fingers_reset(uw);
   memset(finger, 0, sizeof finger);                    /* one that was down when the last session broke off never came up */
   aa_start(core, &c);
   if (car_small_display()) aa_map(core, 0);            /* it may have become known since the offer was made */
@@ -434,30 +437,52 @@ void session_tick(void)
   if (plain_why) plain_sound();
 }
 
-/* ---- fingers ---- */
+/* ---- fingers ----
+ * The page says what the screen reports; core/fingers.c puts that right (a twist that is mirrored, a finger found again under a new number) and
+ * the phone is told what comes out of it. Two fingers at most. */
+static void tell_phone(void *unused, int action, int which, const finger_told *all, int n)
+{
+  aa_point p[FINGERS_MOST];
+  (void)unused;
+  for (int i = 0; i < n; i++) { p[i].id = all[i].id; p[i].x = all[i].x; p[i].y = all[i].y; }
+  aa_touch(core, action, which, p, n);
+}
+static void gesture_log(void)                          /* after two fingers: what had to be put right, for whoever reads the log of a drive */
+{
+  static fingers_count at_start;
+  static u32 began, lines;
+  static int two;
+  const fingers_count *c = fingers_counted();
+  int down = fingers_down();
+  if (down >= 2 && !two) { two = 1; began = GetTickCount(); at_start = *c; }
+  if (down || !two) return;
+  two = 0;
+  if (lines++ < 300) LOG("[touch] two fingers for %u ms: %u reports, %u moves told; put right: numbers crossed %u, an axis exchanged %u, a finger found again %u, jumps held back %u; more fingers left out %u",
+                         GetTickCount() - began, c->samples - at_start.samples, c->moves - at_start.moves, c->crossed - at_start.crossed, c->mirrored - at_start.mirrored,
+                         c->found_again - at_start.found_again, c->jumps - at_start.jumps, c->left_out - at_start.left_out);
+}
 void session_touch(int kind, int id, int x, int y)
 {
-  aa_point p[FINGERS];
-  int n = 0, at = -1, index = 0, others = 0;
+  finger_seen now[FINGERS];
+  int n = 0, at = -1;
   if (session_stage() != AA_RUNNING) return;
   lock_in(&lk);
   for (int i = 0; i < FINGERS; i++) if (finger[i].used && finger[i].id == id) at = i;
   if (kind == 0 && at < 0) for (int i = 0; i < FINGERS && at < 0; i++) if (!finger[i].used) { at = i; finger[i].used = 1; finger[i].id = id; }
   if (kind != 3 && at < 0) { lock_out(&lk); return; }
-  if (kind != 3) {
-    x = x * used_w / 10000; y = y * part_h / 10000;
-    finger[at].moved = kind == 2 && (finger[at].moved || x != finger[at].x || y != finger[at].y);
-    finger[at].x = x; finger[at].y = y;
-  }
-  if (kind == 2) { lock_out(&lk); return; }            /* told with 3, all of them at once */
-  for (int i = 0; i < FINGERS; i++) if (finger[i].used) {
-    if (i == at) index = n; else others++;
-    p[n].id = i; p[n].x = finger[i].x; p[n].y = finger[i].y; n++;
-  }
-  /* Of a move the phone takes over the place of the one finger that is named, whatever is said of the others: so one is told for each that has moved, or two fingers
-   * could not turn the map */
-  if (kind == 3) { for (int i = 0, k = 0; i < FINGERS; i++) if (finger[i].used) { if (finger[i].moved) aa_touch(core, AA_MOVE, k, p, n); finger[i].moved = 0; k++; } }
-  else if (n) aa_touch(core, kind == 0 ? (others ? AA_DOWN_MORE : AA_DOWN) : others ? AA_UP_ONE : AA_UP, index, p, n);
+  if (kind == 0 || kind == 2) { finger[at].x = x * used_w / 10000; finger[at].y = y * part_h / 10000; }
   if (kind == 1) finger[at].used = 0;
+  if (kind == 2) { lock_out(&lk); return; }            /* told with 3, all of them at once */
+  for (int i = 0; i < FINGERS; i++) if (finger[i].used) { now[n].id = (unsigned)finger[i].id; now[n].x = finger[i].x; now[n].y = finger[i].y; n++; }
+  fingers_sample(now, n, GetTickCount(), tell_phone, 0);
+  gesture_log();
+  lock_out(&lk);
+}
+void session_touch_tick(void)                          /* fifty times a second: a finger that went is told after a moment, see fingers.h */
+{
+  if (!core || !fingers_down()) return;
+  lock_in(&lk);
+  if (session_stage() == AA_RUNNING) fingers_tick(GetTickCount(), tell_phone, 0); else fingers_let_go(0, 0);
+  gesture_log();
   lock_out(&lk);
 }

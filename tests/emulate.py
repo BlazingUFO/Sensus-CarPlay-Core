@@ -1046,9 +1046,9 @@ def story_1():
     s = struct.unpack("<%dh" % ((len(Car.played[5]) - n0) // 2), Car.played[5][n0:]); low = min(abs(v) for v in s if v)
     check("the music is softer while directions are spoken (%d of 8000)" % low, low < 4000)
     # fingers
-    emit("finger(int,int,int,int)", 0, 1, 5000, 5000); emit("finger(int,int,int,int)", 0, 2, 0, 10000); emit("finger(int,int,int,int)", 2, 1, 2500, 5000); emit("finger(int,int,int,int)", 3, 0, 0, 0)
-    emit("finger(int,int,int,int)", 1, 1, 2500, 5000); emit("finger(int,int,int,int)", 1, 2, 0, 9000); advance(200)
-    check("two fingers", p.touches == [(0, 0, [(314, 360, 0)]), (5, 1, [(314, 360, 0), (0, 719, 1)]), (2, 0, [(157, 360, 0), (0, 719, 1)]), (6, 0, [(157, 360, 0), (0, 719, 1)]), (1, 0, [(0, 648, 1)])], p.touches)
+    emit("finger(int,int,int,int)", 0, 1, 5000, 5000); emit("finger(int,int,int,int)", 0, 2, 0, 10000); emit("finger(int,int,int,int)", 2, 1, 4000, 5000); emit("finger(int,int,int,int)", 3, 0, 0, 0)
+    emit("finger(int,int,int,int)", 1, 1, 4000, 5000); emit("finger(int,int,int,int)", 1, 2, 0, 9000); advance(200)
+    check("two fingers", p.touches == [(0, 0, [(314, 360, 0)]), (5, 1, [(314, 360, 0), (0, 719, 1)]), (2, 0, [(251, 360, 0), (0, 719, 1)]), (6, 0, [(251, 360, 0), (0, 719, 1)]), (1, 0, [(0, 719, 1)])], p.touches)      # an up is told where the finger was last seen
     check("the car's buttons", window_event(6, 0x01000083) and window_event(7, 0x01000083) and window_event(7, 0x01000086)); advance(100)
     check("reach the phone once each", p.keys == [(87, 1), (87, 0), (85, 1), (85, 0)], p.keys)
     # microphone, driving, night

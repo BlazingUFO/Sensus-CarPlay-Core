@@ -339,6 +339,7 @@ private:
   void onBeat()
   {
     if (allowed && shown == 1 && seen != video_pictures) { seen = video_pictures; view->quickWindow()->update(); }
+    session_touch_tick();
     if (beats % 10 == 0) news();
     if (beats % 5 == 0) permit_beat();
     if (beats % 50 == 0) slept();

@@ -36,7 +36,7 @@ def build():
     dll = os.path.join(OUT, "core.dll")
     rsp = os.path.join(OUT, "link.rsp")
     open(rsp, "w").write("\n".join('"%s"' % o.replace("\\", "/") for o in objs))
-    names = "aa_new aa_identity aa_start aa_feed aa_next_out aa_tick aa_bye aa_drop aa_stage_of aa_touch aa_key aa_voice aa_map aa_map_again aa_map_done aa_video_focus aa_video_done aa_audio_focus aa_driving aa_night aa_mic id_make pb_text aac_size aac_init aac_reset aac_push aac_trouble"
+    names = "aa_new aa_identity aa_start aa_feed aa_next_out aa_tick aa_bye aa_drop aa_stage_of aa_touch aa_key aa_voice aa_map aa_map_again aa_map_done aa_video_focus aa_video_done aa_audio_focus aa_driving aa_night aa_mic id_make pb_text aac_size aac_init aac_reset aac_push aac_trouble fingers_reset fingers_sample fingers_tick fingers_let_go fingers_down fingers_counted"
     d = os.path.join(OUT, "core.def")
     open(d, "w").write("EXPORTS\n" + "\n".join(names.split()) + "\n")
     subprocess.check_call(zig + ["cc", "-shared", "-o", dll, "@" + rsp] + ([d] if os.name == "nt" else []))
@@ -54,7 +54,7 @@ class Host(C.Structure):
 
 
 class Config(C.Structure):
-    _fields_ = [(n, C.c_int) for n in "width height fps margin_w margin_h dpi touch_w touch_h unacked rhd mic hide_clock map_dpi map_w map_beside map_ahead map_theme map_edge_x map_edge_top map_edge_y silence aac sound_ahead".split()] + \
+    _fields_ = [(n, C.c_int) for n in "width height fps margin_w margin_h dpi touch_w touch_h unacked rhd mic hide_clock map_dpi map_w map_beside map_ahead map_theme map_edge_x map_edge_top map_edge_y silence aac sound_ahead touch_micros".split()] + \
                [("bluetooth", C.c_char * 20), ("protocol", C.c_int), ("name", C.c_char * 40), ("version", C.c_char * 24), ("seed", C.c_ubyte * 32)]
 
 
@@ -135,6 +135,64 @@ fails = []
 def check(what, ok, detail=""):
     print(("ok    " if ok else "FAIL  ") + what + ("" if ok else "  -> %s" % (detail,)))
     if not ok: fails.append(what)
+
+
+def fingers(L):
+    """core/fingers.c: what the screen reports, put right before the phone hears of it. A screen 768 wide: found again within 80, a jump from 120"""
+    class Seen(C.Structure): _fields_ = [("id", C.c_uint), ("x", C.c_int), ("y", C.c_int)]
+    class Told(C.Structure): _fields_ = [("id", C.c_int), ("x", C.c_int), ("y", C.c_int)]
+    class Count(C.Structure): _fields_ = [(n, C.c_uint) for n in "samples moves crossed mirrored found_again jumps left_out".split()]
+    TELL = C.CFUNCTYPE(None, C.c_void_p, C.c_int, C.c_int, C.POINTER(Told), C.c_int)
+    L.fingers_counted.restype = C.POINTER(Count)
+    got = []
+    tell = TELL(lambda _, action, which, all_, n: got.append((action, which, [(all_[i].id, all_[i].x, all_[i].y) for i in range(n)])))
+    def see(now, *contacts): arr = (Seen * max(1, len(contacts)))(*[Seen(*c) for c in contacts]); L.fingers_sample(arr, len(contacts), now, tell, None)
+    def take(): r = list(got); got.clear(); return r
+    counted = lambda: {n: getattr(L.fingers_counted().contents, n) for n, _ in Count._fields_}
+    DOWN, UP, MOVE, MORE, ONE_UP = 0, 1, 2, 5, 6
+
+    L.fingers_reset(768); see(100, (7, 300, 400)); see(107, (7, 360, 400)); see(114, (7, 360, 400)); see(121)
+    check("one finger: down, a move when it moves, none when it stays", take() == [(DOWN, 0, [(0, 300, 400)]), (MOVE, 0, [(0, 360, 400)])] and L.fingers_down() == 1, got)
+    L.fingers_tick(121 + 79, tell, None); a = take(); L.fingers_tick(121 + 80, tell, None)
+    check("it is let go after a drag: the phone hears it 80 ms later, at the place it was last", a == [] and take() == [(UP, 0, [(0, 360, 400)])] and L.fingers_down() == 0, (a, got))
+
+    L.fingers_reset(768); see(0, (1, 200, 500)); see(7, (1, 200, 500), (2, 500, 300)); see(14, (1, 196, 504), (2, 504, 296)); t = take()
+    check("two fingers: the second is one more, and each move is told for its own finger", t == [(DOWN, 0, [(0, 200, 500)]), (MORE, 1, [(0, 200, 500), (1, 500, 300)]),
+          (MOVE, 0, [(0, 196, 504), (1, 504, 296)]), (MOVE, 1, [(0, 196, 504), (1, 504, 296)])], t)
+    see(21, (1, 196, 296), (2, 504, 504)); see(28, (1, 192, 300), (2, 508, 500)); t = take()            # the screen gives each finger the other's height, and goes on like that
+    check("an axis exchanged between them is put back: the twist is not mirrored", [m[2] for m in t][-1] == [(0, 192, 500), (1, 508, 300)] and all(abs(m[2][0][2] - 502) < 12 for m in t) and counted()["mirrored"] == 2, (t, counted()))
+    see(35, (2, 190, 498), (1, 510, 302)); t = take()                                                 # and now the numbers the other way round
+    check("their numbers crossed: each stays where it was", [m[2] for m in t][-1] == [(0, 190, 498), (1, 510, 302)] and counted()["crossed"] == 1, (t, counted()))
+    see(42, (2, 190, 498)); see(49, (2, 190, 498), (9, 515, 305)); t = take()                           # one is let go by the screen and comes back under a new number
+    check("a finger found again under a new number: no up, no down, the gesture goes on", t == [(MOVE, 1, [(0, 190, 498), (1, 515, 305)])] and counted()["found_again"] == 1, (t, counted()))
+    see(56, (2, 190, 498), (9, 215, 505)); a = take(); see(63, (2, 190, 498), (9, 517, 305)); b = take()
+    check("a jump right across in one report is held back", a == [] and b == [(MOVE, 1, [(0, 190, 498), (1, 517, 305)])] and counted()["jumps"] == 1, (a, b))
+    for i in range(3): see(70 + 7 * i, (2, 190, 498), (9, 215, 505))
+    check("but it is believed when the screen says so three times", take() == [(MOVE, 1, [(0, 190, 498), (1, 215, 505)])], got)
+    see(100, (2, 190, 498), (9, 215, 505), (4, 600, 100)); check("a third finger is left out", take() == [] and L.fingers_down() == 2 and counted()["left_out"] == 1, got)
+    see(107, (9, 215, 505)); see(107 + 80, (9, 215, 505)); t = take()
+    check("one of two is let go: one of them up, the other stays", t == [(ONE_UP, 0, [(0, 190, 498), (1, 215, 505)])] and L.fingers_down() == 1, t)
+    see(300, (9, 215, 505)); see(307, (9, 600, 100)); check("one finger alone may be as quick as it likes", take() == [(MOVE, 0, [(1, 600, 100)])], got); see(314, (9, 215, 505)); take()
+    L.fingers_let_go(tell, None); check("all let go at once, when the picture goes", take() == [(UP, 0, [(1, 215, 505)])] and L.fingers_down() == 0, got)
+
+    L.fingers_reset(768); see(0, (3, 100, 100)); see(7); t = take(); check("a tap is up at once", t == [(DOWN, 0, [(0, 100, 100)]), (UP, 0, [(0, 100, 100)])], t)
+    L.fingers_reset(768); see(0, (3, 100, 100)); see(7, (3, 160, 100)); see(14); see(40, (5, 600, 800)); t = [m for m in take() if m[0] != MOVE]; L.fingers_tick(200, tell, None)
+    check("a swipe, and at once a finger far away: the first is up before the second is down, never two fingers", t == [(DOWN, 0, [(0, 100, 100)]), (UP, 0, [(0, 160, 100)]), (DOWN, 0, [(0, 600, 800)])] and take() == [], (t, got))
+    see(207, (5, 600, 800)); see(214); L.fingers_tick(300, tell, None); check("and the second goes up in its turn", take() == [(UP, 0, [(0, 600, 800)])], got)
+    L.fingers_reset(768); see(0, (3, 100, 100)); see(30); see(70, (4, 103, 99)); see(100); L.fingers_tick(190, tell, None); t = take()
+    check("a quick double tap stays two taps", [m[0] for m in t] == [DOWN, UP, DOWN, UP], t)
+    L.fingers_reset(768); see(0, (3, 100, 100)); see(7, (3, 180, 100)); see(14); see(28, (4, 190, 101)); t = take()
+    check("but a finger that was dragging and is found again under a new number goes on dragging", [m[0] for m in t] == [DOWN, MOVE, MOVE] and t[-1][2] == [(0, 190, 101)], t)
+    L.fingers_reset(1920); see(0, (1, 500, 500)); see(7, (1, 620, 500)); see(14); see(21, (8, 810, 500)); L.fingers_tick(22, tell, None)
+    check("on a wider area the distances are wider: 190 of 1920 is still the same finger", [m[0] for m in take()] == [DOWN, MOVE, MOVE], got)
+    import random as rnd_; rnd_.seed(5); L.fingers_reset(768); down = 0; ok = True
+    for i in range(30000):
+        see(i * 7, *[(rnd_.randint(0, 5), rnd_.randint(-50, 900), rnd_.randint(-50, 1100)) for _ in range(rnd_.randint(0, 12))])
+        for action, which, pts in take():
+            down += action in (DOWN, MORE); down -= action in (UP, ONE_UP)
+            ok = ok and 0 <= which < len(pts) <= 2 and len({p[0] for p in pts}) == len(pts) and (len(pts) == down + (action in (UP, ONE_UP)))
+    L.fingers_let_go(tell, None); [(down := down - 1) for m in take()]
+    check("30000 reports of nonsense: never more than two, every down has its up", ok and down == 0 and L.fingers_down() == 0, (ok, down))
 
 
 def main():
@@ -238,10 +296,12 @@ def main():
     check("sound between the parts of a picture mixes nothing up", u.video[-1][0] == m[10:] and u.audio[0] == b"\1\2\3\4" * 500 and p.last(4, 0x8004) == [(1, 3), (2, 1)])
 
     # ---- the rest ----
-    pts = (Point * 2)(Point(0, 10, 20), Point(1, 700, -5)); times = lambda: [one(m, 1) for c, _, i, m in p.got if (c, i) == (2, 0x8001)]
+    pts = (Point * 2)(Point(0, 10, 20), Point(1, 700, -5)); times = lambda f=0: [one(m, 1) // (1000 if any(k == 3 for k, _ in m) else 1) for c, _, i, m in p.got if (c, i) == (2, 0x8001) and (not f or any(k == f for k, _ in m))]      # f 3: touches, 4: keys; all in microseconds here
+    raw = lambda f: [one(m, 1) for c, _, i, m in p.got if (c, i) == (2, 0x8001) and any(k == f for k, _ in m)]
     u.touch(0, 0, pts, 1); u.touch(5, 1, pts, 2); u.key(87, 1); u.key(87, 0); talk(u, p)
     check("touches, kept inside the area", p.touches == [(0, 0, [(10, 20, 0)]), (5, 1, [(10, 20, 0), (627, 0, 1)])], p.touches)
     check("keys", p.keys == [(87, 1), (87, 0)], p.keys)
+    check("a touch is timed in nanoseconds, as the car's own Android Auto does, a key in microseconds", raw(3) == [u.now * 1000000, (u.now + 1) * 1000000] and raw(4) == [(u.now + 2) * 1000, (u.now + 3) * 1000], (raw(3), raw(4), u.now))
     check("no two at the same time, although they came at once", len(times()) == 4 and all(b - a >= 1000 for a, b in zip(times(), times()[1:])) and times()[0] // 1000 == u.now, (times(), u.now))
     was = u.now; before = len(times()); u.now += 400; u.touch(1, 0, pts, 1); talk(u, p); p.touches.clear(); check("and then the clock's own again", times()[-1] == u.now * 1000, (times()[-1], u.now))
     check("the voice button held: a long press of the search key", (u.voice(), talk(u, p), p.holds, len(p.keys)) == (1, None, [(84, 1)], 2), (p.holds, p.keys))
@@ -434,6 +494,7 @@ def main():
             u.feed(d, len(d)); u.now += 50; u.tick()
             while u.out(): pass
     check("400 sessions of nonsense", True)
+    fingers(L)
     sys.exit("FAILED: %s" % fails if fails else 0)
 
 

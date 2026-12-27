@@ -58,6 +58,7 @@ typedef struct {
   int wifi_aac;                                        /* 1: over Wi-Fi the music is asked for as AAC, which is much smaller; switched off by itself with a phone that sends none that can be used */
   int card_transparency;                               /* of the card with the next turn on the live map (strip.c), in percent: 0 hides the map behind it, 100 leaves only what is written */
   int live_dpi;                                        /* how large things are on the live map; 140 is what was seen in a car */
+  int touch_micros;                                    /* 1: touches timed in microseconds as up to 3.3.0, should a phone want that; 0: nanoseconds */
   int map_theme;                                       /* an override of how the driver display's map is drawn. 0: follow the app's Theme (day and night as the car, like the big picture); 1 light; 2 dark. Was settings.txt onlyas the car, 1: light, 2: dark. A Pixel 10 does it; not seen in a car */
 } settings;
 extern settings g_set;
@@ -105,6 +106,7 @@ void session_driving(int restricted);
 void session_night(int night);
 void session_key(int code);                            /* down and up */
 int session_voice(void);                               /* see aa_voice */
+void session_touch_tick(void);                          /* now and then: fingers that went are told */
 void session_touch(int kind, int id, int x, int y);    /* kind 0 down, 1 up, 2 moved, 3: that was all of a move; x, y within the picture on the screen, in 1/10000 */
 void session_show(void);
 void session_video_again(void);

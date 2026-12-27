@@ -68,6 +68,8 @@ typedef struct {
   int silence;                                         /* ms without a word from the phone, nor an answer to a ping, until it is given up */
   int aac;                                             /* 1: the music is asked for as AAC with ADTS headers, a third of the size; 0: as plain samples */
   int sound_ahead;                                     /* pieces of sound the phone may send ahead; 0: 4 */
+  int touch_micros;                                    /* 1: touches are timed in microseconds, as up to 3.3.0. 0: in nanoseconds, which is what the car's own Android Auto
+                                                          was found to send (by others, in its program). Phones took both so far */
   char bluetooth[20];                                  /* the car's address, "" to leave calls to the car's own Bluetooth */
   int protocol;                                        /* 1 to 7: version 1.x is asked for; from 10 on both numbers, 43 is 4.3. From there on the phone leaves its card with the next turn out of the map */
   char name[40], version[24];
