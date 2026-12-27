@@ -27,7 +27,17 @@ static struct {
   int (*icmp_close)(HANDLE);
 } n;
 static volatile u32 sock = NONE;
+static volatile int sock_users;
 static u32 disc_ip;                                    /* the phone found two hops out */
+
+static u32 sock_acquire(void)
+{
+  __atomic_add_fetch(&sock_users, 1, __ATOMIC_SEQ_CST);
+  u32 s = __atomic_load_n(&sock, __ATOMIC_SEQ_CST);
+  if (s == NONE) { __atomic_sub_fetch(&sock_users, 1, __ATOMIC_SEQ_CST); return NONE; }
+  return s;
+}
+static void sock_release(void) { __atomic_sub_fetch(&sock_users, 1, __ATOMIC_SEQ_CST); }
 
 static void load(void)
 {
@@ -218,7 +228,7 @@ int net_find(char *text, int cap)
     u32 s = open_to(ip[i], i < sure ? WAIT : WAIT_GUESS, &e);
     if (s != NONE) {
       LOG("[net] connected to the phone's head unit server");
-      sock = s; turn = 0; memset(told_ip, 0, sizeof told_ip);
+      __atomic_store_n(&sock, s, __ATOMIC_RELEASE); turn = 0; memset(told_ip, 0, sizeof told_ip);
       return 1;
     }
     int k = 0;
@@ -233,27 +243,53 @@ int net_find(char *text, int cap)
   return 0;
 }
 
-int net_open(void) { return sock != NONE; }
+int net_open(void) { return __atomic_load_n(&sock, __ATOMIC_ACQUIRE) != NONE; }
 int net_read(u8 *p, int cap, u32 ms)                   /* bytes, 0 nothing yet, -1 it is over */
 {
-  int r = ready_to(sock, 0, ms), e;
-  if (!r) return 0;
-  int k = r < 0 ? -1 : n.recv(sock, p, cap, 0);
-  if (k > 0) return k;
-  e = k ? n.error() : 0;
-  if (e == 10035) return 0;
-  LOG("[net] the connection has ended: %s, error %d", k ? "broken" : "closed by the phone", e);
-  return -1;
+  if (!n.ok) return -1;
+  if (cap <= 0) return 0;
+  u32 s = sock_acquire();
+  if (s == NONE) return -1;
+  int out = -1, r = ready_to(s, 0, ms);
+  if (!r) out = 0;
+  else {
+    int k = r < 0 ? -1 : n.recv(s, p, cap, 0);
+    if (k > 0) out = k;
+    else {
+      int e = k ? n.error() : 0;
+      if (e == 10035) out = 0;
+      else LOG("[net] the connection has ended: %s, error %d", k ? "broken" : "closed by the phone", e);
+    }
+  }
+  sock_release();
+  return out;
 }
 int net_write(const u8 *p, int len)                    /* bytes taken, -1 it is over */
 {
-  int r = ready_to(sock, 1, 500);
-  if (r <= 0) return r;
-  int k = n.send(sock, p, len, 0);
-  if (k >= 0) return k;
-  int e = n.error();
-  if (e == 10035) return 0;
-  LOG("[net] sending failed, error %d", e);
-  return -1;
+  if (!n.ok) return -1;
+  if (len <= 0) return 0;
+  u32 s = sock_acquire();
+  if (s == NONE) return -1;
+  int out = -1, r = ready_to(s, 1, 500);
+  if (r <= 0) out = r;
+  else {
+    int k = n.send(s, p, len, 0);
+    if (k >= 0) out = k;
+    else {
+      int e = n.error();
+      if (e == 10035) out = 0;
+      else LOG("[net] sending failed, error %d", e);
+    }
+  }
+  sock_release();
+  return out;
 }
-void net_close(void) { u32 s = sock; sock = NONE; if (s != NONE) n.close(s); }
+void net_close(void)
+{
+  u32 s = __atomic_exchange_n(&sock, NONE, __ATOMIC_SEQ_CST);
+  if (s == NONE) return;
+  int i = 0;
+  for (; i < 60 && __atomic_load_n(&sock_users, __ATOMIC_SEQ_CST) > 0; i++) Sleep(10);
+  if (i == 60 && __atomic_load_n(&sock_users, __ATOMIC_SEQ_CST) > 0) LOGE("[net] closing socket with active user after 600 ms");
+  n.close(s);
+}

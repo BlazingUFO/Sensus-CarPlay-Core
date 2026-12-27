@@ -511,7 +511,7 @@ def on_call(_uc, at, _size, _):
     elif n == "IcmpCloseHandle": r = 1
     elif n == "WSAGetLastError": r = Air.error
     elif n == "socket": r = 0x900
-    elif n == "closesocket": Air.open = False
+    elif n == "closesocket": assert arg(0) != 0xFFFFFFFF; Air.open = False
     elif n == "GetAdaptersInfo":
         a = arg(0); assert u32(arg(1)) >= 0x500; uc.mem_write(a, b"\0" * 0x500); w32(a, a + 0x280)
         for at_, ip, gw in ((a, "169.254.1.2", "0.0.0.0"), (a + 0x280, "192.168.43.77" if Air.gateway else "0.0.0.0", Air.gateway or "0.0.0.0")):
@@ -526,6 +526,8 @@ def on_call(_uc, at, _size, _):
     elif n == "getsockopt": w32(arg(3), 0 if Air.ok else 10061)
     elif n == "select":
         rd, wr, bad, tv = arg(1), arg(2), arg(3), arg(4)
+        for s_ in (rd, wr, bad):
+            if s_: assert u32(s_) == 0 or u32(s_ + 4) != 0xFFFFFFFF, "NONE socket in select"
 
         def end():
             if wr and Air.ok: w32(bad, 0); return 1
@@ -534,9 +536,11 @@ def on_call(_uc, at, _size, _):
             return 0
         return pause("select", now + u32(tv) * 1000 + u32(tv + 4) // 1000, lambda: wr or not Air.open or Air.phone.out, end)
     elif n == "recv":
+        assert arg(0) != 0xFFFFFFFF
         if not Air.open: r = 0
         else: k = min(arg(2), len(Air.phone.out), rnd.randint(1, 20000)); d, Air.phone.out = Air.phone.out[:k], Air.phone.out[k:]; uc.mem_write(arg(1), d); r = k
     elif n == "send":
+        assert arg(0) != 0xFFFFFFFF
         if not Air.open: r, Air.error = 0xFFFFFFFF, 10054
         else: k = min(arg(2), rnd.randint(1, 9000)); Air.silent or Air.phone.feed(bytes(uc.mem_read(arg(1), k))); r = k
     # the decoder
