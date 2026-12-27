@@ -28,7 +28,7 @@ import second  # noqa: E402
 STORY = sys.argv[1] if len(sys.argv) > 1 else "1"
 VERBOSE = "-v" in sys.argv
 PKG = os.path.join(HERE, "build", "pkg")
-TEST = os.path.join(HERE, "build", "ihu", "test.exe") if STORY in ("106", "107", "113", "119", "135") else None      # python build.py test: with stand-ins for the map's decoder and surface
+TEST = os.path.join(HERE, "build", "ihu", "test.exe") if STORY in ("106", "107", "113", "119", "135", "139", "140", "141") else None      # python build.py test: with stand-ins for the map's decoder and surface
 CPU = os.environ.get("CPU", "A9")                        # A9: the processor of an IHU 3.0; A15: of a 3.2
 OUT = os.path.join(HERE, "build", "emulate", CPU + "-" + STORY)
 CERTS = os.path.join(HERE, "build", "host", "certs")
@@ -295,6 +295,7 @@ VIDEO, unit30 = 0x40000000, None                       # an IHU 3.0: its video m
 def make_30(plane=False, **k):
     """plane: as the unit comes, with its own filters and video plane (graph30.c); otherwise the setting that asks for vdp.c"""
     global unit30
+    if STORY not in ("139", "140", "141", "142"): Plane.fails = "DTD1:"      # a unit without that driver: the map goes into the car's own two buffers
     missing.add("libomxr_core.dll"); uc.mem_map(VIDEO, second.SIZE)
     if not plane: os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "settings.txt"), "a", newline="").write("decoder_30 = 1\r\n")
     unit30 = second.Second(uc.mem_read, uc.mem_write, VIDEO, lambda name: events.__setitem__(Usb.events[name], True), picture, **k)
@@ -317,6 +318,9 @@ class Plane:
     regs[0x27D] = 0x20
     pieces, free, objects = {}, [0x50000000 + 0x130000 * i for i in range(2, 8)], {}
     fails, version, frames, calls, looks = "", "11.103", [], [], []
+    old, at = False, 0x1B6                              # old: an IHU 3.0, whose object looks different; at: the first of the two registers
+    lost = False                                          # its registers hold something else
+    wrote = 0                                             # bytes copied into the display's memory
 
     mapped, goes = False, False
 
@@ -327,10 +331,16 @@ class Plane:
     def shown(): return Plane.regs[0x1B6 + Plane.front]
     def whose(): a = Plane.shown(); return "hidden" if Plane.regs[0x27D] & 0xF0 != 0x20 else "car" if a in Plane.cars else "ours" if a in Plane.pieces.values() else "freed"
     def picture(): return bytes(uc.mem_read(Plane.shown() - Plane.APART, Plane.BYTES))
+    def read(number):
+        if number - Plane.at in (0, 1): return 0x12345670 if Plane.lost else Plane.regs[0x1B6 + number - Plane.at]
+        assert Plane.old or number == 0x27D, "register %x" % number
+        assert number < 0x280, "register %x" % number
+        return Plane.regs[number] if number == 0x27D and not Plane.old else 0x7777
     def nav(): Plane.front ^= 1; Plane.looks.append(Plane.whose())      # the navigation has drawn, into its own memory, and flips
 
     def write(number, value):
-        assert number in (0x1B6, 0x1B7), "register %x" % number
+        assert number - Plane.at in (0, 1), "register %x" % number
+        number = 0x1B6 + number - Plane.at
         assert value in Plane.cars or value in Plane.pieces.values(), "the display is to read %x" % value
         Plane.regs[number] = value
 
@@ -353,7 +363,7 @@ def on_call(_uc, at, _size, _):
     if n == "GetTickCount": r = int(now)
     elif n == "LocalAlloc": r = alloc(arg(1))
     elif n == "LocalFree": spare.setdefault(sizes.pop(arg(0)), []).append(arg(0))
-    elif n == "memcpy": uc.mem_write(arg(0), bytes(uc.mem_read(arg(1), arg(2)))); return
+    elif n == "memcpy": Plane.wrote += arg(2) if 0x30000000 <= arg(0) < 0x30A00000 else 0; uc.mem_write(arg(0), bytes(uc.mem_read(arg(1), arg(2)))); return
     elif n == "Sleep": return pause("Sleep", now + max(1, arg(0)))
     elif n == "CreateEventW":
         r = handle(None); events[r] = bool(arg(2)); last_error = 0
@@ -482,7 +492,7 @@ def on_call(_uc, at, _size, _):
     elif n == "DeviceIoControl" and files[arg(0)] == "dtd":
         code, a = arg(1), arg(2)
         if code == 0x12090003: r = int(wstr(a) == Plane.version and arg(3) == 14)
-        elif code == 0x8000000C: assert arg(3) == arg(5) == 4; r = int("read" not in Plane.fails); w32(arg(4), Plane.regs[u32(a)]); w32(arg(6), 4)
+        elif code == 0x8000000C: assert arg(3) == arg(5) == 4; r = int("read" not in Plane.fails); w32(arg(4), Plane.read(u32(a))); w32(arg(6), 4)
         else:
             assert code == 0x80000008 and arg(3) == 4 + 12 * u32(a) and arg(5) == 16, hex(code)
             old, r = Plane.shown(), int("write" not in Plane.fails)
@@ -614,8 +624,8 @@ def on_call(_uc, at, _size, _):
         elif n == "NGFX_GetSurfaceInfo": assert (arg(0), arg(1)) == (0, 1); w32(arg(2), 640, 480, 0, *[a - Plane.APART for a in Plane.cars], 0)
         elif n.startswith("??0NPrimary"): Plane.objects[arg(0)] = 1; r = arg(0)
         elif n.startswith("??1NPrimary"): Plane.objects.pop(arg(0))
-        elif n.startswith("?Open@NPrimary"): assert arg(0) in Plane.objects and (arg(1), arg(2)) == (1, 0); w32(arg(0) + 8, Plane.number); w32(arg(0) + 0x20, *Plane.cars); r = 1
-        elif n.startswith("?Show@"): assert arg(0) in Plane.objects and arg(1) == 0xFFFFFFFF; Plane.regs[0x27D] |= 0x20
+        elif n.startswith("?Open@NPrimary"): assert arg(0) in Plane.objects and (arg(1), arg(2)) == (1, int(Plane.old)); w32(arg(0) + 8, 0x99 if Plane.old else Plane.number); w32(arg(0) + 0x20, *([0, 0] if Plane.old else Plane.cars)); r = 1
+        elif n.startswith("?Show@"): assert arg(0) in Plane.objects and arg(1) == (0 if Plane.old else 0xFFFFFFFF); Plane.regs[0x27D] |= 0x20
         elif n.startswith("?GetWidth"): r = Plane.size[0]
         elif n.startswith("?GetHeight"): r = Plane.size[1]
         elif n.startswith("?GetCurrentDisplaying"): r = Plane.cars[Plane.front]; Plane.front ^= Plane.goes      # the navigation flips at the worst moment
@@ -624,6 +634,7 @@ def on_call(_uc, at, _size, _):
         elif n.startswith("?Close@NUGM"): r = 1
         elif n.startswith("??0NUGM"): r = arg(0)
         else: assert n.startswith("??1NUGM"), n
+    elif n == "VirtualQuery" and STUBS <= arg(0) < STUBS + 0x100000: a = arg(0) & ~0xFFF; w32(arg(1), a, STUBS, 0x20, 0x1000, 0x1000 if a < STUBS + 0x20000 else 0x10000, 0x20, 0x20000); r = 28      # a library, 0x20000 bytes long
     elif n == "VirtualQuery":
         a = arg(0) & ~0xFFF
         hit = next(((lo, hi) for lo, hi, _ in uc.mem_regions() if lo <= a <= hi), None)
@@ -2411,6 +2422,59 @@ def story_110():
     check("the test decoder is never tried by itself, and the display was never set", not (s.cpm or s.vdp or s.trace) and not [n for n in called if "SetMonitorMode" in n or "NVideoSurface" in n])
     check("no mark is left behind", not os.path.exists(os.path.join(DATA, "decoder.try")) and not os.path.exists(os.path.join(UNIT, "Temp", "AAProdigy-decoder.open")))
     unplug(); advance(3000)
+
+
+def own_memory(version="11.103", at=0x1B6, lost=False):
+    """an IHU 3.0 with the display's driver as we expect it: the live map in memory of its own"""
+    want_map(); s = make_30(); Plane.old, Plane.version, Plane.at, Plane.goes, Plane.lost = True, version, at, True, lost
+    uc.mem_write(STUBS + 0x10000, "\0WAV1:\0011.x\0".encode("utf-16le") + "\00011.207\0".encode("utf-16le"))
+    start(); place(4); advance(4000); p = new_phone(); plug(p); check("up", session(p)); with_map(p); advance(300); return p
+def pictures(p, n):
+    for i in range(n): map_part(p, i); advance(20); Plane.nav(); advance(20)
+
+
+def story_139():
+    """an IHU 3.0 whose navigation draws all the time: the live map has memory of its own there too, wherever the registers are, and all is given back"""
+    p = own_memory("11.207", 0x1A2); Plane.map(); pictures(p, 5); Plane.looks.clear(); a = p.acks[11]; pictures(p, 60)
+    check("no flicker: the navigation flips %d times, and never is its map on the display" % len(Plane.looks), len(Plane.looks) == 60 and set(Plane.looks) == {"ours"}, (set(Plane.looks), the_log()[-1500:]))
+    check("each picture is shown and answered for", len(Plane.frames) >= 60 and p.acks[11] == a + 60 and not Map.out, (len(Plane.frames), p.acks[11] - a))
+    check("the car's own two are not written", all(bytes(uc.mem_read(c - Plane.APART, Plane.BYTES)) == b"\x11" * Plane.BYTES for c in Plane.cars))
+    t = the_log(); check("the log says how the driver and the registers were found", "11.207: that is it" in t and "1 pairs of registers, the first is 1a2" in t, t[-1500:])
+    bright = lambda f: {i // 4 for i in range(1, len(f), 4) if f[i] > 200} - {0}; seen = [bright(f[1]) for f in Plane.frames[-40:]]
+    check("each picture has its own point and none of an older one", {len(s) for s in seen} == {1} and len({min(s) for s in seen}) >= 38, [sorted(s)[:4] for s in seen][:5]); n, w = len(Plane.frames), Plane.wrote; still = [Plane.frames[-1][1]]
+    for i in range(20): map_part(p, 59); advance(40)
+    n, w, same = len(Plane.frames) - n, Plane.wrote - w, Plane.frames[-1][1] == Plane.frames[-2][1] == Plane.frames[-3][1]
+    check("a map that stands still: hardly anything is written, %d kB a picture instead of 1200" % (w // n >> 10), same and w / n < 200 * 1024, (n, w, same))
+    back = lambda: Plane.whose() == "car" and [Plane.regs[0x1B6], Plane.regs[0x1B7]] == Plane.cars and not Plane.pieces and not os.path.exists(os.path.join(DATA, "plane.own"))
+    unplug(); advance(1500); check("the cable is pulled out: the car's addresses in their own order, our memory gone", back(), (Plane.regs, Plane.cars, Plane.pieces))
+    p = new_phone(); plug(p); check("the next session", session(p)); with_map(p); advance(300); pictures(p, 5); check("it is there again", Plane.whose() == "ours")
+    emit("command(int,int)", 12, 0); advance(400); check("switched off in the settings: given back", back())
+    emit("command(int,int)", 12, 3); unplug(); advance(3000); p = new_phone(); plug(p); check("one more", session(p)); with_map(p); advance(300); pictures(p, 40); check("there", Plane.whose() == "ours")
+    check("closed with it on the display", close()); check("the car's map is back before the program ends", back(), (Plane.regs, Plane.pieces)); check("no mark is left", not os.path.exists(os.path.join(DATA, "plane.try")) and not Map.out)
+
+
+def story_140():
+    """an IHU 3.0 whose registers do not hold the car's addresses: nothing is written there. The map comes in the car's own two buffers, as before"""
+    p = own_memory(lost=True); pictures(p, 40); t = the_log()
+    check("no register is written, no memory is kept", not Plane.frames and Plane.whose() == "car" and not Plane.pieces and "not found among the display's registers" in t, t[-1500:])
+    check("the map is there all the same", Map.out and len(Map.drawn) >= 39 and "shares the car's own two buffers" in t, len(Map.drawn))
+    check("the unit's library is kept for reading", os.path.getsize(os.path.join(DATA, "graphicslib.mem")) == 0x20000)
+    unplug(); advance(1500); check("given back", not Map.out and not Map.dec)
+
+
+def story_141():
+    """an IHU 3.0: a crash with the live map in memory of its own"""
+    p = own_memory("11.207", 0x1A2); pictures(p, 5); check("there", Plane.whose() == "ours")
+    rec, ctx, info = alloc(80), alloc(80), alloc(8); w32(rec, 0xC0000005, 0, 0, 0x12345, 0); w32(ctx, *range(1, 14), 7, SCRATCH, 0x777, 0x888, 0x1F); w32(info, rec, ctx)
+    call(Car.crash, info); check("the program crashes: the car's addresses are put back by the handler", Plane.whose() == "car" and [Plane.regs[0x1B6], Plane.regs[0x1B7]] == Plane.cars, Plane.regs)
+
+
+def story_142():
+    """an IHU 3.0 whose last run was killed with the live map up: the car's addresses are put back at the start, in their own order"""
+    os.makedirs(DATA, exist_ok=True); own = os.path.join(DATA, "plane.own"); a, b = Plane.free.pop(0), Plane.free.pop(0); Plane.pieces.update({1: a, 2: b}); make_30(); Plane.map()
+    Plane.old, Plane.at, Plane.goes, Plane.front = True, 0x1B6, True, 1; Plane.regs.update({0x1B6: b, 0x1B7: b}); open(own, "wb").write(struct.pack("<4I", a, b, *Plane.cars))
+    start(); place(4); advance(3000)
+    check("they are back, and the note is gone", [Plane.regs[0x1B6], Plane.regs[0x1B7]] == Plane.cars and not os.path.exists(own) and "put back: done" in the_log(), (Plane.regs, Plane.cars, the_log()[-900:]))
 
 
 try:

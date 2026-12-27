@@ -89,9 +89,22 @@ int cluster_turn(void)                                 /* our own sign, when the
   return w;
 }
 static volatile int decoding, showing, tried;          /* what is open, set by the thread only. tried: the display was asked for */
+static int shared;                                     /* memory of its own does not work here: the map goes into the car's two buffers */
+
+/* In memory of its own first (plane.c), where the car's navigation does not draw. 0: not at all */
+static const char *put(const cluster_picture *p, int x, int y, int w, int h)
+{
+  int turn = cluster_turn();
+  if (!shared && ihu30() && w == CLUSTER_W && h == CLUSTER_H && x == (p->w - w) / 2 && y == (p->h - h) / 2 && plane_draw(p, turn)) { showing = 1; return 0; }
+  if (plane_stopped()) return "the app closes";
+  if (!shared) { shared = 1; plane_close(); LOG("[cluster] the map shares the car's own two buffers: its navigation may come in between"); }
+  if (!tried) { tried = 1; if (!clusterout_open()) return "the display cannot be had"; showing = 1; }
+  return clusterout_draw(p, x, y, w, h) ? 0 : "it cannot be drawn";
+}
 static void shut(void)
 {
-  if (showing || tried) clusterout_close();            /* also after a refusal, or it would stay refused */
+  plane_close(); plane_forget(); shared = 0;
+  if (tried) clusterout_close();                       /* also after a refusal, or it would stay refused */
   if (decoding) clusterdec_close();
   if (decoding || showing) LOG("[cluster] closed");
   decoding = showing = tried = 0;
@@ -162,8 +175,7 @@ static DWORD cluster_thread(void *unused)
             session_map_done(1);
             if (newer && late && showing && passed < LATE_MOST) { passed++; sum.late++; continue; }
             passed = 0;
-            if (!showing && !(tried = 1, showing = clusterout_open())) why = "the display cannot be had";
-            else if (cluster_turn(), !clusterout_draw(&pic, x, y, w, h)) why = "it cannot be drawn";
+            why = put(&pic, x, y, w, h);
             drawn = GetTickCount() - drawn;
             drew = drawn;
             sum.shown++; sum.draw += drawn; if (drawn > sum.draw_most) sum.draw_most = drawn;

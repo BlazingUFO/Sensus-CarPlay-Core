@@ -197,7 +197,7 @@ int map_shown(void);
 int map_take(u8 *to);                                  /* 1: a new one, MAP_BYTES */
 void map_end(void);                                    /* the app closes */
 
-/* ---- plane.c: the live map, on the driver display itself. All on map.c's thread but for the first two. ---- */
+/* ---- plane.c: the live map, on the driver display itself. All on map.c's thread, on an IHU 3.0 cluster.c's, but for the first two. ---- */
 typedef struct { const u8 *y, *u, *v; int y_row, uv_row, w, h; } cluster_picture;     /* 4:2:0 in three planes, limited range */
 void row_to_bgra(u32 *to, const u8 *y, const u8 *u, const u8 *v, int n);     /* convert.c */
 u64 row_differs(const u32 *a, const u32 *b, int n);
@@ -207,6 +207,7 @@ int plane_held(void);                                  /* 1: left alone, as the 
 void plane_repair(void);                               /* once Qt is up: what a run that died has left on the driver display */
 void plane_crash(void);                                /* from the crash handler */
 void plane_stop(void);                                 /* the app closes: nothing goes on the display from now on */
+int plane_stopped(void);
 int plane_busy(void);                                  /* 1: it has not been given back yet */
 int plane_draw(const cluster_picture *p, int turn);   /* turn: with strip.c's card over it. 0: it does not work */
 void plane_close(void);
