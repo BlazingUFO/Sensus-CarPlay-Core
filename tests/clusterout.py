@@ -17,12 +17,12 @@ def ok(what, good, more=""):
 
 
 def build():
-    src = [os.path.join(HERE, "tests", "clusterout_host.c"), os.path.join(HERE, "core", "util.c"), os.path.join(HERE, "src", "strip.c"), os.path.join(HERE, "src", "lanes.c"), os.path.join(HERE, "src", "clusterout.c"), os.path.join(HERE, "src", "strip.h"), os.path.join(HERE, "src", "lanes.h"), os.path.join(HERE, "src", "signs.h"), os.path.join(HERE, "src", "letters.h"), os.path.join(HERE, "src", "cluster.h"),
+    src = [os.path.join(HERE, "tests", "clusterout_host.c"), os.path.join(HERE, "core", "util.c"), os.path.join(HERE, "src", "strip.c"), os.path.join(HERE, "src", "lanes.c"), os.path.join(HERE, "src", "round.c"), os.path.join(HERE, "src", "clusterout.c"), os.path.join(HERE, "src", "strip.h"), os.path.join(HERE, "src", "lanes.h"), os.path.join(HERE, "src", "round.h"), os.path.join(HERE, "src", "signs.h"), os.path.join(HERE, "src", "letters.h"), os.path.join(HERE, "src", "cluster.h"),
            os.path.join(HERE, "src", "unit.h"), os.path.join(HERE, "tests", "host", "ihu", "ihu.h")]
     if os.path.exists(EXE) and os.path.getmtime(EXE) > max(os.path.getmtime(f) for f in src): return
     # the first time zig builds its 32-bit C library, which takes minutes; after that seconds
     cmd = [sys.executable, "-m", "ziglang", "cc", "-target", "x86-windows-gnu", "-O2", "-Wall", "-Wextra", "-Wno-unused-parameter", "-fno-sanitize=undefined",
-           "-I", os.path.join(HERE, "tests", "host"), "-I", os.path.join(HERE, "core"), "-I", os.path.join(HERE, "src"), "-o", EXE] + src[:4]
+           "-I", os.path.join(HERE, "tests", "host"), "-I", os.path.join(HERE, "core"), "-I", os.path.join(HERE, "src"), "-o", EXE] + src[:5]
     p = subprocess.run(cmd, capture_output=True, text=True, errors="replace")
     if p.returncode: sys.exit("the stand-in does not build:\n" + p.stdout + p.stderr)
     ok("builds without a warning", "warning" not in p.stderr, p.stderr)
@@ -233,5 +233,29 @@ line("line-none"); m = shot("line-none")(520, 120); want = [tuple(b + (c - b) * 
 ok("its ground from solid to not there at all, and the writing stays white", all(all(abs(x - y) <= 3 for x, y in zip(g, w)) and n > 200 for (g, n), w in zip(grounds, want)), (grounds, want))
 ok("without a turn there is nothing", line("line-none")[1:3] == (0, None))
 ok("broken text does no harm", not line("line-odd", "sign=99", "distance=\x01", "road=~\x7f" * 60)[3])
+
+# ---- a roundabout: the exit at its real angle, and the ring the right way round ----
+# The sign sits at output x 118..178 (centre ~148), y 62..122. The exit arrow reaches the icon's edge, past the ring,
+# so the outer margins tell left from right. sign 13 = ROUND_LEFT (drive on the left, clockwise), 14 = ROUND_RIGHT.
+ROUND_LEFT, ROUND_RIGHT = 13, 14
+def arm(a, side):                                       # white in the far-left or far-right margin of the icon, at its middle height
+    return white(a, 169, 84, 178, 100, 200) if side == "right" else white(a, 118, 84, 127, 100, 200)
+def roundabout(name, sign, angle):
+    c, wide, box, wrong, top = line(name, "sign=%d" % sign, "angle=%d" % angle, "distance=300 m", "road=Kreisverkehr")
+    a = shot(name)
+    return a, wide, wrong, arm(a, "left"), arm(a, "right")
+# right-hand traffic (Germany): counter-clockwise. 1st exit is to the right, 3rd to the left.
+a, wide, wrong, L, R = roundabout("round-r-1st", ROUND_RIGHT, 90)
+ok("roundabout, right-hand traffic, near exit: the arrow points right", not wrong and wide == 1 and R > L + 8 and R > 10, (L, R))
+a, wide, wrong, L, R = roundabout("round-r-3rd", ROUND_RIGHT, 270)
+ok("roundabout, right-hand traffic, far exit: the arrow points left", not wrong and L > R + 8 and L > 10, (L, R))
+a, wide, wrong, L, R = roundabout("round-r-straight", ROUND_RIGHT, 180)
+ok("roundabout, straight through: the arrow goes neither hard left nor hard right", abs(L - R) <= 6 and white(a, 140, 62, 156, 82, 200) > 6, (L, R, white(a, 140, 62, 156, 82, 200)))
+# left-hand traffic (UK): clockwise, the mirror. The same near exit is now to the left.
+a, wide, wrong, L, R = roundabout("round-l-1st", ROUND_LEFT, 90)
+ok("roundabout, left-hand traffic mirrors it: the near exit points left", not wrong and L > R + 8 and L > 10, (L, R))
+# a different exit must look different (the angle is really used), and the two sides must differ by it
+nL = roundabout("round-r-a", ROUND_RIGHT, 45)[3:]; fL = roundabout("round-r-b", ROUND_RIGHT, 315)[3:]
+ok("different exits of the same roundabout are drawn differently", nL != fL, (nL, fL))
 
 sys.exit(1 if bad else 0)

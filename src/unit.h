@@ -58,7 +58,7 @@ typedef struct {
   int wifi_aac;                                        /* 1: over Wi-Fi the music is asked for as AAC, which is much smaller; switched off by itself with a phone that sends none that can be used */
   int card_transparency;                               /* of the card with the next turn on the live map (strip.c), in percent: 0 hides the map behind it, 100 leaves only what is written */
   int live_dpi;                                        /* how large things are on the live map; 140 is what was seen in a car */
-  int map_theme;                                       /* what the phone is asked to draw the driver display's map in. 0: day and night as the car, 1: light, 2: dark. A Pixel 10 does it; not seen in a car */
+  int map_theme;                                       /* an override of how the driver display's map is drawn. 0: follow the app's Theme (day and night as the car, like the big picture); 1 light; 2 dark. Was settings.txt onlyas the car, 1: light, 2: dark. A Pixel 10 does it; not seen in a car */
 } settings;
 extern settings g_set;
 void settings_load(void);
@@ -122,7 +122,7 @@ void session_screen(int ours);                         /* the picture can be see
 void session_part(int part);                           /* how much of its height, from the top, in 1/10000: the small view is wide, and the phone is asked to fit into it */
 
 enum { ID_GOOD = 1, ID_UNUSABLE, ID_MISSING };         /* 0: not looked yet */
-typedef struct { int stage, video_bad, connected, projecting, stock_app, identity, sign, guiding, playing, exit;      /* exit: of the roundabout, 0: none */
+typedef struct { int stage, video_bad, connected, projecting, stock_app, identity, sign, guiding, playing, exit, exit_angle;      /* exit: of the roundabout, 0: none. exit_angle: the phone's exit angle 1..360, 0: not said */
                  char head[80], detail[260], turn[170], distance[60], title[170], artist[170], album[170], phone[120], lanes[64]; } ui_state;
 void session_ui(ui_state *u);
 void ui_far(char *to, int cap, const ui_state *u);     /* how far, and the exit of a roundabout: "350 m, exit 2" */
@@ -211,6 +211,7 @@ int plane_busy(void);                                  /* 1: it has not been giv
 int plane_draw(const cluster_picture *p, int turn);   /* turn: with strip.c's card over it. 0: it does not work */
 void plane_close(void);
 void plane_forget(void);
+void plane_fade(void);                                  /* a day<->night change: dip the live map through black, so it does not flash the driver */
 
 /* ---- wheel.c: the voice button on the steering wheel ---- */
 void wheel_start(void);

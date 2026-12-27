@@ -5,6 +5,7 @@
  * Its DIMManager.exe reads the picture itself (PNG, JPEG or BMP, 8 to 153599 bytes) and scales it. An IHU 3.0 takes the lines only. */
 #include "unit.h"
 #include "lanes.h"
+#include "round.h"
 
 #define PICTURE_MOST 153599u
 #define SIDE 200                                       /* of a cover made smaller here, as a BMP: 120 kB */
@@ -177,22 +178,27 @@ static void lanes_draw(u8 *b, const char *t, u32 ground)
   }
 }
 
-static const char *lanes_picture(int sign, const wchar_t *file, const char *t)     /* the path of sign and lanes together, "" if it does not work. sign 0: the lanes alone, on the ground of this file */
+static const char *lanes_picture(int sign, const wchar_t *file, const char *t, int bearing)     /* the path of sign and lanes together, "" if it does not work. sign 0: the lanes alone, on the ground of this file. A roundabout sign is drawn here with its exit at `bearing` (round_bearing), not taken from the file */
 {
   static char path[300], drawn[64];
-  static int drawn_sign, turn;
+  static int drawn_sign, drawn_bearing, turn;
   wchar_t w[320];
   DWORD put = 0, n = 0;
   source s;
-  if (sign == drawn_sign && str_eq(t, drawn)) return path;
-  drawn_sign = sign; fmt(drawn, sizeof drawn, "%s", t); path[0] = 0;
+  if (sign == drawn_sign && bearing == drawn_bearing && str_eq(t, drawn)) return path;
+  drawn_sign = sign; drawn_bearing = bearing; fmt(drawn, sizeof drawn, "%s", t); path[0] = 0;
+  int roundy = sign == AA_SIGN_ROUND_LEFT || sign == AA_SIGN_ROUND_RIGHT;
+  static u8 ring[SIGN * SIGN];
+  if (roundy) round_icon(ring, SIGN, sign == AA_SIGN_ROUND_LEFT, bearing);
   u8 *p = (u8 *)ihu_read_file(file, &n), *b = 0;
   if (p && source_open(&s, p, n)) {
     if ((b = bmp_new()) != 0) {
       u32 ground = source_mean(&s, 0, 0, WHOLE);
       for (int y = 0; y < SIDE; y++) for (int x = 0; x < SIDE; x++) {
-        int sx = x - (SIDE - SIGN) / 2;
-        dot(b, x, y, sign && sx >= 0 && sx < SIGN && y < SIGN ? source_mean(&s, sx + (WHOLE - SIGN) / 2, y + (WHOLE - SIGN) / 2, WHOLE) : ground);
+        int sx = x - (SIDE - SIGN) / 2, in = sx >= 0 && sx < SIGN && y < SIGN;
+        u32 c = ground;
+        if (sign && in) c = roundy ? mix(ground, 0xFFFFFF, ring[y * SIGN + sx], 255) : source_mean(&s, sx + (WHOLE - SIGN) / 2, y + (WHOLE - SIGN) / 2, WHOLE);
+        dot(b, x, y, c);
       }
       lanes_draw(b, t, ground);
     }
@@ -233,9 +239,11 @@ static int wanted(view *v, const ui_state *u)          /* 1: the turn, 2: the so
     fmt(v->line[1], sizeof v->line[1], "%s", u->turn);
     fmt(v->line[2], sizeof v->line[2], "%s", u->artist);
     fmt(v->line[3], sizeof v->line[3], "%s", u->title);
+    int roundy = sign == AA_SIGN_ROUND_LEFT || sign == AA_SIGN_ROUND_RIGHT;
+    int bearing = roundy ? round_bearing(sign == AA_SIGN_ROUND_LEFT, u->exit_angle) : -1;      /* a roundabout is drawn with its exit at the real angle */
     wsprintfW(w, L"%sturn%d.png", g_app, sign ? sign : AA_SIGN_STRAIGHT);
     if (map && g_set.map == 2) memcpy(v->picture, map_file, sizeof map_file);      /* the words tell the turn, the picture is the map's */
-    else if (u->lanes[0]) fmt(v->picture, sizeof v->picture, "%s", lanes_picture(sign, w, u->lanes));
+    else if (u->lanes[0] || roundy) fmt(v->picture, sizeof v->picture, "%s", lanes_picture(sign, w, u->lanes, bearing));
     if (!v->picture[0] && sign) narrow(v->picture, sizeof v->picture, w);
     return 1;
   }
