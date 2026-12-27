@@ -21,6 +21,7 @@ Item {
     signal command(int what, int value)           // 1: carplay_resize, 2: carplay_show(value), 3: carplay_press
     property bool shown: layoutState === 3 || layoutState === 4
     property bool showing: shown && live === 2
+    property bool full: layoutState === 4
 
     onShownChanged: command(2, shown ? 1 : 0)
     onCarChanged: if (car === 2 && shown) command(2, 1)      // after an iPhone was unplugged
@@ -39,21 +40,13 @@ Item {
             color: "#ffffff"; font.pixelSize: 32
             text: plane.car === -3 ? "Another CarPlay app is running. Only one can." : plane.car === -2 ? "This car has another CarPlay program. Nothing was changed."
                 : plane.car === -1 ? "The car's CarPlay program is out of reach." : plane.car === 0 ? "Looking for the car's CarPlay program." : plane.car === 1 ? "Connect the iPhone."
-                : plane.live < 0 ? "CarPlay did not come (" + plane.live + "). Tap to try again." : plane.live === 1 ? "Opening CarPlay." : "Tap to open CarPlay."
+                : plane.live < 0 ? "CarPlay did not come (" + plane.live + "). " + (plane.full ? "Tap to try again." : "Tap for full view.") : plane.live === 1 ? "Opening CarPlay." : plane.full ? "Tap to open CarPlay." : "Tap for full view."
         }
         MouseArea {
             objectName: "touch"
             anchors.fill: parent
-            onPressed: if (plane.showing) plane.command(3, 1)
-            onClicked: if (!plane.showing && plane.car === 2 && plane.live < 1) { if (plane.size === 0) plane.command(1, 1); plane.command(2, 1) }
-        }
-        Rectangle {                                // on the picture in the tile: shell.cpp has a hole left in it here (screen_hole)
-            objectName: "enlarge"
-            visible: plane.layoutState === 3
-            x: parent.width - 12 - width; y: plane.freeY - plane.safeY + 12; width: 76; height: 76; radius: 38
-            color: "#6a58ea"
-            Rectangle { anchors.centerIn: parent; width: 26; height: 34; radius: 4; color: "transparent"; border { color: "#ffffff"; width: 4 } }
-            MouseArea { anchors.fill: parent; onClicked: plane.fullScreenAsked() }
+            onPressed: if (plane.showing && plane.full) plane.command(3, 1)
+            onClicked: if (!plane.full) plane.fullScreenAsked(); else if (plane.car === 2 && plane.live < 1) { if (plane.size === 0) plane.command(1, 1); plane.command(2, 1) }
         }
     }
 }

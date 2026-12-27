@@ -178,14 +178,14 @@ void screen_draw(void)
   if (++told == 600) { LOGD("[screen] of 600 pictures %u took more than 25 ms to hand to OpenGL", slow); told = slow = 0; }
 }
 
-int carplay_place(int place, int x, int y, int w, int h, int touch_from)
+int carplay_place(int place, int x, int y, int w, int h)
 {
   int cw = carplay_w, ch = carplay_h;                  /* the other thread takes carplay_w away first */
-  if (place == PLACE_NONE || carplay_live != LIVE_YES || !cw || w <= 0 || h <= 0) { carplay_on(place, 0, 0, 0, 0); screen_place(0, 0, 0, 0, 0); return 0; }
-  if (place == PLACE_FULL) { carplay_on(place, 0, 0, 0, 0); screen_place(carplay_x, carplay_y, cw, ch, 0); return 1; }
+  carplay_on(place);
+  if (place == PLACE_NONE || carplay_live != LIVE_YES || !cw || w <= 0 || h <= 0) { screen_place(0, 0, 0, 0, 0); return 0; }
+  if (place == PLACE_FULL) { screen_place(carplay_x, carplay_y, cw, ch, 0); return 1; }
   int rows = (int)((u32)(h * cw) / (u32)w);
   if (rows > ch) { rows = ch; h = (int)((u32)(w * ch) / (u32)cw); }
-  carplay_on(place, x, y - (ch - rows), touch_from, w == cw ? y + h : touch_from);
   screen_place(x, y, w, h, rows);
   return 1;
 }

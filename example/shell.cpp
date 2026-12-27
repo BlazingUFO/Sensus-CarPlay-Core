@@ -221,10 +221,8 @@ public:
   void show()
   {
     bool full = last.layoutState == 4;
-    int from = tile_top(last);
-    bool there = carplay_place(full ? PLACE_FULL : open() ? PLACE_TILE : PLACE_NONE, last.x, last.y, last.width, last.height, from);
+    bool there = carplay_place(full ? PLACE_FULL : open() ? PLACE_TILE : PLACE_NONE, last.x, last.y, last.width, last.height);
     shown = there ? carplay_w * 4096 + carplay_h : 0;
-    if (there && !full) screen_hole(last.x + last.width - 12 - 38, from + 12 + 38, 37); else screen_hole(0, 0, 0);      /* qml/main.qml has the button for full view there */
     set("live", carplay_live); set("pictureHeight", shown ? carplay_h : 0);
     view->quickWindow()->update();
   }

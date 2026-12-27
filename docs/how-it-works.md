@@ -87,11 +87,12 @@ picture's place. So the core
 * reads the kept touches, to find the finger that belongs to the press your page was told of, and
 * names it with `IPI_DiPO::NotifyTouchEvent` of `IPILib.dll`.
 
-The head unit does not tell the page of every swipe. So a swipe that begins on the picture is passed on without that. In the tile this holds
-for swipes up and down only, as the unit turns its pages with those to the side. A tap that the page did not hear of is never passed on: it may
+The head unit does not tell the page of every swipe. So a swipe that begins on the picture is passed on without that. A tap that the page did not hear of is never passed on: it may
 have been for something of the car's on top of the picture.
 
 The times of the touches are 16 bits long and begin anew every 65.5 seconds. `whole()` takes care of that.
+
+In the tile nothing is passed on, see the open questions.
 
 ## Another DiPO.exe
 
@@ -108,4 +109,7 @@ For another version, these have to be found again, and `CODE_SUM` set to its che
 * **The size after an update.** When the app was updated in the running car, the iPhone stayed at 748 × 480, even after it was connected again
   and although 748 × 856 was in the memory. A restart of the head unit without the iPhone helps: open the app, then connect the iPhone.
 * **Drawn pictures.** Why only about 30 a second were drawn, although more were decoded.
+* **Touches in the tile.** Passing them on works: the picture's place is then the tile's, moved up by the rows that are not shown. But the head
+  unit gets the same swipes and turns the pages of its home screen with them, so both move (tried in a car). A way to keep the swipes from the
+  head unit is not known. Taps alone could be passed on, with a button for full view: `screen_hole` leaves a place for one.
 * **Another size while connected.** `DipoClient.dll` shows no sign of a way to do it.

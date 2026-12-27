@@ -115,13 +115,11 @@ wait = QTest.qWait
 
 says = lambda: part("says").property("text") if part("says").isVisible() else ""
 place(3); look("tile, nothing yet"); did("opened: CarPlay is wanted", (2, 1)); check("no program yet", "Looking for" in says(), says())
-tell(car=1); look("tile, no iPhone"); check("no iPhone", says() == "Connect the iPhone.", says()); tap("touch"); did("and nothing to tap")
+tell(car=1); look("tile, no iPhone"); check("no iPhone", says() == "Connect the iPhone.", says()); tap("touch"); did("a tap tells the core nothing"); asked("but leads to full view", 1)
 tell(car=2); did("an iPhone comes: once more", (2, 1)); tell(live=1); look("asking"); check("it says so", says() == "Opening CarPlay.", says())
 tell(live=2, size=2, pictureHeight=856); look("tile, live"); check("the page makes room", not says())
-tap("touch"); did("a finger on the picture is told, and no more", (3, 1))
-check("the button is where the hole in the picture is", part("enlarge").mapRectToScene(part("enlarge").boundingRect()).getRect() == (668, 511, 76, 76))
-tap("enlarge"); asked("it leads to full view", 1); did("and is not told as a finger on the picture")
-place(4); look("full"); did("CarPlay goes on in full view"); check("without the button", not part("enlarge").isVisible())
+tap("touch"); asked("a tap on the picture in the tile leads to full view", 1); did("and is not told as a finger on the picture")
+place(4); look("full"); did("CarPlay goes on in full view"); tap("touch"); did("there a finger on the picture is told", (3, 1)); asked("and is nothing else", 0)
 tell(live=0, pictureHeight=0); look("given back"); check("the iPhone gave the screen back", "Tap to open" in says()); tap("touch"); did("a tap opens it", (2, 1))
 for live in (-1, -2, -3, -4): tell(live=live); look("ended %d" % live); check("it ended", "(%d)" % live in says(), says())
 tell(size=0); tap("touch"); did("a tap sets the size too, if it is not", (1, 1), (2, 1))

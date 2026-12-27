@@ -54,8 +54,8 @@ enum { PLACE_NONE, PLACE_TILE, PLACE_FULL };           /* not on the screen, ope
 /* Where the picture goes, in pixels of the screen; gives 1 if there is one now.
  * PLACE_FULL: the whole picture, in the middle of the full view, whatever x, y, w and h are.
  * PLACE_TILE: as wide as w, and as much of its lower part as fits into h, because the iPhone cannot be asked for another shape before it connects
- * anew. Touches are passed on from the row touch_from down (the unit takes those above for itself), if the picture has its own scale: w 748. */
-int carplay_place(int place, int x, int y, int w, int h, int touch_from);
+ * anew. No touches are passed on there: the unit turns the pages of its home screen with the same swipes (docs/how-it-works.md). */
+int carplay_place(int place, int x, int y, int w, int h);
 int screen_start(void);                                /* 0: OpenGL ES cannot be had */
 void screen_draw(void);                                /* on the drawing thread, with Qt's context: draws over what Qt has drawn, and leaves its settings alone */
 void screen_hole(int x, int y, int r);                 /* a round place left out of the picture, for a button of yours; r 0: none */
@@ -63,7 +63,7 @@ extern void (*volatile video_came)(void);              /* called for each decode
 extern volatile unsigned video_pictures, screen_drawn; /* how many have been decoded, and drawn */
 
 /* ---- touches ---- */
-void carplay_press(void);                              /* a finger has come down on the picture; where, the core finds out itself */
+void carplay_press(void);                              /* a finger has come down on the picture in full view; where, the core finds out itself */
 
 /* ---- the log: <data>out\view-NNNN.log, of the last three runs. %d %u %x %s %c, and %S for 16-bit text ---- */
 enum { LOG_ERROR, LOG_INFO, LOG_DETAIL };

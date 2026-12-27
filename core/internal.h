@@ -16,8 +16,7 @@ extern void *(*copy_fast)(void *, const void *, size_t);    /* the unit's own me
 void touch_stack(int pages);                           /* before a function with large frames runs on a thread */
 
 /* ---- carplay.c ---- */
-void carplay_on(int place, int x, int y, int from, int to);  /* PLACE_TILE: where the picture's upper left corner would be on the screen, in its
-                                                        * own scale, and which rows of the screen take touches for it; from == to: none */
+void carplay_on(int place);                            /* PLACE_... Only in full view are touches passed on */
 void set_start_codes(u8 *p, u32 n);                    /* in place of each unit's length */
 
 /* ---- video.c ---- */
