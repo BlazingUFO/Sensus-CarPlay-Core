@@ -25,7 +25,7 @@ These are the app's own pages, rendered on a PC. While CarPlay runs, its picture
 > **Installing unofficial software can permanently damage your car's head unit.** This software is provided as is, with no
 > warranty. You use it entirely at your own risk, and the authors accept no responsibility for any damage.
 >
-> It has run in **one car**, an XC40 with an IHU 3.2. 0.3.0 is the last version that was tried there, with the map on the driver display; 0.3.1 has not been yet.
+> It has run in **one car**, an XC40 with an IHU 3.2. 0.3.1 is the last version that was tried there, with the map on the driver display.
 
 > [!IMPORTANT]
 > **This project is not affiliated with Volvo or Apple in any way**, and **no Volvo VBF files or firmware are included or will be
@@ -84,8 +84,10 @@ If the car says *"a newer version is installed"*, build the file again with high
 
 1. Unplug the iPhone. The app says **Connect the iPhone.**
 2. In full view, choose **On** under **Map on the driver display**. In the tile, a tap on that leads to full view.
-3. Have the driver display show the car's own map: the iPhone's takes its place. Start no route in the car's own navigation: only one can guide, so
-   that ends the iPhone's route.
+3. In the car's own **Settings**, open **My Car**, **Displays**, **Driver Display Information** and choose **Show Map**. The names may differ a little.
+   The driver display then shows the car's own map without a destination, and the iPhone's takes its place. Without this setting the map goes
+   away as soon as the iPhone guides.
+   Start no route in the car's own navigation: only one can guide, so that ends the iPhone's route.
 4. Connect the iPhone.
 
 The iPhone's own map is there whatever is open in CarPlay, and the choice is kept. If CarPlay falls behind beside it, the map goes away until
