@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Runs CarPlayFull.exe, the very file for the unit, in an ARM emulator.
+"""Runs CarPlayExample.exe, the very file for the unit, in an ARM emulator.
 
   python build.py && python tests/test_unit.py [story] [-v]        needs: pip install "unicorn>=2"
 
@@ -28,8 +28,8 @@ STORY, VERBOSE = sys.argv[1], "-v" in sys.argv
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PKG = os.path.join(ROOT, "build", "pkg")
 UNIT = os.path.join(ROOT, "build", "test", STORY)
-HOME = "\\HDD3\\Qt\\0x000000DB\\"
-EXE = "CarPlayFull.exe"
+HOME = "\\HDD3\\Qt\\0x000000DC\\"
+EXE = "CarPlayExample.exe"
 STUBS, HEAP, HEAP_SIZE, STACKS, STACK, BACK, SHARED = 0x70000000, 0x20000000, 0x08000000, 0x60000000, 0x100000, 0x700FFF00, 0x58000000
 R = [UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3]
 NEVER = float("inf")
@@ -181,7 +181,8 @@ props, links, timers, drawn, updates, tiles = {}, {}, {}, {}, 0, []
 came, out_at, late, rows = 0, None, [], []                                   # signals on their way to the window's thread; when a picture was decoded; how long each took to be drawn
 layout = (0, 0, 0, 0, 0, 0, 0)
 running, free_mb = ["nk.exe", "QtArbiter.exe", "DiPO.exe", EXE], 2000
-MAY_WRITE = re.compile(r"\\HDD3\\Qt\\0x000000DB\\data|^\\UH\d\\CarPlay-logs\\view-\d+\.log$", re.I)
+owned = []                                                                   # names that other programs have
+MAY_WRITE = re.compile(r"\\HDD3\\Qt\\0x000000DC\\data|^\\UH\d\\CarPlay-logs\\view-\d+\.log$", re.I)
 
 
 class Decoder:
@@ -233,7 +234,7 @@ def on_call(_uc, at, _size, _):
     elif n == "memcpy": uc.mem_write(arg(0), bytes(uc.mem_read(arg(1), arg(2)))); return
     elif n == "Sleep": return pause("Sleep", now + max(1, arg(0)))
     elif n == "CreateEventW": r = handle("event " + (wstr(arg(3)) if arg(3) else "")); events[r] = bool(arg(2))
-    elif n == "CreateMutexW": r = handle("mutex " + (wstr(arg(2)) if arg(2) else ""))
+    elif n == "CreateMutexW": r = handle("mutex " + (wstr(arg(2)) if arg(2) else "")); last_error = 183 if arg(2) and wstr(arg(2)) in owned else 0
     elif n == "ReleaseMutex": held.remove(files[arg(0)]); r = 1
     elif n == "EventModify":
         events[arg(0)] = arg(1) == 3; r = 1
@@ -669,7 +670,7 @@ def start(before=lambda: None):
     os.makedirs(real("\\HDD7\\Qt"));
     for old in ("SD2#APL#DiPO.exe", "programs.txt", "copy-0001.log"): put(HOME + "data\\out\\" + old, b"old")
     layout = (8, 320, 748, 576, 8, 499, 3)
-    cmd = alloc(256); wput(cmd, '0x00000004 0x000000DB "" "" 0:3:1:0:0x0a:2')
+    cmd = alloc(256); wput(cmd, '0x00000004 0x000000DC "" "" 0:3:1:0:0x0a:2')
     Car.begin(); before()
     gui = Thread(base + entry, (1, 0, cmd), "first thread")
     check(EXE + " starts", run(gui) == "exec")
@@ -920,8 +921,10 @@ def smalltile():
 
 
 def rival():
-    running.append("Lysview.exe"); start(); place(4); press(1, 1); press(2, 1); advance(3000)
-    check("next to Lysview nothing is touched", now_is("car", "size", "live") == (-3, 0, 0) and not Car.written and not Car.says, (props, Car.written))
+    owned.append("CarPlayCoreOwner"); start(); place(4); press(1, 1); press(2, 1); advance(3000)
+    check("next to another app on this core nothing is touched", now_is("car", "size", "live") == (-3, 0, 0) and not Car.written and not Car.says, (props, Car.written))
+    owned.clear(); running.append("Lysview.exe"); advance(5000)
+    check("nor next to Lysview, which does not know of the name", props["car"] == -3 and not Car.written, props)
     running.remove("Lysview.exe"); check("once it is gone, all is as ever", until(lambda: props["car"] == 1 and picture_size() == Car.OURS, 6000), props)
 
 

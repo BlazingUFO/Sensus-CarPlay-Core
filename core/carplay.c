@@ -11,7 +11,7 @@
  *
  * All places and names below were read out of the programs of an IHU 3.2. Before anything is written, the code of the running DiPO.exe
  * is compared with those by a checksum; with any other, this does nothing. */
-#include "unit.h"
+#include "internal.h"
 #include "h264.h"
 
 volatile int carplay_link, carplay_size, carplay_live, carplay_x, carplay_y, carplay_w, carplay_h;
@@ -55,7 +55,7 @@ static int poke_word(u32 at, u32 v) { return poke(at, &v, 4); }
 
 typedef struct { DWORD size, usage, id, heap, module, threads, parent; LONG priority; DWORD flags; wchar_t exe[260]; DWORD base, key; } process_entry;
 
-static int rival;                                      /* Lysview runs: it writes the same places */
+static int rival;                                      /* Lysview runs: it writes the same places, and does not know of alone() */
 /* which programs run: gives DiPO.exe's number, and tells the log who has come and gone */
 static u32 programs(void)
 {
@@ -97,6 +97,18 @@ static u32 programs(void)
   for (i = 0; i < n; ) if (have[i].there) i++; else { LOG("[unit] %S has ended", have[i].exe); have[i] = have[--n]; }
   before = 1;
   return id;
+}
+
+/* Two apps on this core must not both write. The first one has this name for as long as it runs; the unit takes it back when the app ends, however it does. */
+static int alone(void)
+{
+  static HANDLE mine;
+  if (mine) return 1;
+  SetLastError(0);
+  HANDLE h = CreateMutexW(0, 0, L"CarPlayCoreOwner");
+  if (h && GetLastError() == 183) { CloseHandle(h); return 0; }
+  mine = h;
+  return 1;
 }
 
 static int known(void)
@@ -271,7 +283,7 @@ static int look(void)                                  /* 0: DiPO.exe is not the
 
 /* ---- the picture's place, for touches ---- */
 static volatile int tile_x, tile_y, tile_from, tile_to;
-void carplay_tile(int x, int y, int from, int to) { tile_from = tile_to; tile_x = x; tile_y = y; tile_from = from; tile_to = to; }
+void carplay_on(int place, int x, int y, int from, int to) { tile_from = tile_to; tile_x = x; tile_y = y; tile_from = from; tile_to = to; full = place; }
 static u32 area_was[4];
 static void place_touches(const u32 *a)
 {
@@ -489,7 +501,7 @@ static u32 free_memory(void)                           /* in MB, of the whole un
  * the first minute of that: if a start finds it, the last one ended badly, and this one leaves the size alone. ---- */
 enum { SETTLE_MS = 60000 };
 static u32 trying;                                     /* since when; 0: not */
-static const wchar_t *kept(const wchar_t *name) { static wchar_t w[2][300]; static int i; i ^= 1; wsprintfW(w[i], L"%s%s", g_data, name); return w[i]; }
+static const wchar_t *kept(const wchar_t *name) { static wchar_t w[2][300]; static int i; i ^= 1; wsprintfW(w[i], L"%s%s", core->data, name); return w[i]; }
 static int there(const wchar_t *name) { return GetFileAttributesW(kept(name)) != 0xFFFFFFFFu; }
 static int leave_mark(const wchar_t *name)
 {
@@ -557,7 +569,7 @@ static DWORD worker(void *unused)
         if (searched && now - searched < 2000) continue;
         searched = now | 1;
         if ((carplay_link < 0 && carplay_link != LINK_RIVAL) || !(dipo_id = programs())) continue;
-        if (rival) { if (carplay_link != LINK_RIVAL) LOG("[car] Lysview runs too: nothing is changed"); carplay_link = LINK_RIVAL; continue; }
+        if (rival || !alone()) { if (carplay_link != LINK_RIVAL) LOG("[car] another app shows CarPlay in this way already: nothing is changed"); carplay_link = LINK_RIVAL; continue; }
         dipo = open_process(0, 0, dipo_id);
         if (!dipo) dipo = open_process(0x1F0FFF, 0, dipo_id);
         LOG("[car] DiPO.exe is process %x, handle %x, error %u", dipo_id, (u32)dipo, dipo ? 0 : GetLastError());
@@ -591,7 +603,7 @@ static DWORD worker(void *unused)
       taken = 0; tries = 0; changed = now;
     }
     /* if the menu said "CarPlay" last and this page is there all the same for three seconds, that is out of date */
-    if (!taken && (is.status == SAID_MEDIA || is.status == SAID_OTHER ? now - changed > 500 : is.status == SAID_CARPLAY && full == ON_FULL && now - changed > 3000)) {
+    if (!taken && (is.status == SAID_MEDIA || is.status == SAID_OTHER ? now - changed > 500 : is.status == SAID_CARPLAY && full == PLACE_FULL && now - changed > 3000)) {
       if (tries++ >= 3 || !take()) { LOGE("[car] given up after %u tries", tries); int how = tries > 3 ? LIVE_NO_PICTURE : LIVE_NO_ANSWER; wanted = 0; state = 0; end_live(how); continue; }
       since = decoded_at = GetTickCount(); decoded = video_pictures; need_key = 1; lost = 0; given = count.pictures;
       continue;
@@ -603,7 +615,7 @@ static DWORD worker(void *unused)
 
     if (video_pictures != decoded) { decoded = video_pictures; decoded_at = now; given = count.pictures; carplay_live = LIVE_YES; if (now - since > 20000) tries = 0; }
     if (carplay_w) {
-      int tile = full == ON_TILE && tile_to > tile_from;
+      int tile = full == PLACE_TILE && tile_to > tile_from;
       const u32 a[4] = { (u32)(tile ? tile_x : carplay_x), (u32)(tile ? tile_y : carplay_y), (u32)carplay_w, (u32)carplay_h };
       if (looked == now) { place_touches(a); if (is.input && !word(is.input + 0x38)) poke_word(is.input + 0x38, 1); }
     }
@@ -653,7 +665,7 @@ static DWORD fingers(void *unused)
 {
   static touch t[64];
   int (*name_finger)(BYTE, const u32 *, u32) = 0;
-  int done = 0, waits = 0, named = 0, tried = 0, mode = ON_NOTHING;
+  int done = 0, waits = 0, named = 0, tried = 0, mode = PLACE_NONE;
   u32 before = 0, named_at = 0;
   (void)unused;
   touch_stack(4);
@@ -663,7 +675,7 @@ static DWORD fingers(void *unused)
     if (full != mode) { mode = full; done = presses; waits = 0; before = now | 1; }      /* what was touched in the other place is not for this one */
     if (carplay_live == LIVE_YES && !tried++) name_finger = finger_call();
     if (carplay_live != LIVE_YES || !name_finger) { waits = 0; done = presses; continue; }
-    int tile = full == ON_TILE;
+    int tile = full == PLACE_TILE;
     if (tile && tile_to <= tile_from) { waits = 0; done = presses; continue; }
     int at_x = tile ? tile_x : carplay_x, at_y = tile ? tile_y : carplay_y;
     int pressed = done != presses;
@@ -704,6 +716,5 @@ static DWORD fingers(void *unused)
 void carplay_start(void) { first_size(); thread_start("carplay", worker, 0, 128 * 1024, 249); thread_start("fingers", fingers, 0, 0, 249); }
 void carplay_resize(void) { new_size = 1; }
 void carplay_show(int on) { if (on && carplay_live < 0) carplay_live = LIVE_NO; wanted = on; }
-void carplay_full(int on) { full = on; }
 void carplay_press(void) { presses++; }
 void carplay_end(void) { ending = 1; for (int i = 0; i < 100 && ending != 2; i++) Sleep(20); }

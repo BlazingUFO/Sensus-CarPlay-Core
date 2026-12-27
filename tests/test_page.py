@@ -113,39 +113,20 @@ says = lambda: part("says").property("text") if part("says").isVisible() else ""
 button = lambda: part("again").property("label") if part("again").isVisible() else ""
 wait = QTest.qWait
 
-tell(car=2, size=2); commands.clear()
-place(3); wait(150); asked("the unit is left to finish its move first", 0)
-wait(500); asked("opened with an iPhone connected: full view, without a tap", 1); did("and CarPlay already starts", (2, 1))
-tell(live=1); place(4); wait(700); wait(400); look("asking"); check("it says so, and there is no button", says() == "Opening CarPlay." and not button(), (says(), button()))
-did("it is not asked for twice")
-tell(live=2, pictureHeight=856); look("live"); check("the page makes room", not says() and not button() and not part("small").isVisible())
-tap("touch"); did("a finger on the picture is told", (3, 1)); check("no button for full view there", not part("enlarge").isVisible()); asked("and is nothing else", 0)
-place(3); wait(1000); look("tile, live"); did("the home button: CarPlay goes on in the tile"); asked("and it stays there", 0)
-check("with nothing of the page over it", not says() and not button())
-tap("touch"); did("a finger on the small picture is told too", (3, 1)); asked("and does not enlarge it", 0)
+says = lambda: part("says").property("text") if part("says").isVisible() else ""
+place(3); look("tile, nothing yet"); did("opened: CarPlay is wanted", (2, 1)); check("no program yet", "Looking for" in says(), says())
+tell(car=1); look("tile, no iPhone"); check("no iPhone", says() == "Connect the iPhone.", says()); tap("touch"); did("and nothing to tap")
+tell(car=2); did("an iPhone comes: once more", (2, 1)); tell(live=1); look("asking"); check("it says so", says() == "Opening CarPlay.", says())
+tell(live=2, size=2, pictureHeight=856); look("tile, live"); check("the page makes room", not says())
+tap("touch"); did("a finger on the picture is told, and no more", (3, 1))
 check("the button is where the hole in the picture is", part("enlarge").mapRectToScene(part("enlarge").boundingRect()).getRect() == (668, 511, 76, 76))
-tap("enlarge"); asked("the round button leads to full view", 1); did("and is not passed on")
-place(4); place(3); wait(700); asked("and home again", 0)
-place(2); did("closing the tile ends it", (2, 0)); tell(live=0, pictureHeight=0)
-place(3); wait(600); asked("the next opening leads to full view again", 1); did("with CarPlay", (2, 1))
-place(4); tell(live=2, pictureHeight=480, size=1); look("live, small"); check("a small picture says how it gets large", part("small").isVisible())
-place(3); check("but not in the tile", not part("small").isVisible())
-place(4); tell(size=2, live=0, pictureHeight=0); wait(1100); look("given back"); check("the iPhone gave the screen back: a button, and nothing by itself", button() == "CarPlay" and not commands, (button(), commands))
-tap("again"); did("which opens it", (2, 1)); check("and goes", not button(), button())
-for live, why in ((-1, "not found"), (-2, "did not answer"), (-3, "sent no picture"), (-4, "no second video decoder")):
-    tell(live=live); wait(1000); look("ended %d" % live); check("why it ended: " + why, why in says() and button() == "Try again", (says(), button()))
-tell(size=0); tap("again"); did("a tap sets the size too, if it is not", (1, 1), (2, 1))
-place(3); wait(1100); look("tile, ended"); check("the same in the tile", button() == "Try again"); commands.clear(); full.clear()
-
-tell(live=0, car=1, size=2); wait(1000); look("no iPhone"); check("no iPhone", says() == "Connect the iPhone." and not button(), (says(), button()))
-tell(car=2); wait(600); did("the iPhone comes: CarPlay by itself", (2, 1)); asked("in the tile, if that was open for long", 0)
-place(2); commands.clear(); tell(car=1); place(3); wait(600); did("opened without an iPhone: asked for all the same, it costs nothing", (2, 1)); asked("it stays on the home screen", 0)
-look("tile, no iPhone"); tell(car=2); wait(600); asked("until the iPhone is there", 1)
-commands.clear(); place(2); commands.clear(); place(3); place(2); wait(700); asked("closed at once: no full view", 0); did("and no CarPlay", (2, 0))
-place(4); tell(car=1, size=0); wait(1700); look("size left alone"); commands.clear(); tap("again"); did("after a bad start the size is set by a tap", (1, 1))
-for car, why in ((-1, "out of reach"), (-2, "another CarPlay program"), (-3, "Lysview is running"), (0, "Looking for")):
-    tell(car=car); look("car %d" % car); check(why, why in says() and not button(), (says(), button()))
-place(3); look("tile, Lysview"); 
+tap("enlarge"); asked("it leads to full view", 1); did("and is not told as a finger on the picture")
+place(4); look("full"); did("CarPlay goes on in full view"); check("without the button", not part("enlarge").isVisible())
+tell(live=0, pictureHeight=0); look("given back"); check("the iPhone gave the screen back", "Tap to open" in says()); tap("touch"); did("a tap opens it", (2, 1))
+for live in (-1, -2, -3, -4): tell(live=live); look("ended %d" % live); check("it ended", "(%d)" % live in says(), says())
+tell(size=0); tap("touch"); did("a tap sets the size too, if it is not", (1, 1), (2, 1))
+for car, why in ((-1, "out of reach"), (-2, "another CarPlay program"), (-3, "Only one can")): tell(car=car); look("car %d" % car); check(why, why in says(), says())
+place(2); did("closed: no more CarPlay", (2, 0))
 warnings = [w for w in warnings if "Injection of parameters" not in w]      # Qt 6 wants another way to write it, which Qt 5.1 does not know
 check("no warnings from the page", not warnings, warnings)
 sys.exit(1 if failed else 0)

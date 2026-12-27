@@ -1,7 +1,11 @@
-/* view.h - what the C++ files of the app share */
+/* view.h - what the C++ files of the example share */
 #pragma once
 #include "qt_min.h"
-#include "unit.h"
+#include "carplay_core.h"
+#include "util.h"
+
+extern "C" wchar_t g_base[260];                      /* the app's folder on the unit, "...\0x000000DC\" */
+extern "C" wchar_t g_data[300];                      /* "...\0x000000DC\data\" */
 
 inline void *operator new(unsigned int, void *p) { return p; }
 

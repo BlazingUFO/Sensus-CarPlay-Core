@@ -1,5 +1,6 @@
-CarPlay Full | Personal, noncommercial project
-A changed copy of Lysview (https://github.com/Lystic317/lysviewv2.0), cut down to CarPlay in full view. Changed by nis057489 in December 2026.
+CarPlay Core | Personal, noncommercial project
+Made from Lysview (https://github.com/Lystic317/lysviewv2.0) by way of CarPlay Full (https://github.com/nis057489/Sensus_Fullscreen_Carplay).
+Changed by nis057489 in December 2026: only CarPlay is left, split into a core and an example, with up to 60 pictures a second.
 Experimental. Not affiliated with Volvo or Apple.
 
 Copyright (C) 2026 Zephyre195

@@ -74,7 +74,7 @@ static void describe(QIVIBuiltInSystemUI *ui, bool collapsed)
 {
   void *text[3];
   if (!register_app) return;
-  put_text(&text[0], collapsed ? L"CarPlay Full" : L"");
+  put_text(&text[0], collapsed ? L"CarPlay Example" : L"");
   put_text(&text[1], L"");
   put_text(&text[2], collapsed ? tile_picture : L"");
   register_app(ui, &text[0], &text[1], &text[2], 0, 0, 0, 0, 0);
@@ -221,19 +221,10 @@ public:
   void show()
   {
     bool full = last.layoutState == 4;
-    carplay_full(full ? ON_FULL : open() ? ON_TILE : ON_NOTHING);
-    shown = open() && carplay_live == LIVE_YES ? carplay_w * 4096 + carplay_h : 0;
-    if (shown && full) screen_place(carplay_x, carplay_y, carplay_w, carplay_h, 0), screen_hole(0, 0, 0);
-    else if (shown) {                                  /* as wide as the tile, and as much of it as there is room for */
-      int top = last.y, w = last.width, h = last.height;
-      int rows = (int)((unsigned)(h * carplay_w) / (unsigned)w);
-      if (rows > carplay_h) { rows = carplay_h; h = (int)((unsigned)(w * carplay_h) / (unsigned)carplay_w); }
-      screen_place(last.x, top, w, h, rows);
-      int from = tile_top(last);                       /* touches only where the page has the picture's own scale */
-      carplay_tile(last.x, top - (carplay_h - rows), from, w == carplay_w ? top + h : from);
-      screen_hole(last.x + last.width - 12 - 38, from + 12 + 38, 37);      /* qml/main.qml has the button for full view there */
-    }
-    else screen_place(0, 0, 0, 0, 0);
+    int from = tile_top(last);
+    bool there = carplay_place(full ? PLACE_FULL : open() ? PLACE_TILE : PLACE_NONE, last.x, last.y, last.width, last.height, from);
+    shown = there ? carplay_w * 4096 + carplay_h : 0;
+    if (there && !full) screen_hole(last.x + last.width - 12 - 38, from + 12 + 38, 37); else screen_hole(0, 0, 0);      /* qml/main.qml has the button for full view there */
     set("live", carplay_live); set("pictureHeight", shown ? carplay_h : 0);
     view->quickWindow()->update();
   }

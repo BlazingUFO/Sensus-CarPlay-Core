@@ -1,13 +1,13 @@
 /* log.c - the log. A line goes into memory and a thread takes it to the disk five times a second, so writing one costs no time
  * where it is written. Every run has a file of its own in data\out, and only the last ones are kept. Nothing private belongs into a line.
  * From SensusMirror. */
-#include "unit.h"
+#include "internal.h"
 
 #define ROOM (512 * 1024u)
 #define FILE_MOST (6u * 1024 * 1024)                   /* then only what matters, and nothing after twice that */
 #define RUNS 3
-const wchar_t *g_data;
-wchar_t g_out[300];
+const core_app *core;
+static wchar_t g_out[300];
 static lock lk;
 static char *mem;
 static u32 put_at, got_at, lost, written;
@@ -86,14 +86,14 @@ static DWORD log_thread(void *unused)
   return 0;
 }
 
-/* The logs, also to a USB stick on which somebody has made the folder "CarPlay-logs": nothing goes to any other stick. A thread of its own,
+/* The logs, also to a USB stick on which somebody has made the folder that the app names: nothing goes to any other stick. A thread of its own,
  * as a stick may be slow. Of this run's log only what is new is added; `whole`: the file is written anew. */
 static void to_stick(const wchar_t *stick, const wchar_t *from, int whole)
 {
   static BYTE piece[16384];
   wchar_t path[340];
   DWORD n, put;
-  wsprintfW(path, L"\\%s\\CarPlay-logs\\%s", stick, from + ihu_wcslen(g_out) + 1);
+  wsprintfW(path, L"\\%s\\%s\\%s", stick, core->stick_logs, from + ihu_wcslen(g_out) + 1);
   HANDLE a = CreateFileW(from, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, 0, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
   if (a == INVALID_HANDLE_VALUE) return;
   HANDLE b = CreateFileW(path, GENERIC_WRITE, 0, 0, whole ? CREATE_ALWAYS : OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
@@ -111,7 +111,7 @@ static void logs_to_stick(const wchar_t *stick)
   static wchar_t last[64];                             /* the stick that has the older ones already */
   wchar_t path[340];
   int same = 1;
-  wsprintfW(path, L"\\%s\\CarPlay-logs", stick);
+  wsprintfW(path, L"\\%s\\%s", stick, core->stick_logs);
   if (GetFileAttributesW(path) == 0xFFFFFFFFu) return;
   for (int i = 0; i < 63 && (same = last[i] == stick[i]) && stick[i]; i++) ;
   if (!same) {
@@ -144,13 +144,13 @@ static int number_of(const wchar_t *name)              /* "view-0012.log" -> 12,
   return n;
 }
 
-void log_start(void)
+static void log_start(void)
 {
   WIN32_FIND_DATAW r;
   int last = 0;
   lock_init(&lk);
   mem = ihu_alloc(ROOM);
-  wsprintfW(g_out, L"%sout", g_data);
+  wsprintfW(g_out, L"%sout", core->data);
   CreateDirectoryW(g_out, 0);
   wsprintfW(file, L"%s\\*", g_out);
   for (int pass = 0; pass < 2; pass++) {
@@ -170,16 +170,23 @@ void log_start(void)
   wsprintfW(file, L"%s\\view-%04d.log", g_out, last);
   out = CreateFileW(file, GENERIC_WRITE, FILE_SHARE_READ, 0, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
   started = mem != 0;
-  HANDLE core = LoadLibraryW(L"coredll.dll");
-  void *(*fast)(void *, const void *, size_t) = core ? GetProcAddressW(core, L"memcpy") : 0;
-  void *(*handler)(DWORD, void *) = core ? GetProcAddressW(core, L"AddVectoredExceptionHandler") : 0;
+  HANDLE unit = LoadLibraryW(L"coredll.dll");
+  void *(*fast)(void *, const void *, size_t) = unit ? GetProcAddressW(unit, L"memcpy") : 0;
+  void *(*handler)(DWORD, void *) = unit ? GetProcAddressW(unit, L"AddVectoredExceptionHandler") : 0;
   if (fast) copy_fast = fast;
   if (handler) handler(1, on_crash);
   WORD t[8] = { 0 };
   GetLocalTime(t);
   LOG("[log] run %d, %04d-%02d-%02d %02d:%02d:%02d by the unit's clock; the numbers in front are seconds since the unit started", last, t[0], t[1], t[3], t[4], t[5], t[6]);
 }
-void log_run(void) { wake = CreateEventW(0, 0, 0, 0); thread_start("log", log_thread, 0, 0, 251); thread_start("stick", stick_thread, 0, 0, 252); }
+void core_start(const core_app *app)
+{
+  core = app;
+  log_start();
+  wake = CreateEventW(0, 0, 0, 0);
+  thread_start("log", log_thread, 0, 0, 251);
+  if (app->stick_logs) thread_start("stick", stick_thread, 0, 0, 252);
+}
 
 void log_sync(void)
 {
@@ -206,7 +213,7 @@ HANDLE thread_start(const char *name, DWORD (*fn)(void *), void *arg, DWORD stac
   HANDLE th = CreateThread(0, stack, fn, arg, stack ? 0x10000 /* STACK_SIZE_PARAM_IS_A_RESERVATION */ : 0, &id);
   if (!th) { LOGE("[thread] %s cannot be started, error %u", name, GetLastError()); return 0; }
   static int (*set)(HANDLE, int);
-  if (!set) { HANDLE core = LoadLibraryW(L"coredll.dll"); if (core) set = GetProcAddressW(core, L"CeSetThreadPriority"); }
+  if (!set) { HANDLE unit = LoadLibraryW(L"coredll.dll"); if (unit) set = GetProcAddressW(unit, L"CeSetThreadPriority"); }
   int ok = priority != 251 && set ? set(th, priority) : 1;
   LOGD("[thread] %s: %x, priority %d%s", name, id, priority, ok ? "" : " refused");
   return th;

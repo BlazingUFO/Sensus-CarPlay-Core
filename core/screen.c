@@ -3,7 +3,7 @@
  * It runs inside Qt's afterRendering signal, with Qt's context current, and leaves every setting as it was. The
  * functions are looked up in the library that the unit's Qt itself uses. None that takes a float is called: the
  * unit's libraries want those in other registers than this compiler puts them. From SensusAuto. */
-#include "unit.h"
+#include "internal.h"
 
 enum {
   TRIANGLE_STRIP = 5, UNSIGNED_BYTE = 0x1401, FLOAT = 0x1406, LUMINANCE = 0x1909, LUMINANCE_ALPHA = 0x190A, TEXTURE_2D = 0x0DE1, LINEAR = 0x2601, CLAMP = 0x812F,
@@ -49,7 +49,7 @@ int screen_start(void)
   return 1;
 }
 
-void screen_place(int x, int y, int w, int h, int rows) { pw = 0; px = x; py = y; ph = h; prows = rows; pw = w; }
+static void screen_place(int x, int y, int w, int h, int rows) { pw = 0; px = x; py = y; ph = h; prows = rows; pw = w; }
 void screen_hole(int x, int y, int r) { hr = 0; hx = x; hy = y; hr = r; }
 
 static const char vertex_text[] =
@@ -176,4 +176,16 @@ void screen_draw(void)
   t = GetTickCount() - t;
   if (t > 25) slow++;
   if (++told == 600) { LOGD("[screen] of 600 pictures %u took more than 25 ms to hand to OpenGL", slow); told = slow = 0; }
+}
+
+int carplay_place(int place, int x, int y, int w, int h, int touch_from)
+{
+  int cw = carplay_w, ch = carplay_h;                  /* the other thread takes carplay_w away first */
+  if (place == PLACE_NONE || carplay_live != LIVE_YES || !cw || w <= 0 || h <= 0) { carplay_on(place, 0, 0, 0, 0); screen_place(0, 0, 0, 0, 0); return 0; }
+  if (place == PLACE_FULL) { carplay_on(place, 0, 0, 0, 0); screen_place(carplay_x, carplay_y, cw, ch, 0); return 1; }
+  int rows = (int)((u32)(h * cw) / (u32)w);
+  if (rows > ch) { rows = ch; h = (int)((u32)(w * ch) / (u32)cw); }
+  carplay_on(place, x, y - (ch - rows), touch_from, w == cw ? y + h : touch_from);
+  screen_place(x, y, w, h, rows);
+  return 1;
 }
