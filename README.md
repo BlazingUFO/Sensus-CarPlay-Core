@@ -19,7 +19,7 @@ What is different from Lysview:
 > **Installing unofficial software can permanently damage your car's head unit.** This software is provided as is, with no
 > warranty. You use it entirely at your own risk, and the authors accept no responsibility for any damage.
 >
-> It has run in **one car**, an XC40 with an IHU 3.2.
+> It has run in **one car**, an XC40 with an IHU 3.2. 0.1.4, the first version on CarPlay Core, has not been tried there yet.
 
 > [!IMPORTANT]
 > **This project is not affiliated with Volvo or Apple in any way**, and **no Volvo VBF files or firmware are included or will be
@@ -29,29 +29,29 @@ What is different from Lysview:
 
 * A Volvo with an **IHU 3.2** head unit, with CarPlay already enabled. With any other CarPlay program than the one it was made
   for, the app changes nothing and says so.
-* **Lysview must not be installed.** Both write the same places in the head unit's memory. Next to Lysview this app does nothing and
-  says so.
+* **Lysview must not be installed.** It writes the same places in the head unit's memory, and so do all apps that are made on CarPlay Core.
+  Next to one of them this app does nothing and says so.
 * A USB stick formatted as **FAT32**.
 * A computer with Python 3.9 or newer and an internet connection.
 
 ## 1. Build the file for the USB stick
 
-Download this repository (**Code**, **Download ZIP**, then unpack it) or clone it. In its folder:
+The part that shows CarPlay is a repository of its own, [CarPlay Core](https://github.com/nis057489/Sensus-CarPlay-Core), and is in here as a
+git submodule. So clone this repository with it; **Download ZIP** leaves it out:
 
 ```sh
+git clone --recurse-submodules https://github.com/nis057489/Sensus_Fullscreen_Carplay
+cd Sensus_Fullscreen_Carplay
 pip install ziglang pillow
+python carplay-core/build.py --app . usb AA
 ```
 
-```sh
-python build.py usb AA
-```
-
-This makes one file, `build/usb/CarPlayF_v0.1.3.vbf`.
+This makes one file, `build/usb/CarPlayF_v0.1.4.vbf`.
 
 `AA` are the version letters: two capital letters. The car skips a file whose letters it already has, so **use higher ones for
 every new file** (`AB`, `AC`, ... `BA`). Other community apps installed from USB can use the same part number (31667039), so also
 go higher than the letters you used for those. If your car needs another part number, put it behind the letters:
-`python build.py usb AA 32218469`.
+`python carplay-core/build.py --app . usb AA 32218469`.
 
 ## 2. Install it from the USB stick
 
@@ -94,10 +94,12 @@ Good to know:
 
 ## How it works
 
-The car's own program `DiPO.exe` talks to the iPhone, and still does. This app ([view/carplay.c](view/carplay.c)) writes a larger
-picture size into that program's memory, tells it that CarPlay is on the screen, reads the H.264 stream along with the car's own
-player, and shows it through a decoder of its own. Before it writes anything, it compares the running program with the one it was
-made for by a checksum. The page ([qml/main.qml](qml/main.qml)) decides when to go to full view.
+[CarPlay Core](https://github.com/nis057489/Sensus-CarPlay-Core) does the work: it makes the car's own CarPlay program ask the iPhone for a
+larger picture, decodes and draws it, and passes touches on. [How that works](https://github.com/nis057489/Sensus-CarPlay-Core/blob/main/docs/how-it-works.md)
+is written down there. What is in here is the app: its page ([qml/main.qml](qml/main.qml)), which decides when to go to full view, its icon and
+its settings ([app.conf](app.conf)).
+
+To take over a newer core: `git submodule update --remote carplay-core`, then build and test.
 
 ## Tests
 
@@ -108,21 +110,17 @@ pip install PySide6 "unicorn>=2"
 ```
 
 ```sh
+python carplay-core/build.py --app .
 python tests/test_page.py
+APP_PKG=build/pkg python carplay-core/tests/test_unit.py
 ```
-
-```sh
-python tests/test_unit.py
-```
-
-Run `python build.py` first.
 
 ## Licence
 
 * The app is under the [GPL 2.0](LICENSE). See [NOTICE.txt](NOTICE.txt).
-* The build tools in `ihu/` are by aaayd, from [SPAppstore](https://github.com/aaayd/SPAppstore), under the
-  [PolyForm Noncommercial License 1.0.0](ihu/LICENSE.md): any noncommercial use is allowed, selling is not.
-* `ihu/openihu/` is from the OpenIHU SDK, under the [MIT licence](ihu/openihu/LICENSE).
+* The build tools in `carplay-core/ihu/` are by aaayd, from [SPAppstore](https://github.com/aaayd/SPAppstore), under the
+  [PolyForm Noncommercial License 1.0.0](https://github.com/nis057489/Sensus-CarPlay-Core/blob/main/ihu/LICENSE.md): any noncommercial use is allowed, selling is not.
+* `carplay-core/ihu/openihu/` is from the OpenIHU SDK, under the [MIT licence](https://github.com/nis057489/Sensus-CarPlay-Core/blob/main/ihu/openihu/LICENSE).
 
 ## Credits
 

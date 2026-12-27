@@ -1,7 +1,7 @@
 // CarPlay Full - the page: how things stand, one button, and the place for the iPhone's picture. From Lysview, with all else taken out.
 //
-// The window covers all 768 x 1024 pixels, see-through; view/shell.cpp sets the properties below. 748 x 856 of it are the app's in
-// full view. view/screen.c draws the iPhone's picture over this page.
+// The window covers all 768 x 1024 pixels, see-through; carplay-core/example/shell.cpp sets the properties below. 748 x 856 of it are the app's in
+// full view. The core draws the iPhone's picture over this page.
 //
 // Opening the app is all there is to do: with an iPhone connected it asks for full view by itself, once for each opening. After the home button
 // the lower part of CarPlay goes on in the app's place on the home screen; a tap there leads back to full view.
@@ -18,7 +18,7 @@ Item {
     property int safeHeight: 0
     property int freeY: 0                         // on the home screen the unit takes the touches above this
     property int layoutState: 0                   // 2: closed on the home screen, 3: open there, 4: full view
-    property int car: 0                           // the car's CarPlay program. -3: Lysview runs too, -2: another one than we know, -1: out of reach, 0: not found yet, 1: there, 2: with an iPhone
+    property int car: 0                           // the car's CarPlay program. -3: another app shows CarPlay already, -2: another one than we know, -1: out of reach, 0: not found yet, 1: there, 2: with an iPhone
     property int size: 0                          // 0: the car's own, 1: full once the iPhone is unplugged, 2: full
     property int live: 0                          // 0: no, 1: the iPhone is asked, 2: its picture is there, below 0: why it ended
     property int pictureHeight: 0                 // of the iPhone's picture while it is on the screen
@@ -51,7 +51,7 @@ Item {
     function show() { asked.restart(); command(2, 1) }
 
     property string says: {
-        if (car === -3) return "Lysview is running too, and only one of the two can. Uninstall it, then restart the screen."
+        if (car === -3) return "Another CarPlay app is running, and only one can. Uninstall Lysview if you have it, then restart the screen."
         if (car === -2) return "This car has another CarPlay program. Nothing was changed."
         if (car === -1) return "The car's CarPlay program is out of reach. Nothing was changed."
         if (car === 0) return "Looking for the car's CarPlay program."

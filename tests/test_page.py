@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Drives the packaged page on a PC the way view/shell.cpp does on the unit.
+"""Drives the packaged page on a PC the way carplay-core/example/shell.cpp does on the unit.
 
-  python build.py && python tests/test_page.py [folder for screenshots]
+  python carplay-core/build.py --app . && python tests/test_page.py [folder for screenshots]
 
-Needs PySide6. A PC has Qt 6, the unit Qt 5.1. test_unit.py runs the program itself."""
+Needs PySide6. A PC has Qt 6, the unit Qt 5.1. carplay-core/tests/test_unit.py runs the program itself."""
 import os
 import sys
 import traceback
@@ -141,7 +141,7 @@ place(2); commands.clear(); tell(car=1); place(3); wait(600); did("opened withou
 look("tile, no iPhone"); tell(car=2); wait(600); asked("until the iPhone is there", 1)
 commands.clear(); place(2); commands.clear(); place(3); place(2); wait(700); asked("closed at once: no full view", 0); did("and no CarPlay", (2, 0))
 place(4); tell(car=1, size=0); wait(1700); look("size left alone"); commands.clear(); tap("again"); did("after a bad start the size is set by a tap", (1, 1))
-for car, why in ((-1, "out of reach"), (-2, "another CarPlay program"), (-3, "Lysview is running"), (0, "Looking for")):
+for car, why in ((-1, "out of reach"), (-2, "another CarPlay program"), (-3, "Another CarPlay app"), (0, "Looking for")):
     tell(car=car); look("car %d" % car); check(why, why in says() and not button(), (says(), button()))
 place(3); look("tile, Lysview"); 
 warnings = [w for w in warnings if "Injection of parameters" not in w]      # Qt 6 wants another way to write it, which Qt 5.1 does not know
