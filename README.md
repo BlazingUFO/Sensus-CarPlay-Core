@@ -25,7 +25,7 @@ These are the app's own pages, rendered on a PC. While CarPlay runs, its picture
 > **Installing unofficial software can permanently damage your car's head unit.** This software is provided as is, with no
 > warranty. You use it entirely at your own risk, and the authors accept no responsibility for any damage.
 >
-> It has run in **one car**, an XC40 with an IHU 3.2. 0.1.4 is the last version that was tried there; 0.2.0 has not been yet.
+> It has run in **one car**, an XC40 with an IHU 3.2. 0.1.4 is the last version that was tried there; 0.2.1 has not been yet.
 
 > [!IMPORTANT]
 > **This project is not affiliated with Volvo or Apple in any way**, and **no Volvo VBF files or firmware are included or will be
@@ -33,8 +33,8 @@ These are the app's own pages, rendered on a PC. While CarPlay runs, its picture
 
 ## What you need
 
-* A Volvo with an **IHU 3.2** head unit, with CarPlay already enabled. With any other CarPlay program than the one it was made
-  for, the app changes nothing and says so.
+* A Volvo with an **IHU 3.2** head unit, with CarPlay already enabled. Two builds of the car's CarPlay
+  program are known, `4971FD1F` and `0F5D5C05`; the second one has not been tried in a car with this app yet. With any other the app changes nothing and says so.
 * **Lysview must not be installed.** It writes the same places in the head unit's memory, and so do all apps that are made on CarPlay Core.
   Next to one of them this app does nothing and says so.
 * A USB stick formatted as **FAT32**.
@@ -52,7 +52,7 @@ pip install ziglang pillow
 python carplay-core/build.py --app . usb AA
 ```
 
-This makes one file, `build/usb/CarPlayF_v0.2.0.vbf`.
+This makes one file, `build/usb/CarPlayF_v0.2.1.vbf`.
 
 `AA` are the version letters: two capital letters. The car skips a file whose letters it already has, so **use higher ones for
 every new file** (`AB`, `AC`, ... `BA`). Other community apps installed from USB can use the same part number (31667039), so also
