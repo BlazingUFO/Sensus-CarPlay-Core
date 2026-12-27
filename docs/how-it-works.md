@@ -120,7 +120,8 @@ Lysview 2.0 has it, the iPhone sends one of the middle screen, and CarPlay ended
 or CarPlay ends. Not tried in a car yet.
 
 **Only one route.** `carplay_route` says who guides one: the iPhone or the car's own navigation. The one that starts ends the other's: DiPO.exe
-tells the iPhone (`notifyRouteGuideStatus`). So the driver display has to show the car's map, without a route in it.
+tells the iPhone (`notifyRouteGuideStatus`). So the driver display has to show the car's map, without a route in it. For that the car has a setting: **Settings**, **My Car**, **Displays**,
+**Driver Display Information**, **Show Map**. Without it the map is there only while the car itself guides, and goes when the iPhone begins to.
 
 **The middle screen comes first.** It is still asked for at 60 a second (Lysview goes down to 30), and the map's threads are less urgent than all of
 its own. When ten of its pictures wait for the decoder for a tenth of a second, or two times five seconds in a row are bad (`dim_watch`), the map is not
