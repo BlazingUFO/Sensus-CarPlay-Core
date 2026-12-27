@@ -436,12 +436,22 @@ static void keep_from(const u8 *y, const u8 *uv, u32 row, void *(*copy)(void *, 
   int to;
   need = w * h * 3 / 2;
   if (picture_room < need) {
+    u8 *next_pic[3] = { 0, 0, 0 };
+    int ok = 1;
+    for (int i = 0; i < 3; i++) {
+      next_pic[i] = ihu_alloc(need);
+      if (!next_pic[i]) { ok = 0; break; }
+    }
+    if (!ok) {
+      for (int i = 0; i < 3; i++) if (next_pic[i]) ihu_free(next_pic[i]);
+      LOGE("[video] no memory for pictures");
+      return;
+    }
     lock_in(&lk);
     newest = showing = -1;
-    for (int i = 0; i < 3; i++) picture[i] = ihu_alloc(need);     /* the old ones are left: one may be on its way to the screen */
-    picture_room = picture[0] && picture[1] && picture[2] ? need : 0;
+    for (int i = 0; i < 3; i++) picture[i] = next_pic[i];     /* the old ones are left: one may be on its way to the screen */
+    picture_room = need;
     lock_out(&lk);
-    if (!picture_room) { LOGE("[video] no memory for pictures"); return; }
   }
   lock_in(&lk);
   for (to = 0; to == newest || to == showing; to++) ;
