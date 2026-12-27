@@ -195,9 +195,14 @@ void session_start(void)
 /* An IHU 3.0 is the one without libomxr_core.dll. Its driver display is reached in another way than that of a 3.2: clusterout.c, not plane.c */
 int old_unit(void)
 {
-  static int old = -1;
-  if (old < 0) old = !LoadLibraryW(L"libomxr_core.dll");
-  return old;
+  static volatile int old_state, old_at_it;
+  int st = __atomic_load_n(&old_state, __ATOMIC_ACQUIRE);
+  if (st) return st == 1;
+  while (__atomic_exchange_n(&old_at_it, 1, __ATOMIC_ACQUIRE)) Sleep(1);
+  st = __atomic_load_n(&old_state, __ATOMIC_ACQUIRE);
+  if (!st) { st = LoadLibraryW(L"libomxr_core.dll") ? 2 : 1; __atomic_store_n(&old_state, st, __ATOMIC_RELEASE); }
+  __atomic_store_n(&old_at_it, 0, __ATOMIC_RELEASE);
+  return st == 1;
 }
 
 /* the picture the phone is asked for, and the part of it that is shown */
@@ -228,46 +233,48 @@ int session_dpi_normal(void)
 void session_open(int wireless)
 {
   static aa_config c;
-  int w, h;
+  int w, h, uw, uh, cx, cy, wide, ours_map, t_ours = 0;
   touch_stack(40);
-  by_air = wireless; silent = 0;
-  shape(&w, &h, &used_w, &used_h);
+  silent = 0;
+  shape(&w, &h, &uw, &uh);
   memset(&c, 0, sizeof c);
   c.width = w; c.height = h; c.fps = video_plane() ? 30 : g_set.fps;
-  c.margin_w = w - used_w; c.margin_h = h - used_h;
-  part_h = used_h * part / 10000 & ~1;
-  crop_x = c.margin_w / 2; crop_y = c.margin_h / 2;
-  c.dpi = g_set.dpi ? g_set.dpi : 160 * used_w * g_set.size / (g_set.full_w * 100);
-  c.touch_w = used_w; c.touch_h = used_h;
+  c.margin_w = w - uw; c.margin_h = h - uh;
+  cx = c.margin_w / 2; cy = c.margin_h / 2;
+  c.dpi = g_set.dpi ? g_set.dpi : 160 * uw * g_set.size / (g_set.full_w * 100);
+  c.touch_w = uw; c.touch_h = uh;
   c.unacked = wireless && g_set.unacked < 8 ? 8 : g_set.unacked;      /* an answer takes longer through the air */
   c.right_hand_drive = g_set.right_hand_drive; c.mic = 1 /* switched off it is silent, see mic.c */; c.hide_clock = g_set.hide_clock;
   c.protocol = g_set.protocol;
   c.silence = wireless ? 10000 : 5000;                 /* seen on the cable: a phone that takes and gives nothing until it is reset */
   c.map_dpi = g_set.map && g_set.display ? g_set.map_dpi : 0;
-  map_wide = g_set.map == MAP_LIVE;
-  c.map_w = map_wide ? AA_MAP_LIVE_W : AA_MAP_H;
-  map_wide = map_wide && c.map_dpi;
-  map_ours = map_wide && old_unit();                   /* a 3.2 has the same map, and shows it with map.c and plane.c */
-  c.map_ahead = map_ours ? 2 : map_wide ? 3 : 1;       /* the faster units take one more, and pass over what is late */
-  map_over = 0; map_quiet = 0; turn_ours = 0;
-  if (map_wide) {                                      /* seen in a car with a 3.0 */
+  wide = g_set.map == MAP_LIVE;
+  c.map_w = wide ? AA_MAP_LIVE_W : AA_MAP_H;
+  wide = wide && c.map_dpi;
+  ours_map = wide && old_unit();                       /* a 3.2 has the same map, and shows it with map.c and plane.c */
+  c.map_ahead = ours_map ? 2 : wide ? 3 : 1;           /* the faster units take one more, and pass over what is late */
+  if (wide) {                                          /* seen in a car with a 3.0 */
     c.map_beside = 1;
     c.map_dpi = 140;
     c.map_edge_x = 80; c.map_edge_top = c.map_edge_y = 44;     /* the gauges lie over both sides, and the car cuts some rows off above and below: measured on photographs */
-    turn_ours = !g_set.map_card && !turn_refused;
-    if (turn_ours) { c.map_edge_top = STRIP_Y + STRIP_H + 6; c.protocol = 43; }      /* the lowest that leaves the card out. From 5.0 on other things change as well */
+    t_ours = !g_set.map_card && !turn_refused;
+    if (t_ours) { c.map_edge_top = STRIP_Y + STRIP_H + 6; c.protocol = 43; }      /* the lowest that leaves the card out. From 5.0 on other things change as well */
     else if (c.protocol < 6) c.protocol = 6;           /* 1.1 knows nothing of displays; aasdk, which has their fields, asks for 1.6 */
   }
   put(c.bluetooth, sizeof c.bluetooth, g_set.bluetooth);
   put(c.name, sizeof c.name, "Android Auto+");
   put(c.version, sizeof c.version, APP_VERSION);
   random_bytes(c.seed, 32);
-  LOG("[session] a new one, %s: %dx%d at %d, of which %dx%d from %d,%d is shown on %dx%d, %d dpi", wireless ? "over Wi-Fi" : "on the cable", w, h, c.fps, used_w, used_h, crop_x, crop_y, g_set.full_w, g_set.full_h, c.dpi);
+  LOG("[session] a new one, %s: %dx%d at %d, of which %dx%d from %d,%d is shown on %dx%d, %d dpi", wireless ? "over Wi-Fi" : "on the cable", w, h, c.fps, uw, uh, cx, cy, g_set.full_w, g_set.full_h, c.dpi);
   LOG("[session] with: driver display %d, its map %d (%s), protocol %d, small layout %d, microphone %d, wireless %d, take over %d, %d pictures ahead, IHU 3.0 %d, OpenMAX %s", g_set.display, g_set.map,
-      !c.map_dpi ? "not offered" : map_ours ? "in the car's own way" : map_wide ? "live" : "still", c.protocol, g_set.small_layout, g_set.mic, g_set.wireless, g_set.take_over, c.unacked, ihu30(), old_unit() ? "no" : "yes");
+      !c.map_dpi ? "not offered" : ours_map ? "in the car's own way" : wide ? "live" : "still", c.protocol, g_set.small_layout, g_set.mic, g_set.wireless, g_set.take_over, c.unacked, ihu30(), old_unit() ? "no" : "yes");
   lock_in(&ui_lk); ui.phone[0] = ui.turn[0] = ui.distance[0] = ui.title[0] = ui.artist[0] = 0; ui.projecting = ui.guiding = ui.playing = ui.sign = 0; lock_out(&ui_lk);
-  video_start(w, h, crop_x, crop_y, used_w, used_h);
+  video_start(w, h, cx, cy, uw, uh);
   lock_in(&lk);
+  by_air = wireless;
+  used_w = uw; used_h = uh; crop_x = cx; crop_y = cy; part_h = uh * part / 10000 & ~1;
+  map_ours = ours_map; map_over = 0; map_quiet = 0; turn_ours = t_ours;
+  __atomic_store_n(&map_wide, wide, __ATOMIC_RELEASE);
   started_at = stats_at = GetTickCount();
   memset(&before, 0, sizeof before);
   memset(finger, 0, sizeof finger);                    /* one that was down when the last session broke off never came up */
@@ -287,7 +294,7 @@ void session_bye(void) { cluster_stop(); lock_in(&lk); aa_bye(core); lock_out(&l
 int session_crossed(void) { aa_counts c; if (!core) return 0; lock_in(&lk); aa_get_counts(core, &c); lock_out(&lk); return c.foreign != 0; }
 int session_stage(void) { return core ? aa_stage_of(core) : AA_IDLE; }
 void session_video_done(int frames) { lock_in(&lk); aa_video_done(core, frames); lock_out(&lk); }
-int session_map_wide(void) { return map_wide; }
+int session_map_wide(void) { return __atomic_load_n(&map_wide, __ATOMIC_ACQUIRE); }
 void session_map_done(int frames) { lock_in(&lk); aa_map_done(core, frames); lock_out(&lk); }
 void session_map(int on)
 {
@@ -300,24 +307,27 @@ void session_map_again(void) { lock_in(&lk); if (!map_over) aa_map_again(core); 
 void session_map_over(void) { lock_in(&lk); map_over = 1; aa_map(core, 0); lock_out(&lk); }
 void session_audio_focus(int state, int by_itself) { if (state == AA_FOCUS_GAIN) dim_again(); lock_in(&lk); aa_audio_focus(core, state, by_itself); lock_out(&lk); }
 void session_mic(const short *pcm, int samples) { lock_in(&lk); aa_mic(core, pcm, samples); lock_out(&lk); }
-void session_driving(int r) { restricted = r; if (!core) return; lock_in(&lk); aa_driving(core, r ? AA_DRIVE_RESTRICTED : AA_DRIVE_FREE); lock_out(&lk); }
-void session_night(int n) { at_night = n; if (!core) return; lock_in(&lk); aa_night(core, n); lock_out(&lk); }
+void session_driving(int r) { lock_in(&lk); restricted = r; if (core) aa_driving(core, r ? AA_DRIVE_RESTRICTED : AA_DRIVE_FREE); lock_out(&lk); }
+void session_night(int n) { lock_in(&lk); at_night = n; if (core) aa_night(core, n); lock_out(&lk); }
 void session_key(int code) { lock_in(&lk); aa_key(core, code, 1); aa_key(core, code, 0); lock_out(&lk); }
 int session_voice(void) { if (!core) return 0; lock_in(&lk); int r = aa_voice(core); lock_out(&lk); return r; }
 void session_screen(int ours)
 {
-  if (ours == on_screen) return;
-  on_screen = ours;
-  lock_in(&lk); aa_video_focus(core, ours); lock_out(&lk);
+  if (!core) return;
+  lock_in(&lk);
+  if (ours != on_screen) { on_screen = ours; aa_video_focus(core, ours); }
+  lock_out(&lk);
 }
 
 void session_part(int p)
 {
-  if (p == part) return;
+  if (!core) return;
   lock_in(&lk);
-  part = p; part_h = used_h * p / 10000 & ~1;
-  if (g_set.small_layout) aa_layout(core, used_h - part_h);
-  part_at = GetTickCount(); look = part_h < used_h ? 2 : 0;
+  if (p != part) {
+    part = p; part_h = used_h * p / 10000 & ~1;
+    if (g_set.small_layout) aa_layout(core, used_h - part_h);
+    part_at = GetTickCount(); look = part_h < used_h ? 2 : 0;
+  }
   lock_out(&lk);
 }
 

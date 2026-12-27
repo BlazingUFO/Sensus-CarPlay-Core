@@ -11,10 +11,23 @@ static const struct { const char *name; int *at, from, to; } all[] = {
   { "from_car_start", &g_set.from_car_start, 0, 2 }, { "decoder_30", &g_set.decoder_30, 0, 1 }, { "map_card", &g_set.map_card, 0, 1 } };
 #define COUNT (int)(sizeof all / sizeof *all)
 
+static lock lk;
+static volatile int lk_state, lk_at_it;
+static void settings_lock(void)
+{
+  if (!__atomic_load_n(&lk_state, __ATOMIC_ACQUIRE)) {
+    while (__atomic_exchange_n(&lk_at_it, 1, __ATOMIC_ACQUIRE)) Sleep(1);
+    if (!__atomic_load_n(&lk_state, __ATOMIC_ACQUIRE)) { lock_init(&lk); __atomic_store_n(&lk_state, 1, __ATOMIC_RELEASE); }
+    __atomic_store_n(&lk_at_it, 0, __ATOMIC_RELEASE);
+  }
+  lock_in(&lk);
+}
+
 int settings_text(const char *t, u32 n)
 {
   int known = 0;
   u32 i = 0;
+  settings_lock();
   while (i < n) {
     char name[40], value[40];
     int a = 0, b = 0, k;
@@ -36,6 +49,7 @@ int settings_text(const char *t, u32 n)
   if (g_set.resolution != 480 && g_set.resolution != 1080) g_set.resolution = 720;
   if (g_set.fps != 60) g_set.fps = 30;
   if (g_set.dpi && g_set.dpi < 60) { LOGE("[settings] dpi = %d is not possible (60 to 400, or 0)", g_set.dpi); g_set.dpi = 0; }
+  lock_out(&lk);
   return known;
 }
 
@@ -61,17 +75,21 @@ void settings_load(void)
 
 void settings_save(void)
 {
-  static char t[1200];
+  char t[1200];
   wchar_t w[320];
   int o = 0;
   DWORD put;
+  settings_lock();
   for (int k = 0; k < COUNT; k++) o += fmt(t + o, (int)sizeof t - o, "%s = %d\r\n", all[k].name, *all[k].at);
   if (g_set.bluetooth[0]) o += fmt(t + o, (int)sizeof t - o, "bluetooth_address = %s\r\n", g_set.bluetooth);
   if (g_set.phone_address[0]) o += fmt(t + o, (int)sizeof t - o, "phone_address = %s\r\n", g_set.phone_address);
+  if (o < 0) o = 0;
+  if (o > (int)sizeof t) o = (int)sizeof t;
   path_of(w);
   HANDLE h = CreateFileW(w, GENERIC_WRITE, 0, 0, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
-  if (h == INVALID_HANDLE_VALUE) { LOGE("[settings] cannot be saved, error %u", GetLastError()); return; }
+  if (h == INVALID_HANDLE_VALUE) { DWORD err = GetLastError(); lock_out(&lk); LOGE("[settings] cannot be saved, error %u", err); return; }
   WriteFile(h, t, (DWORD)o, &put, 0);
   CloseHandle(h);
+  lock_out(&lk);
   LOG("[settings] picture %d at %d, size %d%%, dpi %d, microphone %d, night %d, wireless %d", g_set.resolution, g_set.fps, g_set.size, g_set.dpi, g_set.mic, g_set.night, g_set.wireless);
 }

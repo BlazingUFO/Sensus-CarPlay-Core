@@ -4,10 +4,14 @@ volatile int car_stock_app;
 
 void *qvi(const char *name)
 {
-  static HANDLE dll;
-  static int tried;
-  if (!tried) { tried = 1; dll = dll_load("QtVictoriaIF.dll"); }
-  return dll_function(dll, name);
+  static volatile int qvi_state, qvi_at_it;
+  static HANDLE qvi_dll;
+  if (!__atomic_load_n(&qvi_state, __ATOMIC_ACQUIRE)) {
+    while (__atomic_exchange_n(&qvi_at_it, 1, __ATOMIC_ACQUIRE)) Sleep(1);
+    if (!__atomic_load_n(&qvi_state, __ATOMIC_ACQUIRE)) { qvi_dll = dll_load("QtVictoriaIF.dll"); __atomic_store_n(&qvi_state, 1, __ATOMIC_RELEASE); }
+    __atomic_store_n(&qvi_at_it, 0, __ATOMIC_RELEASE);
+  }
+  return dll_function(qvi_dll, name);
 }
 
 /* ---- driving: AbstractQVICIFHUInfoCallBack. Its third entry tells the speed level and whether the driver's use of the screen is
@@ -41,10 +45,11 @@ static int alike(const wchar_t *a, const char *b)
 
 void car_processes(int all)
 {
-  static process_entry p;
+  process_entry p;
   int found = 0;
-  if (!snapshot || !first || !next) return;
-  HANDLE h = snapshot(2 | 0x40000000, 0);
+  HANDLE (*snap)(DWORD, DWORD) = __atomic_load_n(&snapshot, __ATOMIC_ACQUIRE);
+  if (!snap || !first || !next) return;
+  HANDLE h = snap(2 | 0x40000000, 0);
   if (h == INVALID_HANDLE_VALUE || !h) { LOGD("[car] no list of programs, error %u", GetLastError()); return; }
   p.size = sizeof p;
   if (first(h, &p)) do {
@@ -101,9 +106,10 @@ static DWORD car_thread(void *unused)
   (void)unused;
   Sleep(1000);
   HANDLE th = dll_load("toolhelp.dll");
-  snapshot = dll_function(th, "CreateToolhelp32Snapshot"); snapshot_close = dll_function(th, "CloseToolhelp32Snapshot");
+  snapshot_close = dll_function(th, "CloseToolhelp32Snapshot");
   first = dll_function(th, "Process32First"); next = dll_function(th, "Process32Next");
   mod_first = dll_function(th, "Module32First"); mod_next = dll_function(th, "Module32Next");
+  __atomic_store_n(&snapshot, dll_function(th, "CreateToolhelp32Snapshot"), __ATOMIC_RELEASE);
   car_processes(1);
   modules();
   void *(*info)(void) = qvi("?GetInstance@QVICIFHUInfo@@SAPAV1@XZ");
