@@ -27,9 +27,9 @@ static u32 next_code(const char **t)                   /* UTF-8. What is broken 
 }
 static const letter *find(const font *f, u32 c)
 {
-  const letter *question = f->l;
-  for (int i = 0; i < f->n; i++) { if (f->l[i].code == c) return f->l + i; if (f->l[i].code == '?') question = f->l + i; }
-  return question;
+  int a = 0, b = f->n;                                 /* they are in order */
+  while (a < b) { int m = (a + b) / 2; if (f->l[m].code < c) a = m + 1; else b = m; }
+  return a < f->n && f->l[a].code == c ? f->l + a : c == '?' ? f->l : find(f, '?');
 }
 static int length(const font *f, const char *t) { int w = 0; while (*t) w += find(f, next_code(&t))->step; return w; }
 

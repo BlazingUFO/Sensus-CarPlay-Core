@@ -361,6 +361,16 @@ def main():
     p = told(protocol=6, **live); check("a phone that is asked for 1.6 is asked for 1.6", p.asked == 6, p.asked)
     check("and without it, all is as before", told(bluetooth=b"00:11:22:33:44:55", hide_clock=1).told == before)
 
+    # ---- the letters of the driver display ----
+    import re
+    t = open(os.path.join(HERE, "src", "letters.h")).read()
+    for name in ("small", "large"):
+        rows = [tuple(map(int, x)) for x in re.findall(r"\{ (\d+), (\d+), (\d+) \}", t[t.index("letter %s[" % name):t.index(name + "_shade[")])]
+        shade = [int(x) for x in re.search(name + r"_shade\[\d+\] = \{\n(.*?)\};", t, re.S).group(1).replace("\n", "").strip(",").split(",")]
+        ends = [r[2] for r in rows[1:]] + [len(shade)]; look = {chr(r[0]): tuple(shade[r[2]:e]) for r, e in zip(rows, ends)}
+        want = "\u0104\u0106\u0118\u0141\u0143\u00d3\u015a\u0179\u017b\u0105\u0107\u0119\u0142\u0144\u00f3\u015b\u017a\u017c\u010d\u0159\u0151\u011f\u015f\u0416\u0457\u03a9"
+        check("letters with accents, Greek and Cyrillic ones, each with a picture of its own: " + name, len({look.get(c) for c in want}) == len(want) and None not in {look.get(c) for c in want} and rows == sorted(rows), len(rows))
+
     # ---- nonsense must not bring it down ----
     for i in range(400):
         p = phone(trusts=own); u.start(C.byref(u.config(cluster=i & 1)))
