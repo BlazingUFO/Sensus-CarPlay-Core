@@ -1335,6 +1335,8 @@ def story_12():
     check("other keys and other calls mean nothing", len(p.holds) == 2, p.holds)
     program(9, "ANDROIDAUTO"); advance(2500); hold(); n = len(p.holds); hold(who=9)
     check("the car's own app started again: it is found again", (n, len(p.holds)) == (2, 3), (n, p.holds, the_log()[-600:]))
+    wput(info + 0x88 + 128 * 10, "ANDROIDAUTO"); q = unit_memory("UI_FUNCDB_QUEUE_FUNCTION_10", 0x10); w32(q, 0x10); w32(info + 0x80, 11); advance(2500)
+    check("an undersized queue is ignored safely", len(p.holds) == 3 and "program 10 of 11" not in the_log(), (len(p.holds), the_log()[-400:]))
     p.message(7, 0x8005, pb((1, 1), (2, 0), (3, 0), (4, 2))); advance(1500); check("and the microphone reaches the phone", len(p.mic) > 16000, len(p.mic))
 
 
