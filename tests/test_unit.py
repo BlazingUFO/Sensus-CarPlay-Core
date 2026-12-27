@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Runs CarPlayExample.exe, the very file for the unit, in an ARM emulator.
+"""Runs CarPlayExample.exe, the very file for the unit, in an ARM emulator. Or that of your app, if it has the example's shell.cpp and
+the same names for what goes between that and the page: APP_PKG=path/to/MyApp/build/pkg
 
   python build.py && python tests/test_unit.py [story] [-v]        needs: pip install "unicorn>=2"
 
@@ -26,10 +27,11 @@ from unicorn.arm_const import *  # noqa: E402, F403
 
 STORY, VERBOSE = sys.argv[1], "-v" in sys.argv
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-PKG = os.path.join(ROOT, "build", "pkg")
-UNIT = os.path.join(ROOT, "build", "test", STORY)
-HOME = "\\HDD3\\Qt\\0x000000DC\\"
-EXE = "CarPlayExample.exe"
+PKG = os.path.abspath(os.environ.get("APP_PKG") or os.path.join(ROOT, "build", "pkg"))      # another app on this core: its build/pkg
+UNIT = os.path.join(os.path.dirname(PKG), "test", STORY)
+MANIFEST = open(os.path.join(PKG, "ManifestFile.ini"), "rb").read().decode("utf-16")
+EXE, APP_ID = re.search(r'ViewProcessName\s*= "([^"]+)"', MANIFEST).group(1), re.search(r"PackageID\s*= (0x\w+)", MANIFEST).group(1)
+HOME = "\\HDD3\\Qt\\%s\\" % APP_ID
 STUBS, HEAP, HEAP_SIZE, STACKS, STACK, BACK, SHARED = 0x70000000, 0x20000000, 0x08000000, 0x60000000, 0x100000, 0x700FFF00, 0x58000000
 R = [UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3]
 NEVER = float("inf")
@@ -182,7 +184,7 @@ came, out_at, late, rows = 0, None, [], []                                   # s
 layout = (0, 0, 0, 0, 0, 0, 0)
 running, free_mb = ["nk.exe", "QtArbiter.exe", "DiPO.exe", EXE], 2000
 owned = []                                                                   # names that other programs have
-MAY_WRITE = re.compile(r"\\HDD3\\Qt\\0x000000DC\\data|^\\UH\d\\CarPlay-logs\\view-\d+\.log$", re.I)
+MAY_WRITE = re.compile(re.escape(HOME) + r"data|^\\UH\d\\CarPlay-logs\\view-\d+\.log$", re.I)
 
 
 class Decoder:
@@ -670,7 +672,7 @@ def start(before=lambda: None):
     os.makedirs(real("\\HDD7\\Qt"));
     for old in ("SD2#APL#DiPO.exe", "programs.txt", "copy-0001.log"): put(HOME + "data\\out\\" + old, b"old")
     layout = (8, 320, 748, 576, 8, 499, 3)
-    cmd = alloc(256); wput(cmd, '0x00000004 0x000000DC "" "" 0:3:1:0:0x0a:2')
+    cmd = alloc(256); wput(cmd, '0x00000004 %s "" "" 0:3:1:0:0x0a:2' % APP_ID)
     Car.begin(); before()
     gui = Thread(base + entry, (1, 0, cmd), "first thread")
     check(EXE + " starts", run(gui) == "exec")

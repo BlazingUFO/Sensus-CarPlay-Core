@@ -5,7 +5,8 @@
   python build.py [--app FOLDER] usb <XX> [part]    the same, then build/usb: the VBF for a USB stick. XX: two capital letters, higher than
                                                     any that were installed before. part: the 8-digit part number it rides on
 
-FOLDER has app.conf, icon.png, qml/, and the app's *.cpp and *.c, as example/ does. Its build/ goes there too.
+FOLDER has app.conf, icon.png and qml/, as example/ does. Its build/ goes there too. If it has *.cpp or *.c files, they are the program's
+window in place of the example's.
 Needs `pip install ziglang pillow`."""
 import argparse
 import glob
@@ -49,9 +50,10 @@ def program(app, conf, out):
     qt = os.path.join(app, "qt.imports")
     tc.cxx_imports("qt", qt if os.path.exists(qt) else os.path.join(EXAMPLE, "qt.imports"))
     flags = tc.cflags + ["-Wall", "-Wextra", "-Wframe-larger-than=3900", "-I" + os.path.join(HERE, "ihu", "libc"), "-I" + CORE, "-ffile-prefix-map=%s=." % HERE,
-                         "-ffile-prefix-map=%s=app" % app, '-DAPP_VERSION="%s"' % conf["VersionName"]]
+                         "-ffile-prefix-map=%s=app" % app, '-DAPP_VERSION="%s"' % conf["VersionName"], '-DAPP_NAME="%s"' % conf["ApplicationName"]]
+    own = glob.glob(app + "/*.c") + glob.glob(app + "/*.cpp")
     objs = []
-    for name, folder in (("core", CORE), ("app", app)):
+    for name, folder in (("core", CORE), ("app", app if own else EXAMPLE)):
         objdir = os.path.join(out, "obj-" + name)
         shutil.rmtree(objdir, ignore_errors=True)
         os.makedirs(objdir)

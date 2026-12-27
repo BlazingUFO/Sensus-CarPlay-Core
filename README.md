@@ -47,17 +47,18 @@ the iPhone: it is told the size only when it connects.
 
 ## Make your own app
 
-1. Copy `example/` to a folder of your own, next to this repository or with this repository in it as a git submodule.
+1. Make a folder of your own, next to this repository or with this repository in it as a git submodule. Copy `app.conf`, `icon.png` and
+   `qml/` from `example/` into it. The program's window comes from the example then. To change that too, copy the example's other files as well.
 2. In `app.conf`, change the name, `ViewProcess` and **`PackageID`**. It has to be one that no other app has: look at the
    [store's list](https://github.com/aaayd/SPAppstore-Repo/blob/main/spappstore.json).
-3. Change `icon.png`, the name in `shell.cpp`, and `qml/main.qml`. The head unit has Qt 5.1, so only `QtQuick 2.0` is there.
+3. Change `icon.png` and `qml/main.qml`. The head unit has Qt 5.1, so only `QtQuick 2.0` is there.
 4. Build it:
 
    ```sh
    python path/to/Sensus-CarPlay-Core/build.py --app path/to/MyApp usb AA
    ```
 
-What the app has to do, in short:
+What the window has to do, in short, if you write your own:
 
 ```c
 static const core_app app = { data_folder, L"MyApp-logs" };
@@ -94,7 +95,14 @@ python tests/test_page.py
 
 `test_unit.py` runs the very file for the car in an ARM emulator, with stand-ins for Windows CE, Qt, the decoder, `DiPO.exe`, the car's
 menu and the iPhone. It shows that the program does the right thing with those, not that a car behaves like them. A single story runs
-with `python tests/test_unit.py tile -v`, which prints the log too.
+with `python tests/test_unit.py tile -v`, which prints the log too. It can test your own app as well, if that has the
+example's window, and kept the names of the page's properties and commands:
+
+```sh
+APP_PKG=path/to/MyApp/build/pkg python tests/test_unit.py
+```
+
+[CarPlay Full](https://github.com/nis057489/Sensus_Fullscreen_Carplay) is an app made this way.
 
 ## Help wanted
 
