@@ -512,7 +512,7 @@ def on_call(_uc, at, _size, _):
     elif n == "IcmpCloseHandle": r = 1
     elif n == "WSAGetLastError": r = Air.error
     elif n == "socket": r = 0x900
-    elif n == "closesocket": Air.open = False
+    elif n == "closesocket": assert arg(0) != 0xFFFFFFFF; Air.open = False
     elif n == "GetAdaptersInfo":
         a = arg(0); assert u32(arg(1)) >= 0x500; uc.mem_write(a, b"\0" * 0x500); w32(a, a + 0x280)
         for at_, ip, gw in ((a, "169.254.1.2", "0.0.0.0"), (a + 0x280, "192.168.43.77" if Air.gateway else "0.0.0.0", Air.gateway or "0.0.0.0")):
@@ -527,6 +527,8 @@ def on_call(_uc, at, _size, _):
     elif n == "getsockopt": w32(arg(3), 0 if Air.ok else 10061)
     elif n == "select":
         rd, wr, bad, tv = arg(1), arg(2), arg(3), arg(4)
+        for s_ in (rd, wr, bad):
+            if s_: assert u32(s_) == 0 or u32(s_ + 4) != 0xFFFFFFFF, "NONE socket in select"
 
         def end():
             if wr and Air.ok: w32(bad, 0); return 1
@@ -535,9 +537,11 @@ def on_call(_uc, at, _size, _):
             return 0
         return pause("select", now + u32(tv) * 1000 + u32(tv + 4) // 1000, lambda: wr or not Air.open or Air.phone.out, end)
     elif n == "recv":
+        assert arg(0) != 0xFFFFFFFF
         if not Air.open: r = 0
         else: k = min(arg(2), len(Air.phone.out), rnd.randint(1, 20000)); d, Air.phone.out = Air.phone.out[:k], Air.phone.out[k:]; uc.mem_write(arg(1), d); r = k
     elif n == "send":
+        assert arg(0) != 0xFFFFFFFF
         if not Air.open: r, Air.error = 0xFFFFFFFF, 10054
         else: k = min(arg(2), rnd.randint(1, 9000)); Air.silent or Air.phone.feed(bytes(uc.mem_read(arg(1), k))); r = k
     # the decoder
@@ -571,7 +575,7 @@ def on_call(_uc, at, _size, _):
         assert Decoder.state == 1, "buffers freed in state %d" % Decoder.state
         b = arg(2); Decoder.buffers[arg(1)].remove(b)
         spare.setdefault(sizes.pop(u32(b + 8)), []).append(u32(b + 8)); spare.setdefault(sizes.pop(b), []).append(b)
-    elif n == "omx.fill": assert u32(arg(1) + 0x10) == 0; Decoder.free_out.append(arg(1)); decode()
+    elif n == "omx.fill": assert u32(arg(1) + 0x10) == 0 and Decoder.state == 3, "fill in state %d" % Decoder.state; Decoder.free_out.append(arg(1)); decode()
     elif n == "omx.empty":
         b = arg(1); assert Decoder.state == 3
         Decoder.inputs.append((bytes(uc.mem_read(u32(b + 8), u32(b + 0x10))), u32(b + 0x38) | u32(b + 0x3C) << 32, u32(b + 0x40), b)); decode()
@@ -619,7 +623,14 @@ def on_call(_uc, at, _size, _):
         elif n.startswith("?Close@NUGM"): r = 1
         elif n.startswith("??0NUGM"): r = arg(0)
         else: assert n.startswith("??1NUGM"), n
-    elif n == "VirtualQuery": a = arg(0) & ~0xFFF; w32(arg(1), a, a, 4, 0xA00000 - (a - 0x30000000), 0x1000, 4 if "VirtualQuery" not in Plane.fails else 2, 0x20000); r = 28
+    elif n == "VirtualQuery":
+        a = arg(0) & ~0xFFF
+        hit = next(((lo, hi) for lo, hi, _ in uc.mem_regions() if lo <= a <= hi), None)
+        if not hit: r = 0
+        else:
+            lo, hi = hit
+            w32(arg(1), a, lo, 4, (hi + 1) - a, 0x1000, 4 if "VirtualQuery" not in Plane.fails else 2, 0x20000)
+            r = 28
     # OpenGL ES
     elif n.startswith("gl"):
         gl_calls[n] = gl_calls.get(n, 0) + 1
@@ -1118,6 +1129,12 @@ def story_3():
     t = the_log(); check("every missing piece is in the log", all("%s cannot be loaded" % m in t for m in ("libomxr_core.dll", "QtVictoriaIF.dll", "AppSettingLib.dll", "toolhelp.dll")) and "there is no waveInOpen" in t)
     # a crash
     rec, ctx, info = alloc(80), alloc(80), alloc(8)
+    for code, flags in ((0xE06D7363, 0), (0x80000001, 0), (0xC0000005, 2)):
+        w32(rec, code, flags, 0, 0x12345, 2, 0, 0x44); w32(ctx, *range(1, 14), 7, SCRATCH, 0x777, 0x888, 0x1F); w32(info, rec, ctx)
+        call(Car.crash, info)
+    check("non-fatal and unwinding exceptions are ignored", "[crash]" not in the_log(), the_log()[-400:])
+    w32(rec, 0xC0000005, 0, 0, 0x12345, 2, 0, 0x44); w32(ctx, *range(1, 14), 7, 0xDEADBEEC, 0x777, 0x888, 0x1F); w32(info, rec, ctx)
+    call(Car.crash, info); check("a crash with unmapped sp is still written down safely", "[crash] code c0000005 at 12345, address 0 44" in the_log() and "sp=deadbeec" in the_log(), the_log()[-600:])
     w32(rec, 0xC0000005, 0, 0, 0x12345, 2, 0, 0x44); w32(ctx, *range(1, 14), 7, SCRATCH, 0x777, 0x888, 0x1F); w32(info, rec, ctx)
     call(Car.crash, info); check("a crash is written down at once", "[crash] code c0000005 at 12345, address 0 44" in the_log() and "pc=888" in the_log(), the_log()[-600:])
 
@@ -1330,6 +1347,8 @@ def story_12():
     check("other keys and other calls mean nothing", len(p.holds) == 2, p.holds)
     program(9, "ANDROIDAUTO"); advance(2500); hold(); n = len(p.holds); hold(who=9)
     check("the car's own app started again: it is found again", (n, len(p.holds)) == (2, 3), (n, p.holds, the_log()[-600:]))
+    wput(info + 0x88 + 128 * 10, "ANDROIDAUTO"); q = unit_memory("UI_FUNCDB_QUEUE_FUNCTION_10", 0x10); w32(q, 0x10); w32(info + 0x80, 11); advance(2500)
+    check("an undersized queue is ignored safely", len(p.holds) == 3 and "program 10 of 11" not in the_log(), (len(p.holds), the_log()[-400:]))
     p.message(7, 0x8005, pb((1, 1), (2, 0), (3, 0), (4, 2))); advance(1500); check("and the microphone reaches the phone", len(p.mic) > 16000, len(p.mic))
 
 
@@ -1780,7 +1799,13 @@ def live_map(part):
         Plane.regs.update({0x1B6: Plane.cars[0], 0x1B7: Plane.cars[1]}); unplug(); advance(2500); p = connect(); begin(); draw(1000); check("gone again, and so is the other: it works", mine())
         for i in range(12): Plane.regs.update({0x1B6: Plane.cars[0], 0x1B7: Plane.cars[1]}); draw(150)
         check("taken back all the time: given up", given_back() and "again and again" in the_log()); unplug(); advance(2500); p = connect(); begin(); draw(1000); check("shown once more", mine())
-        rec, ctx, info = alloc(80), alloc(80), alloc(8); w32(rec, 0xC0000005, 0, 0, 0x12345, 0); w32(ctx, *range(1, 14), 7, SCRATCH, 0x777, 0x888, 0x1F); w32(info, rec, ctx)
+        rec, ctx, info = alloc(80), alloc(80), alloc(8)
+        for code in (0xE06D7363, 0x80000001):
+            w32(rec, code, 0, 0, 0x12345, 0); w32(ctx, *range(1, 14), 7, SCRATCH, 0x777, 0x888, 0x1F); w32(info, rec, ctx)
+            call(Car.crash, info)
+        n = len(Plane.frames); draw(300)
+        check("non-fatal exceptions do not stop the live map", mine() and len(Plane.frames) > n and "[crash]" not in the_log(), (Plane.whose(), len(Plane.frames) - n))
+        w32(rec, 0xC0000005, 0, 0, 0x12345, 0); w32(ctx, *range(1, 14), 7, SCRATCH, 0x777, 0x888, 0x1F); w32(info, rec, ctx)
         call(Car.crash, info); check("the program crashes: the car's addresses are put back by the handler", Plane.whose() == "car" and [Plane.regs[0x1B6], Plane.regs[0x1B7]] == Plane.cars)
         n = len(Plane.frames); draw(600); check("the program lives on: the map does not come back in this run, and all is given back", len(Plane.frames) == n and given_back(), (len(Plane.frames) - n, Plane.regs))
         return

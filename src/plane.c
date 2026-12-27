@@ -111,6 +111,7 @@ static int driver_open(void)
   HANDLE h = CreateFileW(L"DTD1:", GENERIC_READ | GENERIC_WRITE, 0, 0, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
   if (h == INVALID_HANDLE_VALUE) { LOGE("[plane] the display's driver cannot be opened, error %u", GetLastError()); return 0; }
   if (!DeviceIoControl(h, VERSION, (void *)version, sizeof version, 0, 0, &got, 0)) { LOGE("[plane] the display's driver is another version than 11.103"); CloseHandle(h); return 0; }
+  __sync_synchronize();
   driver = h;
   return 1;
 }
@@ -188,9 +189,12 @@ void plane_crash(void)                                 /* from the crash handler
   u32 a = 0, b = 0;
   plane_stop();
   for (int i = 0; i < 50 && changing; i++) Sleep(2);   /* not for ever: the crash may be in there */
+  __sync_synchronize();
   if (!ours || !driver) return;
+  u32 c0 = cars[0], c1 = cars[1];
+  if (!apart(c0, c1)) return;
   int known = read_register(FIRST, &a) && read_register(SECOND, &b);
-  if (!known || is_ours(a) || is_ours(b)) write_both(cars[0], cars[1]);      /* `ours` stays: if the program lives on, let_go does the rest */
+  if (!known || is_ours(a) || is_ours(b)) write_both(c0, c1);      /* `ours` stays: if the program lives on, let_go does the rest */
 }
 void plane_repair(void)                                /* at the start, once Qt is up */
 {
@@ -214,7 +218,7 @@ void plane_repair(void)                                /* at the start, once Qt 
   was = ihu_read_file(w, &n);
   int done = was && n != 8;                            /* shorter: the run ended before anything was changed */
   if (was && !done && look_up() && driver_open() && cars_own(&a, &b, 0) && read_register(FIRST, &now[0]) && read_register(SECOND, &now[1])) {
-    int left = (now[0] == was[0] || now[0] == was[1]) && (now[1] == was[0] || now[1] == was[1]) && !(now[0] == a && now[1] == b);
+    int left = apart(was[0], was[1]) && (now[0] == was[0] || now[0] == was[1] || now[1] == was[0] || now[1] == was[1]) && !(now[0] == a && now[1] == b);
     done = !left || write_both(a, b);
     if (left) LOGE("[plane] the last run ended with its map on the driver display: the car's own is put back: %s", done ? "done" : "refused");
     else LOG("[plane] the last run ended with its map on the driver display; the car has its own back already");
@@ -232,16 +236,25 @@ static void let_go(void)                               /* the car's addresses fi
     u32 a = 0, b = 0;
     int known = read_register(FIRST, &a) && read_register(SECOND, &b);
     if (!known || is_ours(a) || is_ours(b)) {          /* another's addresses are not touched */
-      if (cars_own(&a, &b, 0)) { cars[0] = a; cars[1] = b; }
+      u32 na = 0, nb = 0;
+      int fresh_cars = cars_own(&na, &nb, 0);
       surface s;
       memset(&s, 0, sizeof s);
       if (uncovered) f.info(0, 1, &s);                 /* the navigation had nothing to show: no old map of its own comes back */
-      if (uncovered && s.w == W && s.h == H && writable((u8 *)(size_t)s.shown) && writable((u8 *)(size_t)s.back)) { memset((void *)(size_t)s.shown, 0, BYTES); memset((void *)(size_t)s.back, 0, BYTES); }
-      if (!write_both(cars[0], cars[1])) { LOGE("[plane] the car's addresses cannot be put back"); return; }
+      int own_buf = s.shown == (u32)(size_t)mem[0] || s.shown == (u32)(size_t)mem[1] || s.back == (u32)(size_t)mem[0] || s.back == (u32)(size_t)mem[1];
+      if (uncovered && !own_buf && s.w == W && s.h == H && writable((u8 *)(size_t)s.shown) && writable((u8 *)(size_t)s.back)) { memset((void *)(size_t)s.shown, 0, BYTES); memset((void *)(size_t)s.back, 0, BYTES); }
+      changing = 1;
+      __sync_synchronize();
+      if (fresh_cars) { cars[0] = na; cars[1] = nb; }
+      int ok = write_both(cars[0], cars[1]);
+      __sync_synchronize();
+      changing = 0;
+      if (!ok) { LOGE("[plane] the car's addresses cannot be put back"); return; }
     }
     Sleep(3 * REST);                                   /* the display still reads the old one until its next picture */
     own_file(w);
     DeleteFileW(w);
+    __sync_synchronize();
     ours = 0;                                          /* last: map_end waits for it */
   }
   for (int i = 1; i >= 0; i--) {
@@ -368,7 +381,11 @@ int plane_draw(const cluster_picture *p, int turn)     /* 0: it does not work, n
     u32 now[2] = { 0, 0 };
     if (!cars_own(&now[0], &now[1], 0) || a != now[0] || b != now[1]) return give_up("another program has the driver display", a, b);
     if (++taken > TAKEN_MOST) return give_up("the car takes the driver display back again and again", a, b);
+    changing = 1;
+    __sync_synchronize();
     cars[0] = a; cars[1] = b;
+    __sync_synchronize();
+    changing = 0;
     LOG("[plane] the car has set its own addresses again, %x and %x: ours once more", a, b);
   }
   if (!ours && (a != cars[0] || b != cars[1])) return give_up("the display reads other addresses than the car's", a, b);

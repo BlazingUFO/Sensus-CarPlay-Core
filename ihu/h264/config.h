@@ -56,7 +56,7 @@
 #define CONFIG_MPEGVIDEODEC 0
 #define CONFIG_PIC 0
 #define CONFIG_RV40_DECODER 0
-#define CONFIG_SAFE_BITSTREAM_READER 0
+#define CONFIG_SAFE_BITSTREAM_READER 1                 /* bounds checks in header/NAL bitstream parsing on untrusted streams */
 #define CONFIG_SHARED 0
 #define CONFIG_SMALL 0
 #define CONFIG_VC1DSP 0

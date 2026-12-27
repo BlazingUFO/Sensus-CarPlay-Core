@@ -1,11 +1,22 @@
 #!/usr/bin/env python3
 """The pages on Qt 5.1, which is what the unit has (page.py tests more, but on Qt 6). Uses the copy of it that SPAppstore's
 tests/screen51.py has unpacked; without that this does nothing.  python tests/page51.py [folder of SPAppstore]"""
+import glob
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STORE = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(os.path.dirname(HERE), "SPAppstore")
+if os.name != "nt" and os.path.exists("/proc/sys/fs/binfmt_misc/WSLInterop"):
+    _py = next((p for p in glob.glob("/mnt/c/Users/*/AppData/Local/Python/bin/python.exe") if os.path.isfile(p)), None)
+    if not _py:
+        _w = shutil.which("python.exe")
+        if _w and "WindowsApps" not in _w: _py = _w
+    if _py:
+        _win = lambda p: subprocess.check_output(["wslpath", "-w", p], text=True).strip()
+        sys.exit(subprocess.call([_py, _win(os.path.abspath(__file__)), _win(STORE)], stdin=subprocess.DEVNULL))
 Q = os.path.join(STORE, "build", "qt51", "Lib", "site-packages", "PyQt5")
 QUIET = ("Problem creating accessible interface", "Make sure to deploy Qt with accessibility")
 if not os.path.isfile(os.path.join(Q, "qmlscene.exe")): print("ok    (no Qt 5.1 here: not tested on it)"); sys.exit(0)
@@ -53,11 +64,22 @@ Item {
     Timer { interval: 150; running: true; repeat: true; onTriggered: { var f = steps[at++]; if (f) f() } }
 }
 """
-d = os.path.join(HERE, "build", "page51.qml")
-open(d, "w").write(DRIVER.replace("@QML@", "file:///" + os.path.join(HERE, "qml").replace("\\", "/")))
 env = dict(os.environ, PATH=Q + os.pathsep + os.environ["PATH"], QML2_IMPORT_PATH=os.path.join(Q, "qml"), QT_QPA_PLATFORM_PLUGIN_PATH=os.path.join(Q, "plugins", "platforms"))
 for k in ("QT_QPA_PLATFORM", "QT_QUICK_BACKEND"): env.pop(k, None)
-r = subprocess.run([os.path.join(Q, "qmlscene.exe"), d], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
+tmp = None
+try:
+    if os.name == "nt" and HERE.startswith("\\\\"):
+        tmp = tempfile.mkdtemp(prefix="page51_")
+        qml_dir = os.path.join(tmp, "qml")
+        shutil.copytree(os.path.join(HERE, "qml"), qml_dir)
+        d = os.path.join(tmp, "page51.qml")
+        open(d, "w").write(DRIVER.replace("@QML@", "file:///" + qml_dir.replace("\\", "/")))
+    else:
+        d = os.path.join(HERE, "build", "page51.qml")
+        open(d, "w").write(DRIVER.replace("@QML@", "file:///" + os.path.join(HERE, "qml").replace("\\", "/")))
+    r = subprocess.run([os.path.join(Q, "qmlscene.exe"), d], cwd=tmp, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
+finally:
+    if tmp: shutil.rmtree(tmp, ignore_errors=True)
 lines = [x.strip() for x in r.stdout.decode("utf-8", "replace").splitlines() if x.strip() and not any(q in x for q in QUIET)]
 other = [x for x in lines if not x.startswith(("ok  ", "FAIL"))]
 print("\n".join(x for x in lines if x not in other))

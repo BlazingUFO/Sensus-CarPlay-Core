@@ -232,7 +232,10 @@ void map_start(int start)                              /* a stream begins or end
   if (start && !work) {
     lock_init(&lk);
     work = CreateEventW(0, 0, 0, 0);
-    if (!work || !thread_start("map", map_thread, 0, 0, 251)) { work = 0; return; }
+    if (!work || !thread_start("map", map_thread, 0, 256 * 1024, 251)) {
+      if (work) { CloseHandle(work); work = 0; }
+      return;
+    }
   }
   if (!work || (!start && !on)) return;
   lock_in(&lk);

@@ -31,6 +31,7 @@ static aoap_device phone;                              /* what the driver was la
 static volatile int answer = -1;                       /* the driver's word on the last switch-over: 0 done, others are its errors, -1 none yet */
 static volatile u32 attached, kept;                    /* how often the driver has told this app, and not the car's, of a phone and of its data */
 static volatile int again, session_live, by_air, writing;     /* by_air: the session is on Wi-Fi (net.c) */
+static volatile u32 session_gen;
 
 static int control(DWORD code, void *in, DWORD in_n, void *out, DWORD out_n, DWORD *got)
 {
@@ -317,15 +318,17 @@ static DWORD writer(void *unused)
   (void)unused;
   for (;;) {
     WaitForSingleObject(wake, 500);
-    writing = 1;
-    while (session_live) {
+    __atomic_store_n(&writing, 1, __ATOMIC_SEQ_CST);
+    while (__atomic_load_n(&session_live, __ATOMIC_SEQ_CST)) {
+      u32 gen = __atomic_load_n(&session_gen, __ATOMIC_ACQUIRE);
+      int air = __atomic_load_n(&by_air, __ATOMIC_ACQUIRE);
       int n = session_out(b, sizeof b), at = 0;
       if (n <= 0) break;
       u32 since = GetTickCount();
-      for (int bad = 0; at < n && session_live; ) {
+      for (int bad = 0; at < n && __atomic_load_n(&session_live, __ATOMIC_ACQUIRE) && __atomic_load_n(&session_gen, __ATOMIC_ACQUIRE) == gen; ) {
         DWORD put = 0, t = GetTickCount();
         int ok, gone = 0;
-        if (by_air) { int k = net_write(b + at, n - at); gone = k < 0; ok = !gone; if (k > 0) put = (DWORD)k; }
+        if (air) { int k = net_write(b + at, n - at); gone = k < 0; ok = !gone; if (k > 0) put = (DWORD)k; }
         else { write_at = t | 1; ok = WriteFile(aoa, b + at, (DWORD)(n - at), &put, 0); }
         DWORD e = GetLastError(), took = GetTickCount() - t;
         write_at = 0;
@@ -333,13 +336,14 @@ static DWORD writer(void *unused)
         box_put(ok ? '>' : '!', t, took, ok ? put : (u32)(n - at), b + at);
         if (told < 12 || took > 500 || !ok) { char h[80]; told++; LOGD("[link] write %u of %d in %u ms, %s, error %u: %s", put, n - at, took, ok ? "ok" : "FAILED", ok ? 0 : e, hex_text(h, sizeof h, b + at, (u32)(n - at), 16)); }
         if (put && put <= (DWORD)(n - at)) { at += (int)put; bad = 0; continue; }
+        if (!(__atomic_load_n(&session_live, __ATOMIC_ACQUIRE) && __atomic_load_n(&session_gen, __ATOMIC_ACQUIRE) == gen)) break;
         /* a phone whose Android Auto has not started yet does not take anything: give it time at the start, not later */
         if (++bad > 3 && GetTickCount() - since > (session_stage() <= AA_VERSION ? 20000u : 4000u)) { stuck = 1; session_drop("the phone takes no data"); break; }
-        if (by_air ? gone : !cable()) { session_drop(by_air ? "the Wi-Fi connection has broken" : "the phone was unplugged"); break; }
-        if (!by_air) Sleep(50);
+        if (air ? gone : !cable()) { session_drop(air ? "the Wi-Fi connection has broken" : "the phone was unplugged"); break; }
+        if (!air) Sleep(50);
       }
     }
-    writing = 0;
+    __atomic_store_n(&writing, 0, __ATOMIC_SEQ_CST);
   }
   return 0;
 }
@@ -425,14 +429,16 @@ static int talk(void)                                  /* 1: the connection brok
   u32 bytes = 0, told = 0, tick = GetTickCount(), quiet = tick, bad = 0, left = 0;
   int leaving = 0;
   u32 told_at = tick, hushed = 0, kept_then = kept;
-  memset(&tally, 0, sizeof tally); box_n = 0; wrote_at = tick;
+  lock_in(&box_lk); memset(&tally, 0, sizeof tally); box_n = 0; lock_out(&box_lk);
+  wrote_at = tick;
   if (!by_air) {
     int a = control(READ_TIMEOUT, &ms, 4, 0, 0, 0), c = control(READ_RETURN, &one, 4, 0, 0, 0), d = control(WRITE_TIMEOUT, &wms, 4, 0, 0, 0);
     LOG("[usb] read wait %d, read size %d, write wait %d (1 is good)", a, c, d);
   }
   if (!by_air && control(DEVICE_INFO, 0, 0, b, INFO_SIZE, &got)) LOGD("[usb] accessory info: %u bytes", got);
+  __atomic_add_fetch(&session_gen, 1, __ATOMIC_SEQ_CST);
   session_open(by_air);
-  session_live = 1;
+  __atomic_store_n(&session_live, 1, __ATOMIC_SEQ_CST);
   usb_wake();
   while (session_stage() <= AA_RUNNING && session_stage() != AA_IDLE) {
     u32 t = GetTickCount();
@@ -478,10 +484,12 @@ static int talk(void)                                  /* 1: the connection brok
     if (again && !leaving) { again = 0; leaving = 1; left = now; LOG("[usb] a new start is wanted"); session_bye(); }
     if (leaving && now - left > 500) session_drop("started again");
   }
-  session_live = 0;
-  if (!leaving) { tally_tell(GetTickCount() - told_at); box_tell(); }
+  __atomic_store_n(&session_live, 0, __ATOMIC_SEQ_CST);
   if (leaving) again = 1;                              /* the reader goes on without waiting for the button */
-  for (int i = 0; i < 100 && writing; i++) Sleep(10);
+  int wait_steps = by_air ? 150 : 350, i = 0;
+  for (; i < wait_steps && __atomic_load_n(&writing, __ATOMIC_SEQ_CST); i++) Sleep(10);
+  if (i == wait_steps && __atomic_load_n(&writing, __ATOMIC_SEQ_CST)) LOGE("[link] writer still active after %d ms", wait_steps * 10);
+  if (!leaving) { tally_tell(GetTickCount() - told_at); box_tell(); }
   LOG("[link] the session is over, %u bytes were read", bytes);
   return broke;
 }
@@ -579,11 +587,11 @@ static DWORD reader(void *unused)
     if (g_set.wireless && !held && (!before.there || tries >= 2) && GetTickCount() - air_at > 3000) {
       told = 0;
       if (net_find(air, sizeof air)) {
-        by_air = 1;
+        __atomic_store_n(&by_air, 1, __ATOMIC_RELEASE);
         ui_link(1, "Phone connected over Wi-Fi", "");
         int broke = talk();
         net_close();
-        by_air = 0;
+        __atomic_store_n(&by_air, 0, __ATOMIC_RELEASE);
         int stage = session_stage();
         failed = stage == AA_FAILED ? failed + 1 : 0;
         if (failed >= 2 || session_silent() || (stage == AA_ENDED && !broke)) { held = 1; failed = 0; LOG("[net] waiting for the button"); }

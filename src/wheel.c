@@ -18,20 +18,30 @@
 #define KEY_VOICE 3
 enum { PRESSED, HELD, RELEASED };
 
-static const volatile u32 *shared(const wchar_t *name, HANDLE *h)      /* 0 if nobody has made it yet */
+static const volatile u32 *shared(const wchar_t *name, HANDLE *h, u32 min_size)      /* 0 if nobody has made it yet */
 {
+  SetLastError(0);
   *h = CreateFileMappingW(INVALID_HANDLE_VALUE, 0, 4 /* PAGE_READWRITE, as the unit's own do */, 0, 0x100, name);
   if (!*h) return 0;
   const volatile u32 *p = GetLastError() == 183 /* ERROR_ALREADY_EXISTS */ ? MapViewOfFile(*h, 4 /* FILE_MAP_READ */, 0, 0, 0) : 0;
+  if (p && p[0] < min_size) { UnmapViewOfFile((void *)p); p = 0; }
   if (!p) { CloseHandle(*h); *h = 0; }
   return p ? p + 1 : 0;                                /* behind the size */
+}
+
+static int slot_limit(const volatile u32 *info)
+{
+  u32 bytes = info[-1];
+  if (bytes <= 0x88) return 0;
+  u32 max_n = (bytes - 0x88) / 128;
+  return max_n > PROGRAMS ? PROGRAMS : (int)max_n;
 }
 
 static int number(const volatile u32 *info)            /* of the car's own Android Auto; the last one, should it have been started again */
 {
   static const char name[] = "ANDROIDAUTO";
-  int n = (int)info[0x80 / 4];
-  for (int i = (n < 0 || n > PROGRAMS ? PROGRAMS : n) - 1; i >= 0; i--) {
+  int n = (int)info[0x80 / 4], cap = slot_limit(info);
+  for (int i = (n < 0 || n > cap ? cap : n) - 1; i >= 0; i--) {
     const volatile WORD *w = (const volatile WORD *)info + (0x88 + 128 * i) / 2;
     u32 k = 0;
     while (k < sizeof name && w[k] == (WORD)name[k]) k++;
@@ -43,8 +53,8 @@ static int number(const volatile u32 *info)            /* of the car's own Andro
 static void names(const volatile u32 *info)            /* for the log: who is in the list, if the one we look for is not */
 {
   char t[400] = "";
-  int n = (int)info[0x80 / 4], o = 0;
-  for (int i = 0; i < n && i < PROGRAMS && o < 370; i++) {
+  int n = (int)info[0x80 / 4], cap = slot_limit(info), o = 0;
+  for (int i = 0; i < n && i < cap && o < 370; i++) {
     const volatile WORD *w = (const volatile WORD *)info + (0x88 + 128 * i) / 2;
     if (o) t[o++] = ' ';
     for (int k = 0; k < 24 && w[k] && o < 395; k++) t[o++] = w[k] > 32 && w[k] < 127 ? (char)w[k] : '?';
@@ -62,16 +72,18 @@ static DWORD wheel_thread(void *unused)
   u32 type = 9, before = 9, down = 0, seen = 0, same = 0, last = 0, calls = 0, word = NO_WORD, word_before = NO_WORD, words = 0;
   (void)unused;
   Sleep(2000);
-  for (u32 i = 0; ; i++) {
-    if (i % 1000 == 0 || !call) {
-      if (!info) info = shared(L"UI_FUNCDB_SHAREDINFO_MEMORY", &hi);
+  u32 checked = GetTickCount() - 2000;
+  for (;;) {
+    if (!call || GetTickCount() - checked >= 2000) {
+      checked = GetTickCount();
+      if (!info) info = shared(L"UI_FUNCDB_SHAREDINFO_MEMORY", &hi, 0x84);
       int now = info ? number(info) : -1;
       if (now != id || !call) {
         wchar_t name[48];
         if (call) { UnmapViewOfFile((void *)(call - 1)); CloseHandle(hc); call = 0; }
         id = now;
         wsprintfW(name, L"UI_FUNCDB_QUEUE_FUNCTION_%02d", id);
-        if (id >= 0) call = shared(name, &hc);
+        if (id >= 0) call = shared(name, &hc, 0x1C);
         if (call) { word = word_before = call[4] == SCREEN_CALL ? call[5] : NO_WORD; type = before = call[4] == KEY_CALL && call[5] == KEY_VOICE ? call[6] : 9; LOG("[wheel] the voice button can be heard, program %d of %d", id, (int)info[0x80 / 4]); }
         else if (!told++) LOG("[wheel] the voice button cannot be heard yet: %s", !info ? "no list of programs" : id < 0 ? "the car's own Android Auto is not in it" : "it has no calls");
         if (!call && info && !listed) { listed = 1; names(info); }

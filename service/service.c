@@ -25,10 +25,13 @@ static wchar_t data[300];
 static HANDLE aoa = INVALID_HANDLE_VALUE, events[3], held, ours, burnt;    /* burnt: set when an earlier reset has gone wrong */
 static int take_over = 1, from_car_start;
 
+static struct { int cs[8]; } log_lk;
+static volatile int stopping, keeper_done;
+
 /* ---- the log: data\logs\view-service.log, which the app copies to a stick with its own; a few lines per drive; begun anew when it has grown ---- */
 static void say(const char *f, ...)
 {
-  static char line[300];
+  char line[300];
   wchar_t w[340];
   DWORD put;
   va_list ap;
@@ -36,14 +39,22 @@ static void say(const char *f, ...)
   va_start(ap, f);
   n += fmt_v(line + n, (int)sizeof line - n - 2, f, ap);
   va_end(ap);
+  if (n < 0) n = 0;
+  if (n > (int)sizeof line - 2) n = (int)sizeof line - 2;
   line[n++] = '\r'; line[n++] = '\n';
   wsprintfW(w, L"%slogs\\view-service.log", data);
+  EnterCriticalSection(&log_lk);
   HANDLE h = CreateFileW(w, GENERIC_WRITE, FILE_SHARE_READ, 0, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
-  if (h == INVALID_HANDLE_VALUE) return;
-  if (GetFileSize(h, 0) > 200000) { CloseHandle(h); h = CreateFileW(w, GENERIC_WRITE, FILE_SHARE_READ, 0, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0); if (h == INVALID_HANDLE_VALUE) return; }
-  SetFilePointer(h, 0, 0, FILE_END);
-  WriteFile(h, line, (DWORD)n, &put, 0);
-  CloseHandle(h);
+  if (h != INVALID_HANDLE_VALUE) {
+    DWORD sz = GetFileSize(h, 0);
+    if (sz != 0xFFFFFFFFu && sz > 200000) { CloseHandle(h); h = CreateFileW(w, GENERIC_WRITE, FILE_SHARE_READ, 0, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0); }
+    if (h != INVALID_HANDLE_VALUE) {
+      SetFilePointer(h, 0, 0, FILE_END);
+      WriteFile(h, line, (DWORD)n, &put, 0);
+      CloseHandle(h);
+    }
+  }
+  LeaveCriticalSection(&log_lk);
 }
 
 /* ---- the two settings that count here, read anew before every phone ---- */
@@ -104,7 +115,15 @@ static int went_wrong(void)                            /* a reset, here or in th
 }
 
 /* ---- a phone the car's own Android Auto had before this program was there ---- */
-static u32 reset_at;
+static volatile u32 reset_at;
+static void sleep_stop(u32 ms)
+{
+  for (u32 left = ms; left && !__atomic_load_n(&stopping, __ATOMIC_ACQUIRE); ) {
+    u32 step = left > ROUND ? ROUND : left;
+    Sleep(step);
+    left -= step;
+  }
+}
 static void mark(int on)
 {
   wchar_t w[320];
@@ -120,10 +139,10 @@ static void mark(int on)
 static void take_from_car(void)
 {
   DWORD one = 1, got = 0;
-  if (!WaitForSingleObject(burnt, 0)) { say("the car's own Android Auto has the phone. The last time one was taken from it, the program ended within a minute: it is left to the car"); return; }
+  if (burnt && !WaitForSingleObject(burnt, 0)) { say("the car's own Android Auto has the phone. The last time one was taken from it, the program ended within a minute: it is left to the car"); return; }
   mark(1);
   int r = DeviceIoControl(aoa, RESET, &one, 4, 0, 0, &got, 0);
-  reset_at = GetTickCount() | 1;
+  __atomic_store_n(&reset_at, GetTickCount() | 1, __ATOMIC_RELEASE);
   say("the car's own Android Auto had the phone before this program was there: reset of the accessory, once: %d, error %u", r, GetLastError());
 }
 
@@ -132,25 +151,26 @@ static DWORD keeper(void *unused)
   int was_on = -1, with_view = 0, first = 1;
   u32 kept = 0, tried = 0;
   (void)unused;
-  for (;;) {
-    if (reset_at && GetTickCount() - reset_at > 60000) { reset_at = 0; mark(0); }
+  while (!__atomic_load_n(&stopping, __ATOMIC_ACQUIRE)) {
+    u32 ra = __atomic_load_n(&reset_at, __ATOMIC_ACQUIRE);
+    if (ra && GetTickCount() - ra > 60000) { __atomic_store_n(&reset_at, 0, __ATOMIC_RELEASE); mark(0); }
     if (!connected()) { if (held) ResetEvent(held); settings_read(); }     /* no phone: what is set counts for the next one */
     int on = wanted();
     if (on != was_on) { was_on = on; say("the car's own Android Auto is %s (take_over %d, from_car_start %d, IHU 3.0: %d)", on ? "kept from the phone while the app is closed" : "left alone", take_over, from_car_start, unit_30()); }
-    if (!on) { Sleep(1000); continue; }
+    if (!on) { sleep_stop(1000); continue; }
     if (aoa == INVALID_HANDLE_VALUE) {
       aoa = CreateFileW(L"AOA1:", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, 0, OPEN_EXISTING, 0, 0);
-      if (aoa == INVALID_HANDLE_VALUE) { if (!tried++) say("the driver AOA1: cannot be opened, error %u: nothing is done", GetLastError()); Sleep(2000); continue; }
+      if (aoa == INVALID_HANDLE_VALUE) { if (!tried++) say("the driver AOA1: cannot be opened, error %u: nothing is done", GetLastError()); sleep_stop(2000); continue; }
     }
     if (!events[0]) {
       events[0] = CreateEventW(0, 0, 0, L"AOA_DEVICEATTACH_EVENT"); events[1] = CreateEventW(0, 0, 0, L"AOA_DATA_RECV_EVENT"); events[2] = CreateEventW(0, 0, 0, L"AOA_AOAPCMD_COMPLETE_EVENT");
       held = CreateEventW(0, 1, 0, L"AAProdigy_held");
-      if (!events[0] || !events[1] || !events[2] || !held) { say("the driver's events cannot be opened, error %u: nothing is done", GetLastError()); return 0; }
+      if (!events[0] || !events[1] || !events[2] || !held) { say("the driver's events cannot be opened, error %u: nothing is done", GetLastError()); break; }
     }
     if (view_runs()) {                                 /* the app keeps the car's own out itself, and counts what it hears */
       if (!with_view) say("the app is open: left to it");
       with_view = 1; first = 0;
-      Sleep(ROUND);
+      sleep_stop(ROUND);
       continue;
     }
     if (with_view) {
@@ -158,11 +178,18 @@ static DWORD keeper(void *unused)
       if (connected() && ours && !WaitForSingleObject(ours, 0)) SetEvent(held);     /* it was the app's, and stays out of the car's reach */
       say("the app has gone: the car's own Android Auto is kept from the phone here again; a phone is %s", connected() ? "there" : "not there");
     }
-    if (first) { first = 0; if (connected()) take_from_car(); }
+    if (first) {
+      first = 0;
+      if (__atomic_load_n(&stopping, __ATOMIC_ACQUIRE)) break;
+      if (connected()) take_from_car();
+    }
     DWORD k = WaitForMultipleObjects(3, events, 0, ROUND);
+    if (__atomic_load_n(&stopping, __ATOMIC_ACQUIRE)) break;
     if (k == 0) { SetEvent(held); kept++; say("a phone has become an accessory, and the car's own Android Auto was not told: %u so far. It waits for the app to be opened", kept); }
-    else if (k > 2 && k != WAIT_TIMEOUT) Sleep(1000);
+    else if (k > 2 && k != WAIT_TIMEOUT) sleep_stop(1000);
   }
+  __atomic_store_n(&keeper_done, 1, __ATOMIC_RELEASE);
+  return 0;
 }
 
 /* ---- the start: Qt's, by name, as nothing else of Qt is needed ---- */
@@ -207,15 +234,26 @@ int ihu_main(void)
   if (one && GetLastError() == 183) return 0;          /* it runs already */
   ours = CreateEventW(0, 1, 0, L"AAProdigy_ours"); burnt = CreateEventW(0, 1, 0, L"AAProdigy_burnt");
   if (went_wrong() && burnt) SetEvent(burnt);          /* before the app can start: it does not try either then */
+  InitializeCriticalSection(&log_lk);
   say("the service of Android Auto+ " APP_VERSION " has started, %d arguments", argc - 1);
   if (!qt_load()) { say("Qt5Core.dll does not have what a service needs: nothing is done"); return 1; }
   qt.app(app, &argc, argv, 0x050100);
   DWORD id = 0;
   HANDLE th = ihu_thread(0x10000, keeper, 0, 0x10000 /* STACK_SIZE_PARAM_IS_A_RESERVATION */, &id);
-  int (*urgent)(HANDLE, int) = GetProcAddressW(LoadLibraryW(L"coredll.dll"), L"CeSetThreadPriority");
-  if (th && urgent) urgent(th, 100);                   /* as the app's listener: before the car's own */
+  if (th) {
+    HANDLE core = LoadLibraryW(L"coredll.dll");
+    int (*urgent)(HANDLE, int) = core ? GetProcAddressW(core, L"CeSetThreadPriority") : 0;
+    if (urgent) urgent(th, 100);                       /* as the app's listener: before the car's own */
+  }
   int r = qt.exec();
-  if (reset_at) mark(0);                               /* in good order */
+  __atomic_store_n(&stopping, 1, __ATOMIC_SEQ_CST);
+  if (th) {
+    int i = 0;
+    for (; i < 50 && !__atomic_load_n(&keeper_done, __ATOMIC_ACQUIRE); i++) Sleep(10);
+    if (i == 50 && !__atomic_load_n(&keeper_done, __ATOMIC_ACQUIRE)) say("keeper still running after 500 ms");
+    CloseHandle(th);
+  }
+  if (__atomic_load_n(&reset_at, __ATOMIC_ACQUIRE)) mark(0);     /* in good order */
   say("asked to leave: %d", r);
   return r;
 }
