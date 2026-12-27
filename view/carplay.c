@@ -270,6 +270,8 @@ static int look(void)                                  /* 0: DiPO.exe is not the
 }
 
 /* ---- the picture's place, for touches ---- */
+static volatile int tile_x, tile_y, tile_from, tile_to;
+void carplay_tile(int x, int y, int from, int to) { tile_from = tile_to; tile_x = x; tile_y = y; tile_from = from; tile_to = to; }
 static u32 area_was[4];
 static void place_touches(const u32 *a)
 {
@@ -601,7 +603,8 @@ static DWORD worker(void *unused)
 
     if (video_pictures != decoded) { decoded = video_pictures; decoded_at = now; given = count.pictures; carplay_live = LIVE_YES; if (now - since > 20000) tries = 0; }
     if (carplay_w) {
-      const u32 a[4] = { (u32)carplay_x, (u32)carplay_y, (u32)carplay_w, (u32)carplay_h };
+      int tile = full == ON_TILE && tile_to > tile_from;
+      const u32 a[4] = { (u32)(tile ? tile_x : carplay_x), (u32)(tile ? tile_y : carplay_y), (u32)carplay_w, (u32)carplay_h };
       if (looked == now) { place_touches(a); if (is.input && !word(is.input + 0x38)) poke_word(is.input + 0x38, 1); }
     }
     if (now - reported > (now - since < 20000 ? 1000u : 10000u)) {
@@ -650,16 +653,19 @@ static DWORD fingers(void *unused)
 {
   static touch t[64];
   int (*name_finger)(BYTE, const u32 *, u32) = 0;
-  int done = 0, waits = 0, named = 0, tried = 0;
+  int done = 0, waits = 0, named = 0, tried = 0, mode = ON_NOTHING;
   u32 before = 0, named_at = 0;
   (void)unused;
   touch_stack(4);
   for (;; Sleep(carplay_live == LIVE_YES ? 8 : 200)) {
     u32 k[4] = { 0 }, thread, now = GetTickCount();
     int n = 0, i, from = -1;
+    if (full != mode) { mode = full; done = presses; waits = 0; before = now | 1; }      /* what was touched in the other place is not for this one */
     if (carplay_live == LIVE_YES && !tried++) name_finger = finger_call();
     if (carplay_live != LIVE_YES || !name_finger) { waits = 0; done = presses; continue; }
-    if (full != ON_FULL) { waits = 0; done = presses; before = now | 1; continue; }      /* in the tile a tap is for the page, and stays so in full view */
+    int tile = full == ON_TILE;
+    if (tile && tile_to <= tile_from) { waits = 0; done = presses; continue; }
+    int at_x = tile ? tile_x : carplay_x, at_y = tile ? tile_y : carplay_y;
     int pressed = done != presses;
     thread = word(is.input + 8);
     if (thread && peek(thread + 0x100, k, 16) && !k[0]) {
@@ -671,12 +677,13 @@ static DWORD fingers(void *unused)
       if (t[i].down) from = i; else if (from >= 0) break;      /* the touch before, of the same number */
     }
     if (from >= 0 && (int)(now - whole(t[from].time)) > 1500) from = -1;      /* an old one, that was not for the picture */
+    if (from >= 0 && tile && ((int)t[from].y < tile_from || (int)t[from].y >= tile_to)) from = -1;      /* it began beside the tile, on something of the unit's */
     int swipe = 0;
     if (from >= 0 && !pressed && now - named_at > 100) {       /* until then DiPO.exe may still have what was just passed on */
       const touch *f = &t[from];
-      for (i = from + 1; i < n; i++) if (t[i].down && apart(t[i].x, f->x) + apart(t[i].y, f->y) > 24) swipe = 1;
+      for (i = from + 1; i < n; i++) if (t[i].down && apart(t[i].x, f->x) + apart(t[i].y, f->y) > 24) swipe = !tile || apart(t[i].y, f->y) > apart(t[i].x, f->x);      /* sideways the unit changes to its next page */
       /* what is outside the picture is kept as "up, in its corner": this one came in from there */
-      if (from && !f[-1].down && f[-1].x == (u32)carplay_x && f[-1].y == (u32)carplay_y && whole(f->time) - whole(f[-1].time) < 60) swipe = 0;
+      if (from && !f[-1].down && f[-1].x == (u32)at_x && f[-1].y == (u32)at_y && whole(f->time) - whole(f[-1].time) < 60) swipe = 0;
     }
     if (from < 0 || (!pressed && !swipe)) {
       if (pressed && ++waits > 50) {

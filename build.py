@@ -65,6 +65,17 @@ def phone():
     return pic.resize((64, 64), Image.LANCZOS)
 
 
+def enlarge():
+    """the sign on the button for full view: arrows into two corners"""
+    k = 8
+    pic = Image.new("RGBA", (64 * k, 64 * k))
+    d = ImageDraw.Draw(pic)
+    for turn in (lambda v: v * k, lambda v: (64 - v) * k):
+        d.polygon([(turn(x), turn(y)) for x, y in ((56, 8), (32, 8), (56, 32))], fill="#ffffff")
+        d.line([(turn(x), turn(y)) for x, y in ((48, 16), (35, 29))], fill="#ffffff", width=7 * k)
+    return pic.resize((64, 64), Image.LANCZOS)
+
+
 def icon(side, share):
     """the app: an upright screen, filled to its corners. share: how much of the canvas it takes"""
     k, n = 8, 128
@@ -90,6 +101,7 @@ def package():
     for name, side, share in (("app_pane", 84, 0.68), ("icon", 84, 0.68), ("mini", 80, 0.8), ("tile_icon", 176, 0.8)):
         icon(side, share).save(os.path.join(PKG, name + ".png"))
     phone().save(os.path.join(PKG, "qml", "phone.png"))
+    enlarge().save(os.path.join(PKG, "qml", "enlarge.png"))
     shutil.copy(exe, PKG)
     os.makedirs(os.path.join(PKG, "licenses"))
     shutil.copy(os.path.join(HERE, "LICENSE"), os.path.join(PKG, "licenses", "GPL-2.0.txt"))

@@ -4,7 +4,8 @@
 // full view. view/screen.c draws the iPhone's picture over this page.
 //
 // Opening the app is all there is to do: with an iPhone connected it asks for full view by itself, once for each opening. After the home button
-// the lower part of CarPlay goes on in the app's place on the home screen; a tap there leads back to full view.
+// the lower part of CarPlay goes on in the app's place on the home screen; it can be used there too, and a round button
+// leads back to full view.
 import QtQuick 2.0
 import "Theme.js" as T
 
@@ -104,6 +105,15 @@ Item {
             color: T.text2; font.pixelSize: 24; wrapMode: Text.WordWrap
             text: "For the full size, unplug the iPhone and connect it again. If it stays small, restart the screen without the iPhone."
         }
-        MouseArea { objectName: "touch"; anchors.fill: parent; enabled: plane.showing; onPressed: if (plane.full) plane.command(3, 1); onClicked: if (!plane.full) plane.toFull() }
+        MouseArea { objectName: "touch"; anchors.fill: parent; enabled: plane.showing; onPressed: plane.command(3, 1) }
+        Rectangle {                                // on the small picture, which view/shell.cpp leaves a hole in for it
+            objectName: "enlarge"
+            visible: plane.showing && !plane.full
+            x: parent.width - 12 - width; y: plane.freeY - plane.safeY + 12
+            width: 76; height: 76; radius: 38
+            color: enlargePress.pressed ? T.primaryDown : T.primary
+            Image { anchors.centerIn: parent; width: 44; height: 44; source: "enlarge.png" }
+            MouseArea { id: enlargePress; anchors.fill: parent; onClicked: plane.toFull() }
+        }
     }
 }

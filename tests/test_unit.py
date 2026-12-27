@@ -381,6 +381,7 @@ def on_call(_uc, at, _size, _):
     elif n == "glTexImage2D": drawn[arg(6)] = (arg(3), arg(4), bytes(uc.mem_read(arg(8), 8)))
     elif n == "glTexSubImage2D": arg(6) != 0x1908 and rows.append(bytes(uc.mem_read(arg(8) + 748 * 3, 748)))
     elif n.startswith("?setSamples@"): props["samples"] = arg(1)
+    elif n == "glUniform3fv": drawn["hole"] = struct.unpack("<3f", uc.mem_read(arg(2), 12))
     elif n == "glUniform2fv": drawn["part"] = struct.unpack("<2f", uc.mem_read(arg(2), 8))
     elif n == "glViewport": drawn["last"] = tuple(arg(i) for i in range(4))
     elif n == "glDrawArrays": drawn["at"] = drawn["last"]; drawn["n"] = drawn.get("n", 0) + 1; drawn["when"] = now; out_at is not None and late.append(now - out_at); out_at = None
@@ -561,6 +562,8 @@ class Car:
                 c.touches.append((down, x - ax, y - ay))
                 if not down: c.put(t + 0x100, 0)
             else: end = c.get(t + 0x10C); c.put(end, finger, int(now) & 0xFFFF, down, x, y); c.put(t + 0x10C, end + 20)
+            first, end = c.get(t + 0x108), c.get(t + 0x10C)
+            if end - first > 1200: c.mem[first:end - 20] = c.mem[first + 20:end]; c.put(t + 0x10C, end - 20)      # it keeps the last 60
         for i, (x, y) in enumerate(points): soon_done.append((now + 10 * i, lambda x=x, y=y, d=int(i < len(points) - 1): one(x, y, d)))
 
     def name_finger(n, finger, since):
@@ -845,7 +848,7 @@ def clock():
     connected(); live(); got = []
     for wait in (1, 30000, 34000, 40000, 66000, 100, 20000, 131000): now += wait; advance(300); got.append(tap())      # skipped, not run through
     check("taps arrive at any time, though the unit's touch times begin anew every 65.5 seconds", all(got), got)
-    place(3); advance(1500); place(4); until(lambda: props["live"] == 2, 5000); check("and after the home screen", tap())
+    place(3); advance(1500); place(4); until(lambda: props["live"] == 2, 5000); advance(100); check("and after the home screen", tap())
     Car.unplug(); advance(1500); Car.connect(); advance(1500); press(2, 1); until(lambda: props["live"] == 2, 5000); check("and after the iPhone was unplugged", tap())
 
 
@@ -892,10 +895,18 @@ def tile():
     connected(); live(); advance(1000); place(3); drawn.pop("at", None); n = len(Decoder.given); advance(3000)
     check("on the home screen its lower part goes on, all over the tile and in the same scale", drawn.get("at") == place_of(8, 320, 748, 576) and abs(drawn["part"][1] - 576 / 856) < 1e-6 and now_is("live", "pictureHeight") == (2, 856), (drawn.get("at"), props))
     check("without a new beginning", Car.says == [3] and len(Decoder.given) > n + 150 and Decoder.freed == 0, (Car.says, len(Decoder.given) - n))
-    fingers = len(Car.fingers); Car.touch(1, (300, 600), (300, 600)); advance(3); press(3, 1); advance(300)
-    Car.touch(1, *[(300, 520 + 8 * i) for i in range(40)]); advance(500)
-    check("no touch there is passed on", len(Car.fingers) == fingers and not Car.touches, Car.touches)
-    place(4); advance(600); check("nor in full view later", len(Car.fingers) == fingers, Car.touches)
+    check("with a hole for the button", drawn["hole"] == (706, 1024 - 549, 37), drawn["hole"])
+    small = lambda x, y: (x - 8, y - 40)                                            # row 499 of the screen is row 459 of the picture
+    Car.touch(1, (300, 600), (300, 600)); advance(3); press(3, 1); advance(300)
+    check("a tap arrives in its place in the picture", Car.touches == [(1, *small(300, 600)), (0, *small(300, 600))], Car.touches)
+    advance(500); Car.touches.clear(); way = [(300, 520 + 8 * i) for i in range(40)]; Car.touch(1, *way); advance(900)
+    check("a swipe up or down too, though the page is not told", Car.touches == [(int(i < 39), *small(x, y)) for i, (x, y) in enumerate(way)], Car.touches)
+    Car.touches.clear(); fingers = len(Car.fingers); Car.touch(1, *[(600 - 10 * i, 700) for i in range(40)]); advance(2000)
+    check("one to the side is the unit's, if the page is not told", len(Car.fingers) == fingers, Car.touches)
+    Car.touch(1, *[(300, 100 + 10 * i) for i in range(60)]); advance(2500); Car.touch(1, *[(300, 400 + 10 * i) for i in range(40)]); advance(2500)
+    check("one that begins above the tile, or in its strip, is too", len(Car.fingers) == fingers, Car.touches)
+    Car.touch(1, (706, 549), (706, 549)); advance(100); place(4); advance(1000); check("the tap on the button is not passed on, neither here nor there", len(Car.fingers) == fingers, Car.touches)
+    check("no hole in full view", drawn["hole"][2] == 0)
     check("full view has the full size, and touches", drawn["at"] == place_of(10, 56, 748, 856) and drawn["part"] == (1, 1) and tap() and Car.says == [3], (drawn["at"], Car.says))
     Car.menu(0); place(3); advance(2000); Car.menu(6); check("after the reversing camera it comes back in the tile too", until(lambda: Car.says == [3, 3], 5000), Car.says)
     place(2); advance(1500); check("closed, the car has its screen back", props["live"] == 0 and Car.says[-1] == 6 and Decoder.freed == 1, Car.says)

@@ -18,7 +18,7 @@ enum {
   X(void, CompileShader, (unsigned)) X(void, GetShaderiv, (unsigned, unsigned, int *)) X(void, GetShaderInfoLog, (unsigned, int, int *, char *)) \
   X(unsigned, CreateProgram, (void)) X(void, AttachShader, (unsigned, unsigned)) X(void, BindAttribLocation, (unsigned, unsigned, const char *)) \
   X(void, LinkProgram, (unsigned)) X(void, GetProgramiv, (unsigned, unsigned, int *)) X(void, UseProgram, (unsigned)) \
-  X(int, GetUniformLocation, (unsigned, const char *)) X(void, Uniform1i, (int, int)) X(void, Uniform2fv, (int, int, const float *)) \
+  X(int, GetUniformLocation, (unsigned, const char *)) X(void, Uniform1i, (int, int)) X(void, Uniform2fv, (int, int, const float *)) X(void, Uniform3fv, (int, int, const float *)) \
   X(void, GenTextures, (int, unsigned *)) X(void, BindTexture, (unsigned, unsigned)) X(void, ActiveTexture, (unsigned)) \
   X(void, TexParameteri, (unsigned, unsigned, int)) X(void, PixelStorei, (unsigned, int)) \
   X(void, TexImage2D, (unsigned, int, int, int, int, int, unsigned, unsigned, const void *)) \
@@ -32,10 +32,10 @@ enum {
 GL(X)
 #undef X
 
-static volatile int px, py, pw, ph, prows;
+static volatile int px, py, pw, ph, prows, hx, hy, hr;
 static int state;                                      /* 0 not set up, 1 ready, -1 it cannot be done */
 static unsigned program, texture[2];
-static int at_part;
+static int at_part, at_hole;
 static int tex_w, tex_h;
 volatile unsigned screen_drawn;
 
@@ -50,13 +50,15 @@ int screen_start(void)
 }
 
 void screen_place(int x, int y, int w, int h, int rows) { pw = 0; px = x; py = y; ph = h; prows = rows; pw = w; }
+void screen_hole(int x, int y, int r) { hr = 0; hx = x; hy = y; hr = r; }
 
 static const char vertex_text[] =
   "attribute highp vec2 p; uniform highp vec2 part; varying highp vec2 v;"
   "void main() { v = vec2(p.x * 0.5 + 0.5, 1.0 - (p.y * 0.5 + 0.5) * part.y); gl_Position = vec4(p, 0.0, 1.0); }";
 static const char fragment_text[] =                    /* BT.601, 16 to 235 */
-  "uniform sampler2D y; uniform sampler2D c; varying highp vec2 v;"
+  "uniform sampler2D y; uniform sampler2D c; uniform highp vec3 hole; varying highp vec2 v;"
   "void main() {"
+  "  if (distance(gl_FragCoord.xy, hole.xy) < hole.z) discard;"
   "  mediump float l = (texture2D(y, v).r - 0.0627) * 1.1644; mediump vec2 d = texture2D(c, v).ra - 0.502;"
   "  gl_FragColor = vec4(l + 1.596 * d.y, l - 0.3918 * d.x - 0.813 * d.y, l + 2.0172 * d.x, 1.0);"
   "}";
@@ -88,7 +90,7 @@ static unsigned make(const char *fragment)
   glUseProgram(p);
   glUniform1i(glGetUniformLocation(p, "y"), 0);
   glUniform1i(glGetUniformLocation(p, "c"), 1);
-  at_part = glGetUniformLocation(p, "part");
+  at_part = glGetUniformLocation(p, "part"); at_hole = glGetUniformLocation(p, "hole");
   return p;
 }
 
@@ -148,7 +150,9 @@ void screen_draw(void)
     else if (fresh) glTexSubImage2D(TEXTURE_2D, 0, 0, 0, cw, ch, LUMINANCE, UNSIGNED_BYTE, luma);
     if (news) { tex_w = cw; tex_h = ch; LOG("[screen] textures of %dx%d, OpenGL error %u", cw, ch, glGetError()); }
     const float part[2] = { 1.0f, rows > 0 && rows < ch ? (float)rows / (float)ch : 1.0f };
+    const float hole[3] = { (float)hx, (float)(view[3] - hy), (float)hr };
     glUniform2fv(at_part, 1, part);
+    glUniform3fv(at_hole, 1, hole);
     glViewport(px, view[3] - py - h, w, h);            /* OpenGL counts from the bottom */
     glBindBuffer(ARRAY_BUFFER, 0);
     glEnableVertexAttribArray(0);
