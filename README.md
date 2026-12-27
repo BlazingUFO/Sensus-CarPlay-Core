@@ -104,6 +104,22 @@ APP_PKG=path/to/MyApp/build/pkg python tests/test_unit.py
 
 [CarPlay Full](https://github.com/nis057489/Sensus_Fullscreen_Carplay) is an app made this way.
 
+### Speed
+
+```sh
+python tests/test_speed.py
+```
+
+counts what the program does for each picture (code run, bytes copied, OpenGL calls, redraws, wake-ups) and for each second without one, and
+fails if that is more than noted in [tests/speed.json](tests/speed.json). The counts are the same on every PC. If more work is worth it, or you
+made it less, run it with `--accept` and commit `speed.json`. Another version of the compiler can change the counts too; they are noted with
+ziglang 0.17.1.
+
+It does not show pictures a second or the delay in a car: a slower way with the same counts gets through. Look at the `[speed]` and `[delay]`
+lines of a log from the car for that.
+
+To have it run before each push (about half a minute): `git config core.hooksPath .githooks`
+
 ## Help wanted
 
 * **Other head units.** Send the checksum that the log gives for your `DiPO.exe` ("this DiPO.exe is another one: ..."), and your IHU

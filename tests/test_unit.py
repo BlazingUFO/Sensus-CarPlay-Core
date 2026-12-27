@@ -7,6 +7,7 @@ the same names for what goes between that and the page: APP_PKG=path/to/MyApp/bu
 Windows CE, Qt, OpenGL ES and the decoder are stand-ins, from SensusAuto's tests/emulate.py (GPL 2.0). The unit's CarPlay program, its menu,
 its player and the iPhone are stand-ins too, made after what the programs of an IHU 3.2 do. So this shows that the program does what it
 should with them, not that the unit behaves like them. Time is made up."""
+import json
 import os
 import re
 import shutil
@@ -16,13 +17,13 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 
 STORIES = ["show", "small", "menu", "jam", "silent", "nothing", "gone", "stale", "other", "closed", "refused", "back", "busy", "leave", "own", "faster", "clock", "swipes", "broken", "early", "again", "tile", "smalltile", "rival"]
-if len(sys.argv) < 2 or sys.argv[1] not in STORIES:
+if len(sys.argv) < 2 or sys.argv[1] not in STORIES + ["speed"]:              # speed: for test_speed.py
     with ThreadPoolExecutor(min(len(STORIES), os.cpu_count() or 1)) as pool:       # each story is a program of its own
         done = list(pool.map(lambda s: subprocess.run([sys.executable, __file__, s] + sys.argv[1:], text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT), STORIES))
     print("".join(d.stdout for d in done), end="")
     sys.exit("FAILED" if any(d.returncode for d in done) else 0)
 
-from unicorn import Uc, UcError, UC_ARCH_ARM, UC_HOOK_CODE, UC_MODE_THUMB  # noqa: E402
+from unicorn import Uc, UcError, UC_ARCH_ARM, UC_HOOK_BLOCK, UC_HOOK_CODE, UC_HOOK_MEM_WRITE, UC_MODE_THUMB  # noqa: E402
 from unicorn.arm_const import *  # noqa: E402, F403
 
 STORY, VERBOSE = sys.argv[1], "-v" in sys.argv
@@ -140,6 +141,7 @@ class Thread:
 def run(t, result=None):
     global current, stop
     current, stop = t, None
+    work["wakes"] += 1
     uc.context_restore(t.ctx)
     if result is not None: uc.reg_write(R[0], result & 0xFFFFFFFF)
     try: uc.emu_start(t.pc, BACK)
@@ -178,6 +180,7 @@ def call(fn, *args):
 
 
 # ---- the stand-ins ----
+work = dict.fromkeys(("wakes", "calls", "gl", "written", "uploaded", "looks", "log", "code", "redraws"), 0)      # what the program did, for speed()
 files, events, next_handle, locks, last_error, held, soon_done = {}, {}, 100, {}, 0, [], []
 props, links, timers, drawn, updates, tiles = {}, {}, {}, {}, 0, []
 came, out_at, late, rows = 0, None, [], []                                   # signals on their way to the window's thread; when a picture was decoded; how long each took to be drawn
@@ -221,6 +224,12 @@ def on_call(_uc, at, _size, _):
     global updates, last_error, came, out_at
     n = names[(at - STUBS) // 4]
     r = 0
+    if n not in ("EnterCriticalSection", "LeaveCriticalSection"): work["calls"] += 1
+    if n[:2] == "gl": work["gl"] += 1
+    if n == "memcpy": work["written"] += arg(2)
+    elif n == "glTexSubImage2D": work["uploaded"] += arg(4) * arg(5) * {0x1909: 1, 0x190A: 2}.get(arg(6), 4)
+    elif n == "ReadProcessMemory": work["looks"] += 1
+    elif n == "WriteFile": work["log"] += arg(2)
     if n.startswith("omx."): dec = Decoder; assert dec.use and dec.comp == arg(0)
     elif n == "OMX_Deinit": assert not Decoder.use
     if n == "EnterCriticalSection":
@@ -368,7 +377,7 @@ def on_call(_uc, at, _size, _):
     elif n.startswith("?startTimer"): timers[len(timers) + 1] = [arg(1), now + arg(1), arg(0)]; r = len(timers)
     elif n.startswith("?killTimer"): timers[arg(1)][1] = NEVER
     elif n.startswith("?timerId"): r = u32(arg(0))
-    elif n.startswith("?update@"): updates += 1
+    elif n.startswith("?update@"): updates += 1; work["redraws"] += 1
     elif n.startswith("?activate@"): assert links["came()"][2] == 2, "not queued: it would run on the decoder's thread"; came += 1
     elif n.startswith("?exec@"): return pause("exec", NEVER)
     elif n == "?getWidgetAttribute@QIVIBuiltInSystemUI@@QBA?AUSystemUI_LayoutInfo@@XZ": w32(arg(1), *layout); r = arg(1)
@@ -936,6 +945,27 @@ def refused():
     start(); place(4); press(1, 1); advance(600)
     check("nothing can be written: said, and nothing more is tried", now_is("car", "size") == (-1, 0), props)
     Car.connect(); advance(700); press(2, 1); advance(3000); check("not by Show CarPlay either", not Car.says and props["live"] == 0)
+
+
+def speed():
+    """how much the program does for each picture, and for each second without one: read by test_speed.py. Counts, not times: the same on every PC"""
+    def code(_uc, _at, size, _): work["code"] += size
+    def write(_uc, _kind, _at, size, _value, _): work["written"] += size
+
+    def measure(name, ms):
+        for k in work: work[k] = 0
+        late.clear(); came_, decoded, shown = len(Car.sent), len(Decoder.given), drawn.get("n", 0)
+        advance(ms)
+        got = dict(work, seconds=ms / 1000, came=len(Car.sent) - came_, decoded=len(Decoder.given) - decoded, drawn=drawn.get("n", 0) - shown, latest=max(late, default=0))
+        print("count", name, json.dumps(got))
+
+    uc.hook_add(UC_HOOK_BLOCK, code, begin=base, end=base + 0xFFFFFF)       # before anything runs: what is translated already is not counted
+    uc.hook_add(UC_HOOK_MEM_WRITE, write, begin=HEAP, end=HEAP + HEAP_SIZE - 1)
+    start(); place(4); advance(3000); measure("waiting", 4000)
+    Car.connect(); advance(1200); live(); measure("first pictures", 500)      # these are copied in both ways in turn, later ones only in the unit's, as time stands still here
+    advance(3000); measure("full view", 2000)
+    place(3); advance(2000); measure("tile", 2000)
+    place(2); advance(4000); measure("closed", 4000)
 
 
 print("----", STORY)
