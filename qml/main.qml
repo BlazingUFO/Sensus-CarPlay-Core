@@ -67,18 +67,23 @@ Item {
     property int display: 2
     property int fullScreen: 1                     // by itself, when it is opened and when the car starts
     property int oldUnit: 0                        // 1: an IHU 3.0
+    property bool mapsAre: display > 0 && map > 0
+    property int nextTurn: 1                       // on that map. 0: never, 1: when it is close, 2: always
+    property int turnBelow: 0                      // 0: over the map, 1: in a card below it
+    property int mapBack: 0                        // behind the letters there. 0: nothing, 1: blue
+    property int mapSong: 0                        // the song, below the map: beside that card, or alone
     property int mapHeld: 0                        // the live map is left alone, as a run ended while it was starting
     property int map: 0                            // a small map on the driver display, 1: when no route runs, 2: always, 3: a live one
     property int pages: 0                          // 1: these pages although the phone's picture could be shown, from the small view's gear
 
     signal fullScreenAsked()
-    signal command(int what, int value)            // 1 try again, 2 back to Android Auto, 3 resolution, 4 fps, 5 size, 6 colours, 7 microphone, 8 wireless, 9 the decoder all the same, 10 a key, 11 the driver display, 12 its map, 13 the pages instead of the phone's picture, 14 full screen by itself, 15 the size in dpi
+    signal command(int what, int value)            // 1 try again, 2 back to Android Auto, 3 resolution, 4 fps, 5 size, 6 colours, 7 microphone, 8 wireless, 9 the decoder all the same, 10 a key, 11 the driver display, 12 its map, 13 the pages instead of the phone's picture, 14 full screen by itself, 15 the size in dpi, 21 when the next turn is shown there, 22 where, 23 the song, 24 behind the letters
     signal finger(int kind, int id, int x, int y)  // 0 down, 1 up, 2 moved, 3 that was all of a move; 1/10000 of the picture
 
     property bool full: layoutState === 4
     property bool small: layoutState === 3
     property bool showing: (full || (small && planeRows === 0)) && projecting === 1 && videoBad === 0 && pages === 0
-    property int leaf: 0                           // 0 home, 1 settings, 2 log
+    property int leaf: 0                           // 0 home, 1 settings, 2 log, 3 the driver display
     function openSettings() { leaf = 1; command(13, 1); fullScreenAsked(); }
     function openPhone() { if (pages) command(13, 0); else command(2, 0); }
     function openFull() { if (stage === 6 && projecting === 0 && pages === 0) command(2, 0); fullScreenAsked(); }      // left in the phone's menu: back to it at once
@@ -206,7 +211,7 @@ Item {
                     x: 28; y: 160; width: parent.width - 56; height: 104; visible: !plane.lacking
                     wrapMode: Text.WordWrap; maximumLineCount: 3; elide: Text.ElideRight; textFormat: Text.PlainText
                     text: plane.videoBad === 2 ? "The last run ended while the car's video decoder was starting, so it is left alone. Try it only when parked."
-                        : plane.videoBad === 3 ? "The car's video decoder did not start, twice. Unplug the phone, wait ten seconds and plug it in again."
+                        : plane.videoBad === 3 ? "The car's video decoder does not start. Unplug the phone, wait ten seconds and plug it in again."
                         : plane.videoBad ? "The car's video decoder could not be used. The log says at which step." : plane.detail
                     color: plane.soft; font.pixelSize: 25
                 }
@@ -296,14 +301,51 @@ Item {
                     Choice { width: parent.width; height: rows.lineHeight; name: "FPS"; values: [30, 60]; texts: ["30", "60"]; now: plane.fps; onPicked: { if (value !== now) { plane.command(4, value); plane.askAnew(); } } }
                 }
             }
-            Flip { objectName: "maps"; width: parent.width; height: rows.cardHeight; name: "Maps on the driver display"; now: plane.display > 0 && plane.map > 0 ? 1 : 0; onPicked: plane.pickMaps(value)
-                   hint: now && plane.mapHeld ? "Stopped after a restart. Turn off and on to retry." : "Set the driver display application to Map" }
+            Card {
+                width: parent.width; height: rows.cardHeight
+                Column {
+                    x: 24; width: parent.width - 48; anchors.verticalCenter: parent.verticalCenter; spacing: 2
+                    Text { width: parent.width; elide: Text.ElideRight; text: "Driver display"; color: plane.ink; font.pixelSize: 27 }
+                    Text { objectName: "dimHint"; width: parent.width; elide: Text.ElideRight; color: plane.soft; font.pixelSize: 21
+                           text: !plane.mapsAre ? "No map" : plane.mapHeld ? "The map was stopped after a restart" : "Map" + (plane.nextTurn ? ", next turn" : "") + (plane.mapSong ? ", music" : "") }
+                }
+                MouseArea { objectName: "dim"; anchors.fill: parent; onClicked: plane.leaf = 3 }
+            }
             Row {
                 width: parent.width; spacing: rows.spacing
                 Flip { objectName: "wifi"; visible: !plane.wireless; width: (parent.width - parent.spacing) / 2; height: rows.cardHeight; name: "Wi-Fi"; hint: "Cable only"; now: plane.wireless; onPicked: plane.command(8, value) }      // as the microphone below
                 Flip { objectName: "fullScreen"; width: plane.wireless ? parent.width : (parent.width - parent.spacing) / 2; height: rows.cardHeight; name: "Full screen"; hint: "At start"; now: plane.fullScreen; onPicked: plane.command(14, value) }
             }
             Flip { objectName: "microphone"; visible: !plane.mic; width: parent.width; height: rows.cardHeight; name: "Microphone"; now: plane.mic; onPicked: plane.command(7, value) }      // only for who had it off: else there is no way back
+        }
+
+        // -- the driver display --
+        Column {
+            objectName: "driver"; visible: plane.leaf === 3
+            width: parent.width; spacing: 12
+            Item {
+                width: parent.width; height: 60
+                Text { anchors.verticalCenter: parent.verticalCenter; text: "Driver display"; color: plane.ink; font.pixelSize: 38 }
+                Press { anchors.right: parent.right; width: 200; height: 60; label: "Back"; onHit: plane.leaf = 1 }
+            }
+            Flip { objectName: "maps"; width: parent.width; height: 84; name: "Maps on the driver display"; now: plane.mapsAre ? 1 : 0; onPicked: plane.pickMaps(value)
+                   hint: now && plane.mapHeld ? "Stopped after a restart. Turn off and on to retry." : "Set the driver display application to Map" }
+            Card {
+                visible: plane.mapsAre; width: parent.width; height: 212
+                Column {
+                    y: 4; width: parent.width
+                    Choice { width: parent.width; height: 68; name: "Next turn"; values: [0, 1, 2]; texts: ["Off", "When close", "Always"]; now: plane.nextTurn; onPicked: plane.command(21, value) }
+                    Choice { width: parent.width; height: 68; name: "Place"; values: [0, 1]; texts: ["On the map", "Below the map"]; now: plane.turnBelow; onPicked: { if (value !== now) { plane.command(22, value); plane.askAnew(); } } }
+                    Choice { width: parent.width; height: 68; name: "Background"; values: [0, 1]; texts: ["Clear", "Blue"]; now: plane.mapBack; onPicked: plane.command(24, value) }
+                }
+            }
+            Flip { objectName: "song"; visible: plane.mapsAre; width: parent.width; height: 84; name: "Music"; hint: "The song, below the map"; now: plane.mapSong; onPicked: { plane.command(23, value); if (!plane.turnBelow) plane.askAnew(); } }     // on the map alone, the map has to be made lower for it
+            Card {                                 // how that looks
+                visible: plane.mapsAre; width: parent.width; height: 206
+                Sketch { x: 16; y: 10 }
+                Text { objectName: "dimSays"; x: 280; width: parent.width - x - 24; height: parent.height; verticalAlignment: Text.AlignVCenter; wrapMode: Text.WordWrap; color: plane.soft; font.pixelSize: 22; lineHeight: 1.1
+                       text: plane.nextTurn === 0 ? "The next turn is not shown on the driver display's map." : plane.nextTurn === 2 ? "The next turn is there all the time." : "The next turn comes when it is close. The faster you drive, the earlier:\n300 m in slow traffic\n500 m at 50 km/h\n1.5 km at 100 km/h" }
+            }
         }
 
         // -- the last lines of the log --
@@ -333,9 +375,9 @@ Item {
                 model: ["home", "settings", "log"]
                 Item {
                     width: plane.safeWidth / 3; height: 100
-                    Rectangle { x: (parent.width - width) / 2; y: 9; width: 116; height: 52; radius: 26; color: plane.leaf === index ? plane.chosen : page.touched === index ? plane.raised : "transparent" }
+                    Rectangle { x: (parent.width - width) / 2; y: 9; width: 116; height: 52; radius: 26; color: (plane.leaf > 2 ? 1 : plane.leaf) === index ? plane.chosen : page.touched === index ? plane.raised : "transparent" }
                     Image { x: (parent.width - width) / 2; y: 15; width: 40; height: 40; smooth: true; source: "icons/" + modelData + ".png" }
-                    Text { y: 65; width: parent.width; horizontalAlignment: Text.AlignHCenter; text: ["Home", "Settings", "Log"][index]; font.pixelSize: 20; font.bold: plane.leaf === index; color: plane.leaf === index ? plane.ink : plane.soft }
+                    Text { y: 65; width: parent.width; horizontalAlignment: Text.AlignHCenter; text: ["Home", "Settings", "Log"][index]; font.pixelSize: 20; font.bold: (plane.leaf > 2 ? 1 : plane.leaf) === index; color: (plane.leaf > 2 ? 1 : plane.leaf) === index ? plane.ink : plane.soft }
                     MouseArea { anchors.fill: parent; onPressed: page.touched = index; onReleased: page.touched = -1; onCanceled: page.touched = -1; onClicked: { plane.leaf = index; if (index === 0 && plane.stage !== 6 && plane.pages) plane.command(13, 0); } }
                 }
             }

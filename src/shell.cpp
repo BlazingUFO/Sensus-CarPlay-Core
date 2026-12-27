@@ -8,6 +8,7 @@
 #include "view.h"
 #include "graph30.h"
 extern "C" int clusterout_held(void);
+extern "C" void words_beat(void);                       /* words.c */
 extern "C" void clusterout_dare(void);                  /* clusterout.c */
 
 /* ---- meta-object of AutoShell ------------------------------------------------ */
@@ -183,6 +184,10 @@ public:
     case 11: g_set.display = v; break;
     case 12: g_set.map = v; if (v == MAP_LIVE) { g_set.display = 2; plane_dare(); clusterout_dare(); } break;     /* the page's one switch: the turns and the live map */
     case 14: g_set.full = v; break;
+    case 21: g_set.next_turn = v; break;
+    case 22: g_set.turn_below = v; break;
+    case 23: g_set.map_song = v; break;
+    case 24: g_set.map_back = v; break;
     case 15: if (v < 60 || v > 400) return; g_set.dpi = v; break;
     case 13: if (pages != (v != 0)) { pages = v != 0; LOG("[view] %s", pages ? "the pages, with the phone's picture put away" : "back to the phone's picture"); set("pages", pages); show(); } return;
     case 10: if (v == AA_KEY_PLAY_PAUSE || v == AA_KEY_NEXT || v == AA_KEY_PREVIOUS) session_key(v); return;
@@ -333,6 +338,7 @@ private:
   void onBeat()
   {
     if (allowed && shown == 1 && seen != video_pictures) { seen = video_pictures; view->quickWindow()->update(); }
+    words_beat();
     if (beats % 10 == 0) news();
     if (beats % 5 == 0) permit_beat();
     if (beats % 50 == 0) slept();
@@ -423,7 +429,7 @@ private:
   void showSettings()
   {
     told_size = g_set.resolution;
-    set("resolution", g_set.resolution); set("fps", g_set.fps); set("size", g_set.size); set("dpi", g_set.dpi); set("dpiNormal", session_dpi_normal()); set("oldUnit", ihu30()); set("mapHeld", old_unit() ? clusterout_held() : plane_held()); set("night0", g_set.night); set("mic", g_set.mic); set("wireless", g_set.wireless); set("display", g_set.display); set("map", g_set.map); set("fullScreen", g_set.full);
+    set("resolution", g_set.resolution); set("fps", g_set.fps); set("size", g_set.size); set("dpi", g_set.dpi); set("dpiNormal", session_dpi_normal()); set("oldUnit", ihu30()); set("mapHeld", plane_held() || (old_unit() && clusterout_held())); set("night0", g_set.night); set("mic", g_set.mic); set("wireless", g_set.wireless); set("display", g_set.display); set("map", g_set.map); set("fullScreen", g_set.full);
     set("version", APP_VERSION);
   }
 

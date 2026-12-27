@@ -7,7 +7,7 @@ Item {
     Rectangle {
         id: shield
         width: height; height: Math.min(parent.height, 132); radius: 24; color: plane.chosen; anchors.verticalCenter: parent.verticalCenter
-        Image { anchors.centerIn: parent; width: 96; height: 96; source: "icons/sign" + (plane.sign > 0 && plane.sign < 17 ? plane.sign : 1) + ".png" }
+        Image { anchors.centerIn: parent; width: 96; height: 96; source: "icons/sign" + (plane.sign > 0 && plane.sign < 33 ? plane.sign : 1) + ".png" }
     }
     Column {
         anchors { left: shield.right; leftMargin: 24; right: parent.right; verticalCenter: parent.verticalCenter }

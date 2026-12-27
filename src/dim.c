@@ -4,6 +4,7 @@
  * On an 8-inch driver display the car always leaves the picture out (SoundArea.csc, DimSize 1), so the turn is in the first line in words too.
  * Its DIMManager.exe reads the picture itself (PNG, JPEG or BMP, 8 to 153599 bytes) and scales it. An IHU 3.0 takes the lines only. */
 #include "unit.h"
+#include "strip.h"
 
 #define PICTURE_MOST 153599u
 #define SIDE 200                                       /* of a cover made smaller here, as a BMP: 120 kB */
@@ -13,6 +14,7 @@ static lock lk;
 static u8 *fresh;                                      /* a cover from the phone that has not been written yet */
 static u32 fresh_n;
 static volatile int news, again;
+static u32 art[ART_POINTS], art_number, art_count;     /* the cover as points; under the lock */
 static char cover[300];                                /* the file of the present cover, "" without one; written by the thread, under the lock */
 
 /* ---- from the phone's thread: only a copy ---- */
@@ -23,6 +25,7 @@ void dim_cover(const u8 *p, u32 n)
   lock_in(&lk);
   u8 *old = fresh;
   fresh = b; fresh_n = b ? n : 0; news = 1;
+  if (!b) art_number = 0;
   lock_out(&lk);
   if (old) ihu_free(old);
 }
@@ -96,6 +99,32 @@ static u8 *smaller(const u8 *p, u32 n, u32 *out)       /* a BMP of SIDE x SIDE *
   return b;
 }
 
+/* the cover as points, for the live map's own picture (cluster.c) */
+static void take_art(const u8 *p, u32 n)
+{
+  static u32 made[ART_POINTS];
+  static const int sides[2] = { ART_SMALL, ART_LARGE };
+  source s;
+  int ok = n && g_set.map == MAP_LIVE && session_map_low() && source_open(&s, p, n);
+  if (ok) {
+    u32 *to = made;
+    for (int k = 0; k < 2; k++) for (int y = 0; y < sides[k]; y++) for (int x = 0; x < sides[k]; x++) *to++ = source_mean(&s, x, y, sides[k]);
+    LOG("[dim] a cover of %u kB, %dx%d, for the map", n >> 10, s.w, s.h);
+    source_close(&s);
+  } else if (n && session_map_low()) LOGE("[dim] a cover of %u bytes, beginning with %02x %02x, is not shown on the map", n, p[0], n > 1 ? p[1] : 0);
+  lock_in(&lk);
+  if (ok) { memcpy(art, made, sizeof art); art_number = ++art_count; } else art_number = 0;
+  lock_out(&lk);
+}
+u32 dim_art(u32 *to, u32 have)
+{
+  lock_in(&lk);
+  u32 now = art_number;
+  if (now && now != have) memcpy(to, art, sizeof art);
+  lock_out(&lk);
+  return now;
+}
+
 static int narrow(char *to, int cap, const wchar_t *path)      /* the call takes bytes; our folders have plain names */
 {
   int i = 0;
@@ -115,6 +144,7 @@ static void take_cover(void)
   fresh = 0; news = 0;
   cover[0] = 0;
   lock_out(&lk);
+  take_art(b, b ? n : 0);
   if (!b) return;
   int known = n >= 8 && ((b[0] == 0x89 && b[1] == 'P') || (b[0] == 0xFF && b[1] == 0xD8) || (b[0] == 'B' && b[1] == 'M'));
   if (!known || n > PICTURE_MOST) { u8 *s = smaller(b, n, &n); ihu_free(b); b = s; if (!b) return; }
@@ -152,30 +182,6 @@ static void take_map(void)
 #define SIGN 124                                       /* the sign's side then: the middle of it, as if it were WHOLE wide. The signs have wide margins */
 #define WHOLE 182
 #define ROW 64                                         /* the height of the arrows */
-/* the arrows to the right as strokes, in hundredths of their square, y down; those to the left are mirrored */
-static const u8 strokes[5][5][4] = {
-  { { 50, 94, 50, 14 }, { 50, 14, 34, 30 }, { 50, 14, 66, 30 } },                                              /* straight */
-  { { 50, 94, 50, 58 }, { 50, 58, 78, 30 }, { 78, 30, 56, 30 }, { 78, 30, 78, 52 } },                          /* slight */
-  { { 50, 94, 50, 44 }, { 50, 44, 88, 44 }, { 88, 44, 72, 28 }, { 88, 44, 72, 60 } },                          /* normal */
-  { { 50, 94, 50, 30 }, { 50, 30, 80, 60 }, { 80, 60, 58, 60 }, { 80, 60, 80, 38 } },                          /* sharp */
-  { { 40, 94, 40, 24 }, { 40, 24, 76, 24 }, { 76, 24, 76, 62 }, { 76, 62, 60, 46 }, { 76, 62, 92, 46 } } };    /* U-turn */
-
-static int on_arrow(int shape, int x, int y, int w, int h)     /* x, y in 1/400 of a point, in an arrow of w x h points */
-{
-  if (shape < 1 || shape > 9) return 0;
-  int thick = w * 44 < 1536 ? w * 44 : 1536;           /* half of a stroke: many lanes make the arrows narrow, not thin */
-  if (shape > 1 && shape % 2 == 0) x = 400 * w - x;
-  for (int i = 0; i < 5; i++) {
-    const u8 *k = strokes[shape / 2][i];
-    if (!k[1]) break;
-    int ax = k[0] * 4 * w, ay = k[1] * 4 * h, vx = k[2] * 4 * w - ax, vy = k[3] * 4 * h - ay, px = x - ax, py = y - ay, length = vx * vx + vy * vy, along = px * vx + py * vy;
-    if (along < 0) { if (px * px + py * py <= thick * thick) return 1; continue; }
-    if (along > length) { px -= vx; py -= vy; if (px * px + py * py <= thick * thick) return 1; continue; }
-    int64_t off = (int64_t)px * vy - (int64_t)py * vx;
-    if (off * off <= (int64_t)(thick * thick) * length) return 1;
-  }
-  return 0;
-}
 static u32 mix(u32 a, u32 b, u32 part, u32 of)         /* part/of of b */
 {
   u32 c = 0;
@@ -189,12 +195,13 @@ static void lanes_draw(u8 *b, const char *t, u32 ground)
   int count = 1;
   for (const char *c = t; *c; c++) count += *c == ' ';
   int cell = SIDE / count, wide = cell < ROW ? cell : ROW, high = wide * 2 < ROW ? wide * 2 : ROW, left = (SIDE - count * wide) / 2, top = SIDE - 4 - ROW + (ROW - high) / 2;
+  int thick = wide * 44 < 1536 ? wide * 44 : 1536;     /* many lanes make the arrows narrow, not thin */
   for (; *t; left += wide) {
     for (int y = 0; y < high; y++) for (int x = 0; x < wide; x++) {
       u32 take = 0, other = 0;
       for (int k = 0; k < 16; k++) {                   /* 4 x 4 points of each */
         int gx = (x * 4 + k % 4) * 100, gy = (y * 4 + k / 4) * 100, hit = 0;
-        for (const char *c = t; *c && *c != ' '; c++) if (hit < 2 && on_arrow(*c >= 'A' ? *c - 'A' : *c - '0', gx, gy, wide, high)) hit = *c >= 'A' ? 2 : 1;
+        for (const char *c = t; *c && *c != ' '; c++) if (hit < 2 && on_arrow(*c >= 'A' ? *c - 'A' : *c - '0', gx, gy, wide, high, thick)) hit = *c >= 'A' ? 2 : 1;
         take += hit == 2; other += hit == 1;
       }
       if (take || other) dot(b, left + x, top + y, mix(mix(ground, faint, other, 16 - take ? 16 - take : 1), 0xFFFFFF, take, 16));
@@ -242,7 +249,9 @@ static const char *lanes_picture(int sign, const wchar_t *file, const char *t)  
 typedef struct { char line[4][170], picture[300]; } view;
 
 static const char *const words[AA_SIGNS] = { "", "Straight on", "Left", "Right", "Slight left", "Slight right", "Sharp left", "Sharp right", "U-turn left", "U-turn right",
-  "Keep left", "Keep right", "Merge", "Roundabout, left", "Roundabout, right", "Ferry", "Arriving" };
+  "Keep left", "Keep right", "Merge", "Roundabout", "Roundabout", "Ferry", "Arriving",
+  "Roundabout, right", "Roundabout, right", "Roundabout, right", "Roundabout, straight on", "Roundabout, left", "Roundabout, left", "Roundabout, left", "Roundabout, back",
+  "Roundabout, left", "Roundabout, left", "Roundabout, left", "Roundabout, straight on", "Roundabout, right", "Roundabout, right", "Roundabout, right", "Roundabout, back" };
 
 static int wanted(view *v, const ui_state *u)          /* 1: the turn, 2: the song, 3: the map, 0: nothing */
 {
@@ -303,8 +312,10 @@ static DWORD dim_thread(void *unused)
   int kind = 0, before = -1, good = -1, ours = 0, once_more = 0, was_still = 0;
   u32 at = 0, wait = 0, sent = 0, map_at = 0, map_seen = 0;
   (void)unused;
+  int none = 0;                                        /* the car's own line cannot be reached: covers for the map only */
   for (;; Sleep(200)) {
     if (news) take_cover();
+    if (none) { lock_in(&lk); cover[0] = 0; lock_out(&lk); continue; }
     session_ui(&u);
     if (map_shown()) map_seen = GetTickCount();
     if (!g_set.map || u.stage != AA_RUNNING || (map_file[0] && GetTickCount() - map_seen > 3000)) { map_file[0] = 0; map_at = 0; }      /* a stream that begins anew has none for a moment */
@@ -323,7 +334,7 @@ static DWORD dim_thread(void *unused)
       /* only the distance is new: not so often, as the car sends the picture to the display again each time */
       if (kind == 1 && before == 1 && good == 1 && since < 2000 && str_eq(now.picture, shown.picture) && str_eq(now.line[1], shown.line[1]) && str_eq(now.line[3], shown.line[3])) continue;
     }
-    if (!dim && !(dim = reach())) { lock_in(&lk); cover[0] = 0; lock_out(&lk); return 0; }
+    if (!dim && !(dim = reach())) { none = 1; continue; }
     text t[5];
     for (int i = 0; i < 4; i++) t[i] = text_of(now.line[i]);
     t[4] = text_of(now.picture);

@@ -78,16 +78,33 @@ void cluster_push(const u8 *p, u32 n, u32 ts, int is_config)
 int cluster_turn(void)                                 /* our own sign, when the phone has been told to leave its card out */
 {
   static ui_state u;
-  static int told;
+  static int was;
+  static u32 art[ART_POINTS], art_number;
   session_ui(&u);
-  int on = u.guiding && session_turn_ours(), w = strip_set(on ? u.sign : 0, on ? u.distance : "", on ? u.turn : "");
-  if (w && !told) { told = 1; LOG("[cluster] the next turn is shown by us, over the map"); }
-  return w;
+  int on = u.guiding && session_turn_ours() && (g_set.next_turn == 2 || (g_set.next_turn && u.close)), low = session_map_low(), below = low == 1, song = low && g_set.map_song;
+  if (song) art_number = dim_art(art, art_number);
+  strip_says s = { on ? u.sign : 0, low, on ? u.distance : "", on ? u.turn : "", on ? u.lanes : "", song ? u.title : "", song ? u.artist : "", song && art_number ? art : 0, song ? art_number : 0, g_set.map_back };
+  int w = on && (u.sign || u.distance[0] || u.turn[0]) ? 1 + below : 0, any = strip_set(&s);
+  if (w != was) { was = w; LOG("[cluster] the next turn is %s", !w ? "taken off the map" : below ? "shown by us, below the map" : "shown by us, over the map"); }
+  return any;
 }
 static volatile int decoding, showing, tried;          /* what is open, set by the thread only. tried: the display was asked for */
+static int shared;                                     /* memory of its own does not work here: the map goes into the car's two buffers */
+
+/* In memory of its own first (plane.c), where the car's navigation does not draw. 0: not at all */
+static const char *put(const cluster_picture *p, int x, int y, int w, int h)
+{
+  int turn = cluster_turn();
+  if (!shared && ihu30() && w == CLUSTER_W && h == CLUSTER_H && x == (p->w - w) / 2 && y == (p->h - h) / 2 && plane_draw(p, turn)) { showing = 1; return 0; }
+  if (plane_stopped()) return "the app closes";
+  if (!shared) { shared = 1; plane_close(); LOG("[cluster] the map shares the car's own two buffers: its navigation may come in between"); }
+  if (!tried) { tried = 1; if (!clusterout_open()) return "the display cannot be had"; showing = 1; }
+  return clusterout_draw(p, x, y, w, h) ? 0 : "it cannot be drawn";
+}
 static void shut(void)
 {
-  if (showing || tried) clusterout_close();            /* also after a refusal, or it would stay refused */
+  plane_close(); plane_forget(); shared = 0;
+  if (tried) clusterout_close();            /* also after a refusal, or it would stay refused */
   if (decoding) clusterdec_close();
   if (decoding || showing) LOG("[cluster] closed");
   decoding = showing = tried = 0;
@@ -119,11 +136,11 @@ static DWORD cluster_thread(void *unused)
 {
   static struct { u32 since, came, shown, late, decode, decode_most, draw, draw_most; } sum;
   u32 last = 0, asked_at = 0, fed = 0, bad = 0, passed = 0, drew = 0;
-  int skip = 1, asked = 0;
+  int skip = 1, asked = 0, idle = 0;
   (void)unused;
   touch_stack(32);
   for (;;) {
-    WaitForSingleObject(work, 250);
+    if (WaitForSingleObject(work, showing && tried ? 5 : 250) == 258) { if (showing && tried && on) { clusterout_keep(); if (++idle % 50) continue; } }      /* WAIT_TIMEOUT */
     for (;;) {
       cluster_picture pic;
       lock_in(&lk);
@@ -158,8 +175,7 @@ static DWORD cluster_thread(void *unused)
             session_map_done(1);
             if (newer && late && showing && passed < LATE_MOST) { passed++; sum.late++; continue; }
             passed = 0;
-            if (!showing && !(tried = 1, showing = clusterout_open())) why = "the display cannot be had";
-            else if (cluster_turn(), !clusterout_draw(&pic, x, y, w, h)) why = "it cannot be drawn";
+            why = put(&pic, x, y, w, h);
             drawn = GetTickCount() - drawn;
             drew = drawn;
             sum.shown++; sum.draw += drawn; if (drawn > sum.draw_most) sum.draw_most = drawn;

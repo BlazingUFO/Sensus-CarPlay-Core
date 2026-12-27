@@ -48,6 +48,7 @@ static u32 phys[2];
 static u8 *mem[2];
 static u32 opened_at, pictures, skipped, slow;
 static struct { u32 n, paint, paint_most, flip, flip_most, others; } sum;     /* of the last 300 pictures. others: somebody else had changed the buffers since ours */
+static u32 kept;
 static u32 ours;                                       /* the buffer we showed last */
 
 /* ---- care ---- */
@@ -304,6 +305,14 @@ static int surprise(const char *why, int a, int b)
   return 0;
 }
 
+void clusterout_keep(void)
+{
+  if (state <= 0 || !pictures || f.front(surface.body) == ours || f.back(surface.body) != ours) return;
+  f.flip(surface.body, 0, 0);                          /* the navigation has flipped: the hidden one is ours, still whole */
+  f.flipped(surface.body);
+  if (!kept++) LOG("[surface] the car's navigation has put its own picture up, after %u of ours: ours is put back", pictures);
+}
+
 int clusterout_draw(const cluster_picture *p, int crop_x, int crop_y, int crop_w, int crop_h)
 {
   if (state <= 0) return 0;
@@ -342,7 +351,7 @@ int clusterout_draw(const cluster_picture *p, int crop_x, int crop_y, int crop_w
   if (painted > sum.paint_most) sum.paint_most = painted;
   if (t > sum.flip_most) sum.flip_most = t;
   if (++sum.n == 300) {
-    LOGD("[surface] the last 300 pictures: painting %u ms on average, %u at most; changing buffers %u, %u; %u times somebody else had changed them", sum.paint / 300, sum.paint_most, sum.flip / 300, sum.flip_most, sum.others);
+    LOGD("[surface] the last 300 pictures: painting %u ms on average, %u at most; changing buffers %u, %u; %u times somebody else had changed them, %u times put back", sum.paint / 300, sum.paint_most, sum.flip / 300, sum.flip_most, sum.others, kept);
     memset(&sum, 0, sizeof sum);
   }
   if (!proven && pictures >= PROOF_PICTURES && GetTickCount() - opened_at >= PROOF_MS) { proven = 1; mark(0); LOG("[surface] %u pictures in %u s: the driver display works here", pictures, PROOF_MS / 1000); }

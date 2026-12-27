@@ -21,7 +21,7 @@ enum aa_event {
   AA_EV_AUDIO_FOCUS,                                   /* a: 1 gain, 2 for a moment, 3 for a moment and others may go on softly, 4 release */
   AA_EV_MIC,                                           /* a: 1 open, 0 close */
   AA_EV_TURN,                                          /* a: aa_sign, b: 1 the phone guides, 0 it does not, text: what to do, or the street */
-  AA_EV_DISTANCE,                                      /* text: how far it is to there, "350 m" */
+  AA_EV_DISTANCE,                                      /* text: how far it is to there, "350 m"; a: in metres, 0 if it is not told; b: in seconds */
   AA_EV_SONG,                                          /* a: 0 the title, 1 who plays it, 2 the album, text */
   AA_EV_PLAYING,                                       /* a: 1 it plays, 0 it does not */
   AA_EV_MAP,                                           /* a: 1 the small map starts, 0 it stops */
@@ -30,8 +30,9 @@ enum aa_event {
                                                           "": none. Only when it changes; an AA_EV_TURN with b 0 ends them too. */
 };
 enum aa_sign { AA_SIGN_NONE, AA_SIGN_STRAIGHT, AA_SIGN_LEFT, AA_SIGN_RIGHT, AA_SIGN_SLIGHT_LEFT, AA_SIGN_SLIGHT_RIGHT, AA_SIGN_SHARP_LEFT, AA_SIGN_SHARP_RIGHT,
-               AA_SIGN_U_LEFT, AA_SIGN_U_RIGHT, AA_SIGN_FORK_LEFT, AA_SIGN_FORK_RIGHT, AA_SIGN_MERGE, AA_SIGN_ROUND_LEFT, AA_SIGN_ROUND_RIGHT, AA_SIGN_FERRY,
-               AA_SIGN_THERE, AA_SIGNS };
+               AA_SIGN_U_LEFT, AA_SIGN_U_RIGHT, AA_SIGN_FORK_LEFT, AA_SIGN_FORK_RIGHT, AA_SIGN_MERGE, AA_SIGN_ROUND_CW, AA_SIGN_ROUND_CCW, AA_SIGN_FERRY,      /* CW: driven round clockwise; the way out is not known */
+               AA_SIGN_THERE,
+               AA_SIGN_CCW, AA_SIGN_CW = AA_SIGN_CCW + 8, AA_SIGNS = AA_SIGN_CW + 8 };      /* roundabouts, eight each: out after 45, 90 ... 360 degrees of it. 90 counter-clockwise is to the right */
 
 typedef struct {
   void *ctx;

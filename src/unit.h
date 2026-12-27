@@ -54,6 +54,10 @@ typedef struct {
   int dpi;                                             /* what the phone is told, whatever the picture is; 0: as size says */
   int from_car_start;                                  /* the service that keeps the car's own Android Auto from the phone while the app is closed. 0: on an IHU 3.0 only, 1: on, 2: off */
   int decoder_30;                                      /* an IHU 3.0. 0: the unit's own filters and video plane (graph30.c), 1: vdp.c, a test */
+  int next_turn;                                       /* on the live map, our card with it. 0: never, 1: when the turn is close, see session.c, 2: all the time */
+  int turn_below;                                      /* 0: that card lies over the map, 1: below it, the map is lower then */
+  int map_back;                                        /* behind what we write there. 0: nothing below the map, a dark veil on it; 1: blue */
+  int map_song;                                        /* 1: what plays is told there too, below the map, which is lower then */
   int map_card;                                        /* 1: the phone draws the next turn into its live map itself, as a large card */
 } settings;
 extern settings g_set;
@@ -116,10 +120,11 @@ void session_screen(int ours);                         /* the picture can be see
 void session_part(int part);                           /* how much of its height, from the top, in 1/10000: the small view is wide, and the phone is asked to fit into it */
 
 enum { ID_GOOD = 1, ID_UNUSABLE, ID_MISSING };         /* 0: not looked yet */
-typedef struct { int stage, video_bad, connected, projecting, stock_app, identity, sign, guiding, playing;
+typedef struct { int stage, video_bad, connected, projecting, stock_app, identity, sign, guiding, playing, close;      /* close: it is time to show the next turn */
                  char head[80], detail[260], turn[170], distance[60], title[170], artist[170], album[170], phone[120], lanes[64]; } ui_state;
 void session_ui(ui_state *u);
 int session_turn_ours(void);                            /* 1: the phone leaves the next turn out of its map on the driver display, and we show it */
+int session_map_low(void);                             /* the live map ends higher. 1: above our cards, 2: above the song, and the turn lies on it */
 void ui_video_bad(int bad);                            /* 1: the decoder does not work, 2: it is left alone, see video_check */
 void ui_link(int connected, const char *head, const char *detail);     /* what the cable is doing, while there is no session */
 
@@ -172,6 +177,7 @@ void *qvi(const char *name);                           /* a function of QtVictor
 
 /* ---- dim.c: the driver display ---- */
 void dim_start(void);
+u32  dim_art(u32 *to, u32 have);                       /* the song's cover in points, ART_POINTS of them, see strip.h: its number, 0 without one. Copied only if it is not the one there */
 void dim_cover(const u8 *p, u32 n);                    /* the song's picture, a file; n 0: none */
 void dim_cover_file(char *to, u32 cap);                /* where it is now, "": there is none */
 void dim_again(void);                                  /* tell the car once more */
@@ -189,12 +195,14 @@ void map_end(void);                                    /* the app closes */
 /* ---- plane.c: the live map, on the driver display itself. All on map.c's thread but for the first two. ---- */
 typedef struct { const u8 *y, *u, *v; int y_row, uv_row, w, h; } cluster_picture;     /* 4:2:0 in three planes, limited range */
 void row_to_bgra(u32 *to, const u8 *y, const u8 *u, const u8 *v, int n);     /* convert.c */
+u64 row_differs(const u32 *a, const u32 *b, int n);     /* the same: which sixteen points are not as they were */
 void plane_check(void);                                /* at the start, as video_check */
 void plane_dare(void);
 int plane_held(void);                                  /* 1: left alone, as the last run ended while it was starting */
 void plane_repair(void);                               /* once Qt is up: what a run that died has left on the driver display */
 void plane_crash(void);                                /* from the crash handler */
 void plane_stop(void);                                 /* the app closes: nothing goes on the display from now on */
+int plane_stopped(void);
 int plane_busy(void);                                  /* 1: it has not been given back yet */
 int plane_draw(const cluster_picture *p, int turn);   /* turn: with strip.c's card over it. 0: it does not work */
 void plane_close(void);

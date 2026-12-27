@@ -26,6 +26,7 @@ void clusterdec_close(void);
 /* clusterout.c: one thread uses it, the same one from open to close */
 int  clusterout_open(void);                             /* 1 = the surface is ours; nothing is shown yet */
 int  clusterout_draw(const cluster_picture *p, int crop_x, int crop_y, int crop_w, int crop_h);     /* scales the part to the display. 1 = shown, 0 = this unit cannot */
+void clusterout_keep(void);                             /* between two pictures: the car's navigation has shown its own, ours comes back at once */
 void clusterout_close(void);                            /* the driver display is the car's again */
 /* care, as video_check and video_dare: after a run that ended while the display was new to it, open says 0 until the user asks */
 void clusterout_check(void);                            /* at the start; open does it too */

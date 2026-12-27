@@ -22,3 +22,16 @@ void row_to_bgra(u32 *to, const u8 *y, const u8 *u, const u8 *v, int n)      /* 
     vst4q_u8((u8 *)to, out);
   }
 }
+
+/* Which sixteen points of a row are not as they were: one bit for each, the first is the lowest. n: a multiple of 16, 1024 at most. */
+u64 row_differs(const u32 *a, const u32 *b, int n)
+{
+  u64 r = 0;
+  for (int i = 0; i < n; i += 16, a += 16, b += 16) {
+    const uint32x4x4_t p = { { vld1q_u32(a), vld1q_u32(a + 4), vld1q_u32(a + 8), vld1q_u32(a + 12) } }, q = { { vld1q_u32(b), vld1q_u32(b + 4), vld1q_u32(b + 8), vld1q_u32(b + 12) } };
+    const uint32x4_t x = vorrq_u32(vorrq_u32(veorq_u32(p.val[0], q.val[0]), veorq_u32(p.val[1], q.val[1])), vorrq_u32(veorq_u32(p.val[2], q.val[2]), veorq_u32(p.val[3], q.val[3])));
+    const uint32x2_t y = vorr_u32(vget_low_u32(x), vget_high_u32(x));
+    if (vget_lane_u32(y, 0) | vget_lane_u32(y, 1)) r |= 1ull << (i >> 4);
+  }
+  return r;
+}

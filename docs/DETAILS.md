@@ -14,7 +14,13 @@ nothing there. What a 3.1 has inside is not known.
 
 The app does without the leave that the car's own program asks the car for before it decodes. Instead it opens nothing while the display says that a picture of the
 car's is up, while the car's decoder is at work, or after a program has ended with the decoder open. If the filters do not join, everything is let go, it is tried
-once more, and then the page says so.
+again, three times at most, and then the page says so. While the car has something else on the screen (the camera, the parking sensors) they are gone, and they are made anew before the picture comes back.
+
+**The reversing camera.** The car tells its own Android Auto when something covers the screen: in the car above, 0 came each time R was chosen, and the display changed for the
+camera 0.5 to 0.7 seconds later. The app reads that word along, as it does for the [voice button](#the-voice-button), and takes its picture away at once. When the camera has gone, seen
+by the display's mode, the picture comes back. The mode is still watched by itself, for a word that does not come: the car may not say it again when R is chosen twice in a
+row. In one car the picture was gone 5 to 20 ms after the word. The word may also come without a camera, so one that is not followed by a change of the display holds for five seconds at
+most, and after three of those it is not followed any more. In the log: `[graph] the car says 0`, then `the display went to mode 6` with the time between them.
 
 **Tested on a PC:** `tests/graph30.py` runs `graph30.c` against stand-ins for the filters and the display, and stories 101 to 114 of `tests/emulate.py` the whole app
 on a 3.0. The stand-ins do what was read out of the unit's files; a car may do something else.
@@ -88,11 +94,24 @@ instead, when no route runs. If the app ends while the live map is starting, it 
 - When the phone draws nothing, the live map is switched off or the phone is gone, the navigation's map is back at once.
 
 **The live map on an IHU 3.0** goes another way, and has been seen in a car. The picture is decoded by FFmpeg's H.264 decoder (`src/clusterdec.c`), with its ARM code,
-and drawn on the surface that the unit has for that display (`src/clusterout.c`), by a thread that everything else goes before. Up to 3.0.0 that made about 12 pictures a second in the car, 53 to 91 ms each.
-Since 3.1.0 the colours are worked out sixteen points at a time here too (`src/convert.c`), the phone has its answer as soon as a picture is decoded, and what is late is not drawn. How many a second that makes in the car is not known yet:
+and drawn on the surface that the unit has for that display (`src/plane.c`, in memory of its own as on a 3.2, or if the display's driver is not as expected `src/clusterout.c`, where the car's own map may flicker in), by a thread that everything else goes before. Up to 3.0.0 that made about 12 pictures a second in the car, 53 to 91 ms each.
+Since 3.1.0 the colours are worked out sixteen points at a time here too (`src/convert.c`), the phone has its answer as soon as a picture is decoded, and what is late is not drawn. In one car that made about 15 a second, 50 ms for each, so since 3.13.0 only the points that are not as they were are written to the display's memory (`paint` in `src/plane.c`). In the same car, standing, that made 30 a second, 7 to 12 ms for each with 4 of 100 points written. While driving more of them change, and that has not been measured:
 the log says it every five seconds (`[cluster] last ...`), and how often somebody else, such as the car's navigation, drew on the same surface (`[surface] the last 300 pictures ...`). The
 phone is told which part the gauges cover. The app asks it for protocol version 4.3, the lowest from which on the phone leaves its large card with the next turn out
-of the map when it is told so; sign, distance and street are drawn by the app instead, small, over the upper edge (`src/strip.c`). If the phone refuses 4.3, or with
+of the map when it is told so; sign, distance and street are drawn by the app instead, small (`src/strip.c`), and if the phone tells the lanes, a row with them, those to take in white.
+What is shown, and where, is chosen in *Settings, Driver display*, on every unit with the live map:
+
+| | `settings.txt` | |
+|---|---|---|
+| Next turn | `next_turn` | 0 off, **1 when close**, 2 always |
+| Place | `turn_below` | **0 on the map**, 1 below the map: the map ends higher, and under it is a card with the turn |
+| Background | `map_back` | **0 clear**, white letters without a card (on the map with a dark veil behind them); 1 blue cards |
+| Music | `map_song` | **0 off**, 1 the song with its cover below the map, which ends higher then: beside the turn, or alone if the turn is on the map |
+
+*When close* is 300 m up to 30 km/h, 500 m at 50, 1500 m at 100 and 2500 m from 150 on (`approach` in `src/session.c`). The speed is worked out from how fast the distance to the turn gets less.
+On the map, the card lies below the place where the car shows its red seat belt lamp. How high the map is is told to the phone at the start of a session, so the app asks for it to be connected anew.
+**Writing that our own letters lack** (Arabic, Hebrew, Thai, Chinese ...) is drawn by the unit's Qt in Volvo's own font (`src/words.c`). The cards were seen in one 3.0 car; that writing, and the cards on a 3.1 or 3.2, have not been in a car. Where they lie (rows 90 to 219, or 274 to 402) comes from photographs, the lower edge from that one 3.0. The log has
+`the next turn is close: ... m, at ... km/h`, `the next turn is shown by us, ...` and `lanes: ...`. If the phone refuses 4.3, or with
 `map_card = 1`, 1.6 is asked for and the phone draws its card. **A 3.1 and a 3.2 have the same look**: the same is asked of the phone, and `src/plane.c` lays our card into the
 picture as it paints it. That was tried on a PC only. If the map cannot be shown, the log says why in lines with `[cluster]` and `[surface]`, and the rest goes on without it.
 

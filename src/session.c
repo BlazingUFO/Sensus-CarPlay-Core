@@ -89,6 +89,40 @@ static void on_audio(void *c, int stream, const u8 *p, u32 n) { (void)c; sound_d
 
 static int turn_ours, turn_refused, turn_proven;                    /* the next turn on the driver display's map is ours to show; the phone would not have it */
 int session_turn_ours(void) { return turn_ours; }
+static int map_low;                                    /* the phone was told to keep to the upper part of the map. 1: our cards are below, 2: only the song is, the turn lies on the map */
+int session_map_low(void) { return map_low; }
+
+/* ---- when the next turn is worth showing: a name that is always there is not looked at any more ----
+ * The car tells no speed, but the phone tells how far the turn is, so what goes off that in a time is the speed. Until that is known, what the phone
+ * reckons with: the way by its time. Once shown it stays until another turn comes, also if the car slows down. Phone's thread only. */
+static struct { int metres, from, speed, known, close; u32 at; } way;
+static int show_from(int kmh)                          /* in metres */
+{
+  static const struct { int kmh, metres; } t[] = { { 30, 300 }, { 50, 500 }, { 100, 1500 }, { 150, 2500 } };
+  if (kmh <= t[0].kmh) return t[0].metres;
+  for (int i = 1; i < 4; i++) if (kmh <= t[i].kmh) return t[i - 1].metres + (t[i].metres - t[i - 1].metres) * (kmh - t[i - 1].kmh) / (t[i].kmh - t[i - 1].kmh);
+  return t[3].metres;
+}
+static void approach(int metres, int seconds)          /* metres 0: not told, or there */
+{
+  u32 now = GetTickCount();
+  if (metres <= 0 || metres > 5000000) { way.metres = 0; way.close = 1; }
+  else {
+    if (way.metres <= 0 || metres > way.metres + 100) { way.close = 0; way.from = metres; way.at = now; }      /* another turn, or another way */
+    else if (metres < way.from && now - way.at >= 3000) {
+      u32 v = (u32)(way.from - metres) * 3600 / (now - way.at);
+      if (v <= 250) { way.speed = way.known ? (way.speed + (int)v) / 2 : (int)v; way.known = 1; }      /* else it is not the car that moved: another way */
+      way.from = metres; way.at = now;
+    }
+    if (!way.known) way.speed = seconds > 0 && seconds < 1000000 ? (int)((int64_t)metres * 36 / (seconds * 10)) : 100;      /* not told: rather too early than too late */
+    way.metres = metres;
+    if (!way.close && metres <= show_from(way.speed)) {
+      way.close = 1;
+      LOG("[session] the next turn is close: %d m, at %d km/h%s", metres, way.speed, way.known ? "" : " as the phone reckons");
+    }
+  }
+  lock_in(&ui_lk); ui.close = way.close; lock_out(&ui_lk);
+}
 
 static void on_event(void *c, int e, int a, int b, const char *t)
 {
@@ -116,10 +150,11 @@ static void on_event(void *c, int e, int a, int b, const char *t)
   case AA_EV_AUDIO: sound_stream(a, b); break;
   case AA_EV_AUDIO_FOCUS: sound_focus(a); break;
   case AA_EV_MIC: mic_open(a); break;
-  case AA_EV_TURN: lock_in(&ui_lk); put(ui.turn, sizeof ui.turn, t); ui.sign = a; ui.guiding = b; if (!b) ui.distance[0] = ui.lanes[0] = 0; lock_out(&ui_lk); break;
-  case AA_EV_DISTANCE: lock_in(&ui_lk); put(ui.distance, sizeof ui.distance, t); lock_out(&ui_lk); break;
+  case AA_EV_TURN: if (!b) approach(0, 0);
+    lock_in(&ui_lk); put(ui.turn, sizeof ui.turn, t); ui.sign = a; ui.guiding = b; if (!b) ui.distance[0] = ui.lanes[0] = 0; lock_out(&ui_lk); break;
+  case AA_EV_DISTANCE: approach(a, b); lock_in(&ui_lk); put(ui.distance, sizeof ui.distance, t); lock_out(&ui_lk); break;
   case AA_EV_SONG: lock_in(&ui_lk); if (a == 2) put(ui.album, sizeof ui.album, t); else if (a) put(ui.artist, sizeof ui.artist, t); else put(ui.title, sizeof ui.title, t); lock_out(&ui_lk); break;
-  case AA_EV_LANES: lock_in(&ui_lk); put(ui.lanes, sizeof ui.lanes, t); lock_out(&ui_lk); break;
+  case AA_EV_LANES: LOG("[session] lanes: %s", t[0] ? t : "none"); lock_in(&ui_lk); put(ui.lanes, sizeof ui.lanes, t); lock_out(&ui_lk); break;
   case AA_EV_PLAYING: lock_in(&ui_lk); ui.playing = a; lock_out(&ui_lk); break;
   }
 }
@@ -249,14 +284,17 @@ void session_open(int wireless)
   map_wide = map_wide && c.map_dpi;
   map_ours = map_wide && old_unit();                   /* a 3.2 has the same map, and shows it with map.c and plane.c */
   c.map_ahead = map_ours ? 2 : map_wide ? 3 : 1;       /* the faster units take one more, and pass over what is late */
-  map_over = 0; map_quiet = 0; turn_ours = 0;
+  map_over = 0; map_quiet = 0; turn_ours = 0; map_low = 0;
   if (map_wide) {                                      /* seen in a car with a 3.0 */
     c.map_beside = 1;
     c.map_dpi = 140;
     c.map_edge_x = 80; c.map_edge_top = c.map_edge_y = 44;     /* the gauges lie over both sides, and the car cuts some rows off above and below: measured on photographs */
     turn_ours = !g_set.map_card && !turn_refused;
+    map_low = g_set.turn_below ? 1 : g_set.map_song ? 2 : 0;
     if (turn_ours) { c.map_edge_top = STRIP_Y + STRIP_H + 6; c.protocol = 43; }      /* the lowest that leaves the card out. From 5.0 on other things change as well */
     else if (c.protocol < 6) c.protocol = 6;           /* 1.1 knows nothing of displays; aasdk, which has their fields, asks for 1.6 */
+    if (map_low) { c.map_edge_top = map_low == 2 && turn_ours ? 120 : 44;     /* 120: what is left is high enough to drive by, and the phone's arrow, low in it, is clear of a turn with lanes */
+                   c.map_edge_y = AA_MAP_H - BELOW_Y + 6; }
   }
   put(c.bluetooth, sizeof c.bluetooth, g_set.bluetooth);
   put(c.name, sizeof c.name, "Android Auto+");
@@ -265,6 +303,7 @@ void session_open(int wireless)
   LOG("[session] a new one, %s: %dx%d at %d, of which %dx%d from %d,%d is shown on %dx%d, %d dpi", wireless ? "over Wi-Fi" : "on the cable", w, h, c.fps, used_w, used_h, crop_x, crop_y, g_set.full_w, g_set.full_h, c.dpi);
   LOG("[session] with: driver display %d, its map %d (%s), protocol %d, small layout %d, microphone %d, wireless %d, take over %d, %d pictures ahead, IHU 3.0 %d, OpenMAX %s", g_set.display, g_set.map,
       !c.map_dpi ? "not offered" : map_ours ? "in the car's own way" : map_wide ? "live" : "still", c.protocol, g_set.small_layout, g_set.mic, g_set.wireless, g_set.take_over, c.unacked, ihu30(), old_unit() ? "no" : "yes");
+  way.speed = way.known = 0; approach(0, 0);
   lock_in(&ui_lk); ui.phone[0] = ui.turn[0] = ui.distance[0] = ui.title[0] = ui.artist[0] = 0; ui.projecting = ui.guiding = ui.playing = ui.sign = 0; lock_out(&ui_lk);
   video_start(w, h, crop_x, crop_y, used_w, used_h);
   lock_in(&lk);

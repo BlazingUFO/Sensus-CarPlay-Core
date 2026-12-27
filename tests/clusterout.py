@@ -213,10 +213,47 @@ def line(name, *knobs):
     except ImportError: pass
     return code, wide, (min(xs), min(ys), max(xs), max(ys)) if at else None, trouble(calls), {p >> 24 for p in have}
 c, wide, box, wrong, top = line("line-short", "sign=3", "distance=300 m", "road=Molenstraat")
-ok("the next turn lies along the upper edge between the gauges, and nothing else of the map changes", not c and not wrong and wide == 1 and top == {255} and box == (100, 50, 539, 133), (c, wide, box, wrong))
+ok("the next turn lies along the upper edge between the gauges, and nothing else of the map changes", not c and not wrong and wide == 1 and top == {255} and box == (100, 90, 539, 173), (c, wide, box, wrong))
 c, wide, box, wrong, top = line("line-long", "sign=13", "distance=1.2 km", "road=towards a street with a name that is far too long for the driver display, exit 14")
-ok("a long name stays inside it", not c and not wrong and wide == 1 and box == (100, 50, 539, 133), (c, wide, box, wrong))
+ok("a long name stays inside it", not c and not wrong and wide == 1 and box == (100, 90, 539, 173), (c, wide, box, wrong))
+c, wide, box, wrong, top = line("line-lanes", "sign=4", "distance=800 m", "road=E4 Stockholm", "lanes=B B 1 3")
+ok("with lanes it is one row higher", not c and not wrong and wide == 1 and box == (100, 90, 539, 219), (c, wide, box, wrong))
+have = open(os.path.join(OUT, "line-lanes.png"), "rb") if os.path.exists(os.path.join(OUT, "line-lanes.png")) else None
+if have:
+    from PIL import Image
+    im = Image.open(have).convert("RGB"); white = [sum(min(im.getpixel((x, y))) > 235 for x in range(118 + 44 * i, 162 + 44 * i) for y in range(174, 216)) for i in range(4)]
+    ok("the two to take are white, the others are not", min(white[:2]) > 60 and max(white[2:]) == 0, white)
+ok("twelve lanes stay inside it", line("line-lanes-12", "sign=4", "distance=800 m", "road=E4", "lanes=" + " ".join(["BF"] * 12))[2] == (100, 90, 539, 219))
+ok("nonsense for lanes does no harm", not line("line-lanes-odd", "sign=4", "lanes=~ \x01  ZZZZZZZ")[3])
+def lit(name, x0, y0, x1, y1):
+    from PIL import Image
+    im = Image.open(os.path.join(OUT, name + ".png")).convert("RGB"); return sum(min(im.getpixel((x, y))) > 200 for x in range(x0, x1) for y in range(y0, y1))
+def dark(name, y0, y1):
+    from PIL import Image
+    im = Image.open(os.path.join(OUT, name + ".png")).convert("RGB"); return all(max(im.getpixel((x, y))) < 30 for x in range(80, 100) for y in range(y0, y1))
+song = ("title=A song with quite a long name", "artist=Somebody")
+c, wide, box, wrong, top = line("below-both", "below=1", "sign=4", "distance=1.2 km", "road=E4 Stockholm", "lanes=B B 1 3", *song)
+ok("below the map: the map above is whole, below it is dark, with two cards", not c and not wrong and wide == 1 and box[1] == 274 and box[3] == 479 and dark("below-both", 274, 480), (c, wide, box, wrong))
+ok("the turn is on the left, the song on the right, between them nothing", lit("below-both", 100, 280, 314, 408) > 500 and lit("below-both", 326, 280, 540, 408) > 200 and lit("below-both", 314, 274, 326, 480) == 0)
+line("below-turn", "below=1", "sign=4", "distance=800 m", "road=E4 Stockholm"); ok("without a song the turn has the whole width", dark("below-turn", 274, 280) and lit("below-turn", 194, 280, 540, 378) > 300)
+line("below-song", "below=1", *song); ok("without a turn the song has it", lit("below-song", 100, 280, 540, 408) > 300)
+for blue in ("0", "1"):
+    line("cover-both-" + blue, "below=1", "sign=4", "distance=1.2 km", "road=E4 Stockholm", "lanes=B B 1 3", "art=1", "blue=" + blue, "title=Magic Order", "artist=Argy"); line("cover-alone-" + blue, "below=1", "art=1", "blue=" + blue, "title=Magic Order", "artist=Argy")
+    from PIL import Image
+    im = [Image.open(os.path.join(OUT, n + blue + ".png")).convert("RGB") for n in ("cover-both-", "cover-alone-")]
+    reds = [sum(i.getpixel((x, y))[0] == 0xC0 and i.getpixel((x, y))[1] == 0x40 for x in range(W) for y in range(280, 408)) for i in im]
+    ok("the cover is whole, small beside the turn and large alone", reds == [56 * 56, 100 * 100], reds)
+    ok("behind the letters: " + ("blue" if blue == "1" else "nothing"), all((i.getpixel((300, 290)) == (0x1A, 0x24, 0x44)) == (blue == "1") for i in im))
+c, wide, box, wrong, top = line("apart-both", "below=2", "sign=4", "distance=1.2 km", "road=E4 Stockholm", "lanes=B B 1 3", "art=1", *song)
+ok("the turn on the map, the song below it: both are there", not c and not wrong and wide == 1 and box == (0, 90, 639, 479) and dark("apart-both", 274, 480), (c, wide, box, wrong))
+ok("each in its whole width", lit("apart-both", 194, 90, 540, 174) > 300 and lit("apart-both", 208, 274, 540, 408) > 200, box)
+ok("the turn alone: the map below stays", line("apart-turn", "below=2", "sign=4", "distance=800 m", "road=E4 Stockholm")[1:3] == (1, (100, 90, 539, 173)))
+c, wide, box, wrong, top = line("apart-song", "below=2", *song); ok("the song alone: nothing on the map", wide == 1 and box[1] == 274 and box[3] == 479, box)
+ok("nothing to say: the whole map", line("apart-none", "below=2")[1:3] == (0, None))
+ok("neither: the whole map", line("below-none", "below=1")[1:3] == (0, None)); ok("on the map there is no song", line("over-song", *song)[1:3] == (0, None))
+c = run(picture("navi", 640, 480, 640, 320, (0, 0, 640, 480))[0], "navi=1")[1]; ok("the car's navigation flips: ours is put back once, and then left", [l for l in c if l.startswith("kept")] == ["kept 1", "kept 0"], c)
 ok("without a turn there is nothing", line("line-none")[1:3] == (0, None))
+line("below-round", "below=1", "sign=20", "distance=2.4 km", "road=N375", *song); line("below-round-2", "below=1", "sign=14", "distance=2.4 km", "road=Exit 2: N375", *song)
 ok("broken text does no harm", not line("line-odd", "sign=99", "distance=\x01", "road=~\x7f" * 60)[3])
 
 sys.exit(1 if bad else 0)

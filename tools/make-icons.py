@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Draws the app's icon in all its sizes from tools/icon.png, and with the folder of openauto-prodigy the signs in qml/icons/ and assets/turn*.png
 from its Material Symbols font (which is too large to put on the unit).  python tools/make-icons.py [folder of openauto-prodigy]. Needs pillow."""
+import math
 import os
 import sys
 from PIL import Image, ImageDraw, ImageFont, ImageOps
@@ -66,5 +67,44 @@ def main(prodigy):
         else: sign(code, ON, 96, name + "-on")
 
 
+def roundabouts():
+    """signs 13 and 14, the way out not known: the ring alone, and 17 to 32, out after 45, 90 ... 360 degrees, eight counter-clockwise and eight clockwise: the
+    ring thin, and thick on it the way that is driven, in from below. No font has them."""
+    def arrow(d, tip, way, size):
+        dx, dy = math.cos(way), math.sin(way)
+        d.polygon([(tip[0] + dx * size * .62, tip[1] + dy * size * .62)] + [(tip[0] - dx * size * .5 + s * dy * size * .8, tip[1] - dy * size * .5 - s * dx * size * .8) for s in (1, -1)], 255)
+
+    def sign(turn):                                          # counter-clockwise, 768 points; turn: degrees, 0: not known
+        at, r, w = (384, 384), 136, 66
+        m = Image.new("L", (768, 768), 0)
+        d = ImageDraw.Draw(m)
+        on = lambda deg, far: (at[0] + far * math.sin(math.radians(deg)), at[1] + far * math.cos(math.radians(deg)))      # deg from below, to the right
+        d.ellipse([at[0] - r - 20, at[1] - r - 20, at[0] + r + 20, at[1] + r + 20], 110)
+        d.ellipse([at[0] - r + 20, at[1] - r + 20, at[0] + r - 20, at[1] + r - 20], 0)
+        aside = 72 if turn == 360 else 0                     # back again: the way in and the way out beside each other
+        first, last = (32, 328) if turn == 360 else (0, turn or 360)
+        ways = [on(first + (last - first) * i / 90, r) for i in range(91)]
+        low = (at[0] + aside, 684)
+        line = [low] + ([(low[0], ways[0][1])] if aside else []) + ways
+        if turn and not aside: line.append(on(turn, 205))
+        if aside: line += [(at[0] - aside, ways[-1][1]), (at[0] - aside, 610)]
+        d.line(line, 255, w, "curve")
+        for x, y in [line[0]] + ways: d.ellipse([x - w / 2, y - w / 2, x + w / 2, y + w / 2], 255)
+        if aside: arrow(d, (at[0] - aside, 640), math.pi / 2, 100)
+        elif turn: arrow(d, on(turn, 228), math.pi / 2 - math.radians(turn), 122)
+        return m.crop((60, 78, 708, 726))
+    out = {14: sign(0), 13: ImageOps.mirror(sign(0))}
+    for i in range(8): out[17 + i] = sign(45 * (i + 1)); out[25 + i] = ImageOps.mirror(out[17 + i])
+    for i, m in out.items():
+        big = Image.new("RGBA", m.size, ON + (0,))
+        big.putalpha(m)
+        big.resize((96, 96), Image.LANCZOS).save(os.path.join(HERE, "qml", "icons", "sign%d.png" % i), optimize=True)
+        im = Image.new("RGB", (200, 200), (80, 80, 248))
+        pic = big.resize((170, 170), Image.LANCZOS)
+        im.paste(pic, (15, 15), pic)
+        im.save(os.path.join(HERE, "assets", "turn%d.png" % i), optimize=True)
+
+
 app_icon()
 if len(sys.argv) > 1: main(sys.argv[1])
+roundabouts()

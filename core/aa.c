@@ -615,8 +615,8 @@ static const u8 sign_of[51] = {
   0, AA_SIGN_STRAIGHT, AA_SIGN_STRAIGHT, AA_SIGN_FORK_LEFT, AA_SIGN_FORK_RIGHT, AA_SIGN_SLIGHT_LEFT, AA_SIGN_SLIGHT_RIGHT, AA_SIGN_LEFT, AA_SIGN_RIGHT, AA_SIGN_SHARP_LEFT,
   AA_SIGN_SHARP_RIGHT, AA_SIGN_U_LEFT, AA_SIGN_U_RIGHT, AA_SIGN_SLIGHT_LEFT, AA_SIGN_SLIGHT_RIGHT, AA_SIGN_LEFT, AA_SIGN_RIGHT, AA_SIGN_SHARP_LEFT, AA_SIGN_SHARP_RIGHT, AA_SIGN_U_LEFT,
   AA_SIGN_U_RIGHT, AA_SIGN_SLIGHT_LEFT, AA_SIGN_SLIGHT_RIGHT, AA_SIGN_LEFT, AA_SIGN_RIGHT, AA_SIGN_FORK_LEFT, AA_SIGN_FORK_RIGHT, AA_SIGN_MERGE, AA_SIGN_MERGE, AA_SIGN_MERGE,
-  0, 0, AA_SIGN_ROUND_LEFT, AA_SIGN_ROUND_LEFT, AA_SIGN_ROUND_RIGHT, AA_SIGN_ROUND_RIGHT, AA_SIGN_STRAIGHT, AA_SIGN_FERRY, AA_SIGN_FERRY, AA_SIGN_THERE,
-  AA_SIGN_THERE, AA_SIGN_THERE, AA_SIGN_THERE, AA_SIGN_ROUND_LEFT, AA_SIGN_ROUND_LEFT, AA_SIGN_ROUND_RIGHT, AA_SIGN_ROUND_RIGHT, AA_SIGN_FERRY, AA_SIGN_FERRY, AA_SIGN_FERRY, AA_SIGN_FERRY };
+  0, 0, AA_SIGN_ROUND_CW, AA_SIGN_ROUND_CW, AA_SIGN_ROUND_CCW, AA_SIGN_ROUND_CCW, AA_SIGN_STRAIGHT, AA_SIGN_FERRY, AA_SIGN_FERRY, AA_SIGN_THERE,
+  AA_SIGN_THERE, AA_SIGN_THERE, AA_SIGN_THERE, AA_SIGN_ROUND_CW, AA_SIGN_ROUND_CW, AA_SIGN_ROUND_CCW, AA_SIGN_ROUND_CCW, AA_SIGN_FERRY, AA_SIGN_FERRY, AA_SIGN_FERRY, AA_SIGN_FERRY };
 
 static int old_sign(int what, int right)               /* the older messages have the kind and the side apart */
 {
@@ -628,11 +628,26 @@ static int old_sign(int what, int right)               /* the older messages hav
   case 6: return AA_SIGN_U_LEFT + right;
   case 9: return AA_SIGN_FORK_LEFT + right;
   case 10: return AA_SIGN_MERGE;
-  case 11: case 12: case 13: return AA_SIGN_ROUND_LEFT + right;
   case 16: case 17: return AA_SIGN_FERRY;
   case 19: return AA_SIGN_THERE;
   }
   return AA_SIGN_NONE;
+}
+/* The phone says which way round a roundabout is driven, and how far: the degrees from the way in to the way out. Not every app has them: then no
+ * way out is made up, and the number of the exit, if there is one, goes before the street. */
+static int round_sign(aa *s, int ccw, int number, int angle, char *t, int cap)
+{
+  say(s, AA_INFO, "[aa] a roundabout, %s, exit %d, %d degrees", ccw ? "counter-clockwise" : "clockwise", number, angle);
+  if (angle > 0 && angle <= 360) {
+    int eighth = (angle + 22) / 45;
+    return (ccw ? AA_SIGN_CCW : AA_SIGN_CW) + (eighth < 1 ? 0 : eighth > 8 ? 7 : eighth - 1);
+  }
+  if (number > 0 && number < 20) {
+    char road[160];
+    fmt(road, sizeof road, "%s", t);
+    fmt(t, cap, road[0] ? "Exit %d: %s" : "Exit %d", number, road);
+  }
+  return ccw ? AA_SIGN_ROUND_CCW : AA_SIGN_ROUND_CW;
 }
 
 static const char *unit_name(int unit)
@@ -679,10 +694,10 @@ static void on_navigation(aa *s, int id, const u8 *p, u32 n)
   pbr r, q, x;
   if (id == 0x8003) { int state = (int)pb_get(p, n, 1, 0); if (state != 1 && state != 3) { s->lanes[0] = 0; event(s, AA_EV_TURN, 0, 0, ""); } }     /* 1 it guides, 3 it looks for another way */
   else if (id == 0x8004) {
-    int side = 0, what = 0;
+    int side = 0, what = 0, number = (int)pb_get(p, n, 5, 0), angle = (int)pb_get(p, n, 6, 0);
     pb_read(&r, p, n);
     while (pb_next(&r)) if (r.field == 1 && r.type == 2) copy_text(t, sizeof t, &r); else if (r.field == 2) side = (int)r.v; else if (r.field == 3) what = (int)r.v;
-    event(s, AA_EV_TURN, old_sign(what, side == 2), 1, t);
+    event(s, AA_EV_TURN, what >= 11 && what <= 13 ? round_sign(s, !s->conf.right_hand_drive, number, angle, t, sizeof t) : old_sign(what, side == 2), 1, t);     /* these do not say which way round */
   } else if (id == 0x8005) {
     u32 m = (u32)pb_get(p, n, 1, 0), shown = (u32)pb_get(p, n, 3, 0);
     int unit = (int)pb_get(p, n, 4, 0);
@@ -691,20 +706,24 @@ static void on_navigation(aa *s, int id, const u8 *p, u32 n)
       else fmt(d, sizeof d, "%u %s", shown / 1000, unit_name(unit));
     } else if (m >= 1000) fmt(d, sizeof d, "%u.%u km", m / 1000, m % 1000 / 100);
     else fmt(d, sizeof d, "%u m", m);
-    event(s, AA_EV_DISTANCE, 0, 0, d);
+    event(s, AA_EV_DISTANCE, (int)m, (int)pb_get(p, n, 2, 0), d);
   } else if (id == 0x8006) {                           /* the steps ahead: the first is the next */
     if (!inner(p, n, 1, &r)) return;
+    pbr road;
     int what = inner(r.data, r.len, 1, &q) ? (int)pb_get(q.data, q.len, 1, 0) : 0;
-    if (inner(r.data, r.len, 2, &q) && inner(q.data, q.len, 1, &x)) copy_text(t, sizeof t, &x);
-    if (!t[0] && inner(r.data, r.len, 4, &q) && inner(q.data, q.len, 1, &x)) copy_text(t, sizeof t, &x);
-    event(s, AA_EV_TURN, what > 0 && what < 51 ? sign_of[what] : 0, 1, t);
+    if (inner(r.data, r.len, 2, &road) && inner(road.data, road.len, 1, &x)) copy_text(t, sizeof t, &x);
+    if (!t[0] && inner(r.data, r.len, 4, &road) && inner(road.data, road.len, 1, &x)) copy_text(t, sizeof t, &x);
+    int sign = what > 0 && what < 51 ? sign_of[what] : 0;
+    if (what == 30 || what == 31) sign = s->conf.right_hand_drive ? AA_SIGN_ROUND_CW : AA_SIGN_ROUND_CCW;
+    if (sign == AA_SIGN_ROUND_CW || sign == AA_SIGN_ROUND_CCW) sign = round_sign(s, sign == AA_SIGN_ROUND_CCW, (int)pb_get(q.data, q.len, 2, 0), (int)pb_get(q.data, q.len, 3, 0), t, sizeof t);
+    event(s, AA_EV_TURN, sign, 1, t);
     lanes(s, r.data, r.len);
   } else if (id == 0x8007) {
     if (!inner(p, n, 1, &r) || !inner(r.data, r.len, 1, &q)) return;
     int unit = (int)pb_get(q.data, q.len, 3, 0);
     if (inner(q.data, q.len, 2, &x)) { copy_text(t, 40, &x); fmt(d, sizeof d, "%s%s%s", t, unit_name(unit)[0] ? " " : "", unit_name(unit)); }
     else fmt(d, sizeof d, "%u m", (u32)pb_get(q.data, q.len, 1, 0));
-    event(s, AA_EV_DISTANCE, 0, 0, d);
+    event(s, AA_EV_DISTANCE, (int)pb_get(q.data, q.len, 1, 0), (int)pb_get(r.data, r.len, 2, 0), d);
   }
 }
 

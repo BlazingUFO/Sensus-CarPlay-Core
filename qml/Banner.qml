@@ -11,7 +11,7 @@ Item {
         id: picture
         x: 20; width: 96; height: 96; anchors { bottom: parent.bottom; bottomMargin: 14 }
         Rectangle { visible: me.what === 1; anchors.fill: parent; radius: 20; color: plane.chosen }
-        Image { visible: me.what === 1; anchors.centerIn: parent; width: 80; height: 80; smooth: true; source: "icons/sign" + (plane.sign > 0 && plane.sign < 17 ? plane.sign : 1) + ".png" }
+        Image { visible: me.what === 1; anchors.centerIn: parent; width: 80; height: 80; smooth: true; source: "icons/sign" + (plane.sign > 0 && plane.sign < 33 ? plane.sign : 1) + ".png" }
         Image { id: cover; objectName: "bannerCover"; visible: me.what === 2 && status === Image.Ready; anchors.fill: parent; smooth: true; cache: false; fillMode: Image.PreserveAspectFit
                 sourceSize.width: 192; sourceSize.height: 192; source: plane.cover === "" ? "" : "file://" + plane.cover.replace(/\\/g, "/") }
         Image { visible: me.what !== 1 && !cover.visible; anchors.centerIn: parent; width: 140; height: 140; smooth: true; source: "icons/app.png" }

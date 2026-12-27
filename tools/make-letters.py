@@ -23,7 +23,7 @@ def shades(im):
 
 def main(path):
     signs = []
-    for i in range(1, 17):
+    for i in range(1, 33):
         signs += shades(Image.open(os.path.join(HERE, "qml", "icons", "sign%d.png" % i)).convert("RGBA").getchannel("A").resize((SIGN, SIGN), Image.LANCZOS))
     with open(os.path.join(HERE, "src", "letters.h"), "w", newline="\n") as f:
         def write(name, d):

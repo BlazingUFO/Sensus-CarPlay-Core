@@ -46,6 +46,10 @@ BOOL t_flush(HANDLE h) { (void)h; return 1; }
 BOOL t_close(HANDLE h) { (void)h; return 1; }
 BOOL t_delete(const wchar_t *name) { (void)name; printf("file-\n"); file = 0; return 1; }
 
+/* what the unit draws itself: tests/words.py */
+int words_ask(int line, const char *t, int size, int stands, int wide) { (void)line; (void)t; (void)size; (void)stands; (void)wide; return 3; }
+const u8 *words_shade(int line) { (void)line; return 0; }
+
 /* ---- GraphicsLib ---- */
 static u8 *buffer[2];
 static u32 address[2] = { A, B };
@@ -161,7 +165,7 @@ int main(int argc, char **argv)
   if (knob("check", 0)) clusterout_check();
   if (knob("dare", 0)) clusterout_dare();
   printf("held %d\n", clusterout_held());
-  if (*knob_text("road") || knob("sign", 0)) printf("strip %d\n", strip_set(knob("sign", 0), knob_text("distance"), knob_text("road")));
+  if (*knob_text("road") || knob("sign", 0) || *knob_text("title")) { strip_says s = { knob("sign", 0), knob("below", 0), knob_text("distance"), knob_text("road"), knob_text("lanes"), knob_text("title"), knob_text("artist"), 0, 0, knob("blue", 0) }; static u32 art[ART_POINTS]; for (int i = 0; i < ART_POINTS; i++) art[i] = 0xC04000 + (i & 127); if (knob("art", 0)) { s.art = art; s.art_number = 1; } printf("strip %d\n", strip_set(&s)); }
   int rounds = knob("rounds", 1), pictures_n = knob("pictures", 3), result = 0;
   for (int round = 0; round < rounds; round++) {
     int ok = clusterout_open();
@@ -173,6 +177,10 @@ int main(int argc, char **argv)
       result = clusterout_draw(knob("nopicture", 0) ? 0 : &p, head[4], head[5], head[6], head[7]);
       if (i < 3 || !result || knob("all", 0)) printf("drawn %d\n", result);
       if (!result) break;
+    }
+    if (knob("navi", 0)) {                             /* the car's navigation: draws into the hidden one, flips, and we look again */
+      front ^= 1; flips++; shown_sum = checksum(buffer[front]);
+      int was = front; clusterout_keep(); printf("kept %d\n", front != was); was = front; clusterout_keep(); printf("kept %d\n", front != was);
     }
     if (round == rounds - 1 && result) {
       FILE *out = fopen(argv[2], "wb");
