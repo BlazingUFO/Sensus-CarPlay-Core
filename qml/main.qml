@@ -71,11 +71,12 @@ Item {
     property int smallDisplay: 0                   // 1: not the 12.3-inch driver display, which alone shows a map
     property int mapView: -1                       // what the car has the driver display show, 2 is taken for the map, -1: not known
     property int map: 0                            // a small map on the driver display, 1: when no route runs, 2: always, 3: a live one
+    property int mapSong: 0                        // 1: the song is below that live map
     property int transparency: 20                  // of the card with the next turn on that live map, in percent
     property int pages: 0                          // 1: these pages although the phone's picture could be shown, from the small view's gear
 
     signal fullScreenAsked()
-    signal command(int what, int value)            // 1 try again, 2 back to Android Auto, 3 resolution (1280: upright, 720 x 1280), 4 fps, 5 size, 6 colours, 7 microphone, 8 wireless, 9 the decoder all the same, 10 a key, 11 the driver display, 12 its map, 13 the pages instead of the phone's picture, 14 full screen by itself, 15 the size in dpi, 16 how transparent the turn card on the live map is
+    signal command(int what, int value)            // 1 try again, 2 back to Android Auto, 3 resolution (1280: upright, 720 x 1280), 4 fps, 5 size, 6 colours, 7 microphone, 8 wireless, 9 the decoder all the same, 10 a key, 11 the driver display, 12 its map, 13 the pages instead of the phone's picture, 14 full screen by itself, 15 the size in dpi, 16 how transparent the turn card on the live map is, 17 the song below that map
     signal finger(int kind, int id, int x, int y)  // 0 down, 1 up, 2 moved, 3 that was all of a move; 1/10000 of the picture
 
     property bool full: layoutState === 4
@@ -280,11 +281,11 @@ Item {
         Column {
             objectName: "settings"; visible: plane.leaf === 1
             property bool carded: plane.display > 0 && plane.map === 3 && !plane.smallDisplay
-            property int more: (plane.mic ? 0 : 1) + (carded ? 1 : 0)      // cards that are not always there
-            property int lineHeight: [88, 80, 68][more]
-            property int cardHeight: [116, 96, 82][more]
+            property int more: (plane.mic ? 0 : 1) + (carded ? 2 : 0)      // cards that are not always there
+            property int lineHeight: [88, 80, 68, 58][more]
+            property int cardHeight: [116, 96, 82, 74][more]
             id: rows
-            width: parent.width; spacing: more ? 12 : 16
+            width: parent.width; spacing: [16, 12, 12, 10][more]
             Item {
                 width: parent.width; height: 60
                 Text { anchors.verticalCenter: parent.verticalCenter; text: "Settings"; color: plane.ink; font.pixelSize: 38 }
@@ -305,6 +306,7 @@ Item {
                    hint: plane.smallDisplay ? "Only the turns: a map needs the 12.3-inch display" : now && plane.mapHeld ? "Stopped after a restart. Turn off and on to retry."
                        : now && plane.mapView >= 0 && plane.mapView !== 2 ? "No map there? Set its application to Map in the car" : "Set the driver display application to Map" }
             Slide { objectName: "transparency"; visible: rows.carded; width: parent.width; height: rows.cardHeight; name: "Transparency"; hint: "Turn card on the map"; now: plane.transparency; onPicked: plane.command(16, value) }
+            Flip { objectName: "song"; visible: rows.carded; width: parent.width; height: rows.cardHeight; name: "Music"; hint: "The song, below the map"; now: plane.mapSong; onPicked: { plane.command(17, value); plane.askAnew(); } }      // the phone has to draw its map higher
             Row {
                 width: parent.width; spacing: rows.spacing
                 Flip { objectName: "wifi"; visible: !plane.wireless; width: (parent.width - parent.spacing) / 2; height: rows.cardHeight; name: "Wi-Fi"; hint: "Cable only"; now: plane.wireless; onPicked: plane.command(8, value) }      // as the microphone below

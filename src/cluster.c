@@ -79,14 +79,19 @@ void cluster_push(const u8 *p, u32 n, u32 ts, int is_config)
 int cluster_turn(void)                                 /* our own sign, when the phone has been told to leave its card out */
 {
   static ui_state u;
-  static int told;
+  static int told, played;
+  static u32 art[SONG_ART * SONG_ART], number;
   session_ui(&u);
   char far[80] = "";
   int on = u.guiding && session_turn_ours();
   if (on) ui_far(far, sizeof far, &u);
   int w = strip_set(on ? u.sign : 0, on ? car_sign(u.sign) : 0, far, on ? u.turn : "", on ? u.lanes : "", g_set.card_transparency);
   if (w && !told) { told = 1; LOG("[cluster] the next turn is shown by us, over the map"); }
-  return w;
+  int song = g_set.map_song && session_map_low();
+  if (song) number = dim_art(art, number);
+  int plays = strip_song(song ? u.title : "", song ? u.artist : "", number ? art : 0, number);
+  if (plays != played) { played = plays; LOG("[cluster] the song is %s the map", plays ? "below" : "taken away from"); }
+  return w || plays;
 }
 static volatile int decoding, showing, tried;          /* what is open, set by the thread only. tried: the display was asked for */
 static void shut(void)

@@ -102,6 +102,8 @@ static void on_aac(void *c, const u8 *p, u32 n) { (void)c; sound_aac(p, n); }
 
 static int turn_ours, turn_refused, turn_proven;                    /* the next turn on the driver display's map is ours to show; the phone would not have it */
 int session_turn_ours(void) { return turn_ours; }
+static volatile int map_low;
+int session_map_low(void) { return map_low; }
 
 static void on_event(void *c, int e, int a, int b, const char *t)
 {
@@ -286,7 +288,9 @@ void session_open(int wireless)
     t_ours = !g_set.map_card && !turn_refused;
     if (t_ours) { c.map_edge_top = STRIP_Y + STRIP_H + 6; c.protocol = 43; }      /* the lowest that leaves the card out. From 5.0 on other things change as well */
     else if (c.protocol < 6) c.protocol = 6;           /* 1.1 knows nothing of displays; aasdk, which has their fields, asks for 1.6 */
+    if (g_set.map_song) { c.map_edge_y = AA_MAP_H - SONG_Y + 6; if (t_ours) c.map_edge_top = 120; }      /* less than the card needs: what is left is high enough to drive by */
   }
+  map_low = wide && g_set.map_song;
   aac_asked = c.aac = wireless && g_set.wifi_aac && !aac_refused;
   c.sound_ahead = wireless ? 16 : 0;
   plain_why = 0; got_to = 0; far_at = GetTickCount() - 1000;

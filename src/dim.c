@@ -5,6 +5,7 @@
  * Its DIMManager.exe reads the picture itself (PNG, JPEG or BMP, 8 to 153599 bytes) and scales it. An IHU 3.0 takes the lines only. */
 #include "unit.h"
 #include "lanes.h"
+#include "strip.h"
 
 #define PICTURE_MOST 153599u
 #define SIDE 200                                       /* of a cover made smaller here, as a BMP: 120 kB */
@@ -14,6 +15,7 @@ static lock lk;
 static u8 *fresh;                                      /* a cover from the phone that has not been written yet */
 static u32 fresh_n;
 static volatile int news, again;
+static u32 art[SONG_ART * SONG_ART], art_number;       /* the cover as points, for the live map; under the lock. 0: none */
 static char cover[300];                                /* the file of the present cover, "" without one; written by the thread, under the lock */
 
 /* ---- from the phone's thread: only a copy ---- */
@@ -105,6 +107,29 @@ static int narrow(char *to, int cap, const wchar_t *path)      /* the call takes
   return !path[i];
 }
 
+static void take_art(const u8 *p, u32 n)               /* p 0: the song has none */
+{
+  static u32 made[SONG_ART * SONG_ART], count;
+  source s;
+  int ok = p && source_open(&s, p, n);
+  if (ok) {
+    for (int y = 0; y < SONG_ART; y++) for (int x = 0; x < SONG_ART; x++) made[y * SONG_ART + x] = source_mean(&s, x, y, SONG_ART);
+    LOG("[dim] a cover of %u kB, %dx%d, for the map", n >> 10, s.w, s.h);
+    source_close(&s);
+  }
+  lock_in(&lk);
+  if (ok) { memcpy(art, made, sizeof art); art_number = ++count; } else art_number = 0;
+  lock_out(&lk);
+}
+u32 dim_art(u32 *to, u32 have)
+{
+  lock_in(&lk);
+  u32 now = art_number;
+  if (now && now != have) memcpy(to, art, sizeof art);
+  lock_out(&lk);
+  return now;
+}
+
 static void take_cover(void)
 {
   static int turn;
@@ -116,6 +141,7 @@ static void take_cover(void)
   fresh = 0; news = 0;
   cover[0] = 0;
   lock_out(&lk);
+  take_art(g_set.map_song && g_set.map == MAP_LIVE ? b : 0, n);
   if (!b) return;
   int known = n >= 8 && ((b[0] == 0x89 && b[1] == 'P') || (b[0] == 0xFF && b[1] == 0xD8) || (b[0] == 'B' && b[1] == 'M'));
   if (!known || n > PICTURE_MOST) { u8 *s = smaller(b, n, &n); ihu_free(b); b = s; if (!b) return; }
@@ -276,11 +302,13 @@ static DWORD dim_thread(void *unused)
   static ui_state u;
   static char told[300];                               /* the picture the log was told about last */
   void *dim = 0;
+  int none = 0;                                        /* the car's own line cannot be reached: covers for the live map only */
   int kind = 0, before = -1, good = -1, ours = 0, once_more = 0, was_still = 0;
   u32 at = 0, wait = 0, sent = 0, map_at = 0, map_seen = 0;
   (void)unused;
   for (;; Sleep(200)) {
     if (news) take_cover();
+    if (none) { lock_in(&lk); cover[0] = 0; lock_out(&lk); continue; }
     session_ui(&u);
     if (map_shown()) map_seen = GetTickCount();
     if (!g_set.map || u.stage != AA_RUNNING || (map_file[0] && GetTickCount() - map_seen > 3000)) { map_file[0] = 0; map_at = 0; }      /* a stream that begins anew has none for a moment */
@@ -299,7 +327,7 @@ static DWORD dim_thread(void *unused)
       /* only the distance is new: not so often, as the car sends the picture to the display again each time */
       if (kind == 1 && before == 1 && good == 1 && since < 2000 && shown.far && str_eq(now.picture, shown.picture) && str_eq(now.line[1], shown.line[1]) && str_eq(now.line[3], shown.line[3])) continue;
     }
-    if (!dim && !(dim = reach())) { lock_in(&lk); cover[0] = 0; lock_out(&lk); return 0; }
+    if (!dim && !(dim = reach())) { none = 1; continue; }
     text t[5];
     for (int i = 0; i < 4; i++) t[i] = text_of(now.line[i]);
     t[4] = text_of(now.picture);

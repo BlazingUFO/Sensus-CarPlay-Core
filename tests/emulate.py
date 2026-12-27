@@ -1782,6 +1782,17 @@ def live_map(part):
             check("every picture is answered for once", 0 <= state["sent"] - p.acks[11] <= 2, (state["sent"], p.acks[11]))
             route(False); advance(300); draw(500); check("the route ends: the map alone", colours(Plane.frames[-1][1]) and near(seen(Plane.frames[-1][1])(120, 40), seen(Plane.frames[-1][1])(120, 60)))
             check("the picture on the big screen is asked for as before", dict(unpb(one(p.services[1][1], 4)))[1] == 2)
+            song(); draw(500); check("a song is not shown on the map unless it is asked for", colours(Plane.frames[-1][1]))
+            emit("command(int,int)", 17, 1); advance(300); check("music on the map: kept", "map_song = 1" in open(os.path.join(DATA, "settings.txt")).read() and props["mapSong"] == 1)
+            unplug(); advance(3000); p = connect(); check("the phone keeps to the part between the turn and the song", room()[0] == {1: 120, 2: 212, 3: 80, 4: 80}, room())
+            begin(); draw(800); check("nothing plays: the whole map", colours(Plane.frames[-1][1]))
+            b = io.BytesIO(); Image.new("RGB", (256, 256), (10, 200, 30)).save(b, "PNG"); p.message(10, 0x8003, pb((1, "One"), (2, "Band"), (3, "Album"), (4, b.getvalue()))); draw(1200)
+            a = seen(Plane.frames[-1][1]); green = sum(a(x, y) == (10, 200, 30) for x in range(640) for y in range(274, 480))
+            check("the song with its cover is below the map", green == 100 * 100 and sum(min(a(x, y)) > 235 for x in range(208, 540) for y in range(280, 408)) > 60, green)
+            check("the map above it goes on, and beside it all is dark", near(a(120, 40), (250, 20, 40)) and near(a(520, 40), (20, 200, 40)) and max(a(20, 300) + a(620, 460)) < 30, (a(120, 40), a(520, 40), a(20, 300)))
+            route(True); draw(700); a = seen(Plane.frames[-1][1]); check("with a route, both", sum(min(a(x, y)) > 235 for x in range(190, 530) for y in range(50, 134)) > 60 and a(150, 340) == (10, 200, 30), a(150, 340))
+            route(False); p.message(10, 0x8003, pb((1, "Two"), (2, "Band"))); draw(1200); a = seen(Plane.frames[-1][1]); check("the next song has no cover: the old one is gone", not any(a(x, y) == (10, 200, 30) for x in range(100, 540, 3) for y in range(274, 410, 3)))
+            emit("command(int,int)", 17, 0); draw(500); check("switched off: the whole map at once", colours(Plane.frames[-1][1])); check("no title in the log", "Band" not in the_log())
         else:
             p = new_phone(); p.oldest = 1; plug(p); check("a phone that refuses 4.3", until(lambda: p.stage == "refused") and p.asked == 43); advance(1000); unplug(); advance(3000)
             p = new_phone(); p.oldest = 1; plug(p); check("the next try is with 1.6, and it works", session(p) and p.asked == 6, (p.stage, p.asked)); advance(500)
@@ -2063,14 +2074,17 @@ def story_107():
 
 
 def story_113():
-    """the next turn on the map is ours to show; a phone that does not want the version for it gets the old one, and shows it itself"""
-    want_map(); s = make_30(); start(); place(4); advance(4000)
+    """the next turn on the map is ours to show; a phone that does not want the version for it gets the old one, and shows it itself. The song below the map, on a unit that has no other place for it"""
+    want_map(); s = make_30(); missing.add("?RequestSetNowPlayingInfo@QVICIFBuiltInDIM@@QBA_NUQVICIF_Common_String@@0000@Z"); start(); place(4); advance(4000)
     def left_out(p): return [m for m in unpb(dict(unpb(one(p.services[11][1], 4)))[11]) if m[0] == 5]
     p = new_phone(); plug(p); check("up", session(p)); with_map(p); check("the phone leaves the turn out", p.asked == 43 and left_out(p) == [(5, 5)], (p.asked, left_out(p)))
     p.message(9, 0x8003, pb((1, 1))); p.message(9, 0x8004, pb((1, "\u00d6stergatan"), (2, 1), (3, 4))); p.message(9, 0x8005, pb((1, 350)))
     for i in range(10): map_part(p, i); advance(33)
     advance(2500); check("we show it", "shown by us" in the_log() and Map.out, (Map.out, [l for l in the_log().splitlines() if "cluster" in l or "turn" in l][-8:]))
     unplug(); advance(3000); p = new_phone(); plug(p); check("the next session is the same", session(p) and p.asked == 43)
+    emit("command(int,int)", 17, 1); unplug(); advance(3000); p = new_phone(); plug(p); check("with music on the map", session(p)); with_map(p)
+    b = io.BytesIO(); Image.new("RGB", (256, 256), (10, 200, 30)).save(b, "PNG"); p.message(10, 0x8003, pb((1, "Secret"), (2, "Band"), (4, b.getvalue()))); advance(1000); map_part(p, 1); advance(600)
+    check("its cover is made ready for it", "[dim] a cover of" in the_log() and "for the map" in the_log() and "Secret" not in the_log(), [l for l in the_log().splitlines() if "dim" in l][-4:])
     unplug(); advance(3000)
 
 
