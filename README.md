@@ -11,6 +11,8 @@ It does the following, behind [one header](core/carplay_core.h):
 * **Touches.** Taps and swipes go to the iPhone in full view.
 * **CarPlay in the tile** on the home screen, to look at. A tap can lead to full view.
 * **The rest of the car.** The reversing camera, calls and messages come first, and CarPlay comes back after them.
+* **The iPhone's map on the driver display**, if your app asks for it. Experimental: it may stutter, freeze or stop CarPlay, and it has not run
+  in a car with this code yet. [How](docs/how-it-works.md#6-the-map-on-the-driver-display).
 * **A log** of what happened, which can be copied to a USB stick.
 
 [example/](example/) is a small, complete app made with it. [How it works](docs/how-it-works.md) says what was found out about the
@@ -69,6 +71,7 @@ video_came = redraw;                                /* on the decoder's thread: 
 carplay_show(1);
 carplay_place(PLACE_FULL, 0, 0, 748, 856);          /* whenever your place or carplay_live has changed */
 carplay_press();                                    /* from MouseArea.onPressed */
+dim_map(30);                                        /* only if you want the map on the driver display */
 carplay_end();                                      /* the car gets its own size back */
 ```
 
@@ -134,6 +137,8 @@ A log from a car is worth a lot in any issue. Look through it before you post it
 
 * `core/`, `example/` and `tests/`: [GPL 2.0](LICENSE). An app that contains the core has to be under the GPL 2.0 as well, with its source
   code available. See [NOTICE.txt](NOTICE.txt).
+* `third_party/ffmpeg/`: the files of FFmpeg's H.264 decoder, unchanged, under the [LGPL 2.1 or later](third_party/ffmpeg/COPYING.LGPLv2.1). It decodes the
+  map on the driver display.
 * The build tools in `ihu/` are by aaayd, from [SPAppstore](https://github.com/aaayd/SPAppstore), under the
   [PolyForm Noncommercial License 1.0.0](ihu/LICENSE.md): any noncommercial use is allowed, selling is not.
 * `ihu/openihu/` is from the OpenIHU SDK, under the [MIT licence](ihu/openihu/LICENSE).
@@ -142,6 +147,8 @@ A log from a car is worth a lot in any issue. Look through it before you post it
 
 * **Zephyre195**, who made [Lysview](https://github.com/Lystic317/lysviewv2.0). The way into `DiPO.exe`, the ring and the touches is
   from there, and this repository continues its history.
+  The map on the driver display is from there too: [Lysview 2.0](https://github.com/Zephyre195/lysviewv2.0).
+* The [FFmpeg](https://ffmpeg.org) developers, whose decoder that uses.
 * **aaayd** ([SPAppstore](https://github.com/aaayd/SPAppstore), SensusAuto and SensusMirror): the decoder, the drawing, the window and the log.
 * [OpenIHU](https://github.com/x119/OpenIHU), which also showed that CarPlay can fill a Sensus screen.
 * **sls13n** ([sensus-capture](https://github.com/sls13n/sensus-capture)) for the research on the Qt interface.

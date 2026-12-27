@@ -29,11 +29,12 @@ typedef struct {
   u32 screen;                                          /* -> +0x1C: whose the screen is, see OWNER_ */
   u32 input;                                           /* -> +8: the touch thread; +0xC: x, y, w, h of the picture; +0x38: touches are wanted */
   u32 ask, ask_not, stream;                            /* bytes: ask the phone for its screen; but do not; a picture stream runs */
+  u32 ui;                                              /* where it has the address of DipoClient.dll's dipo_command_request_ui, for map.c. 0: not known, then there is no map for the driver display */
 } places;
-enum { PLACES = sizeof(places) / 4 - 1 };
+enum { PLACES = 9 };                                   /* from status to stream: looked for in its code */
 static const places BUILDS[] = {
-  { 0x4971FD1F, 0xC2ADC, 0xD038C, 0xD0390, 0xD0398, 0xD03A8, 0xD03AC, 0xD03B9, 0xD03BC, 0xD03ED },
-  { 0x0F5D5C05, 0xC2ACC, 0xD037C, 0xD0380, 0xD0388, 0xD0398, 0xD039C, 0xD03A9, 0xD03AC, 0xD03DD },      /* found by zengchao0215 (Lysview, pull request 2) */
+  { 0x4971FD1F, 0xC2ADC, 0xD038C, 0xD0390, 0xD0398, 0xD03A8, 0xD03AC, 0xD03B9, 0xD03BC, 0xD03ED, 0xBF124 },
+  { 0x0F5D5C05, 0xC2ACC, 0xD037C, 0xD0380, 0xD0388, 0xD0398, 0xD039C, 0xD03A9, 0xD03AC, 0xD03DD, 0 },      /* found by zengchao0215 (Lysview, pull request 2) */
 };
 static const places *build = BUILDS;                   /* the one that runs, from known() on */
 enum { SAID_CAMERA, SAID_CALL, SAID_MEDIA, SAID_CARPLAY, SAID_OFF, SAID_POPUP, SAID_OTHER };
@@ -58,6 +59,10 @@ static int poke(u32 at, const void *from, u32 n)
   return 0;
 }
 static int poke_word(u32 at, u32 v) { return poke(at, &v, 4); }
+int dipo_peek(u32 at, void *to, u32 n) { return peek(at, to, n); }
+int dipo_poke(u32 at, const void *from, u32 n) { return poke(at, from, n); }
+HANDLE dipo_process(void) { return dipo; }
+u32 dipo_ui;
 
 typedef struct { DWORD size, usage, id, heap, module, threads, parent; LONG priority; DWORD flags; wchar_t exe[260]; DWORD base, key; } process_entry;
 
@@ -141,7 +146,7 @@ static int known(void)
   }
   LOG("[car] this DiPO.exe is %x; its code has our places %u %u %u %u %u %u %u %u %u times", sum, seen[0], seen[1], seen[2], seen[3], seen[4], seen[5], seen[6], seen[7], seen[8]);
   for (int k = 0; k < PLACES; k++) if (!seen[k]) { LOGE("[car] it does not use %x. Nothing is changed", (&b->status)[k]); return LINK_OTHER; }
-  build = b;
+  build = b; dipo_ui = b->ui;
   return LINK_READY;
 }
 
@@ -520,18 +525,38 @@ static u32 free_memory(void)                           /* in MB, of the whole un
  * the first minute of that: if a start finds it, the last one ended badly, and this one leaves the size alone. ---- */
 enum { SETTLE_MS = 60000 };
 static u32 trying;                                     /* since when; 0: not */
-static const wchar_t *kept(const wchar_t *name) { static wchar_t w[2][300]; static int i; i ^= 1; wsprintfW(w[i], L"%s%s", core->data, name); return w[i]; }
-static int there(const wchar_t *name) { return GetFileAttributesW(kept(name)) != 0xFFFFFFFFu; }
+static const wchar_t *kept(wchar_t *w, const wchar_t *name) { wsprintfW(w, L"%s%s", core->data, name); return w; }      /* from several threads: the room is the caller's */
+static int there(const wchar_t *name) { wchar_t w[300]; return GetFileAttributesW(kept(w, name)) != 0xFFFFFFFFu; }
+static void no_mark(const wchar_t *name) { wchar_t w[300]; DeleteFileW(kept(w, name)); }
 static int leave_mark(const wchar_t *name)
 {
-  HANDLE h = CreateFileW(kept(name), GENERIC_WRITE, 0, 0, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
+  wchar_t w[300];
+  HANDLE h = CreateFileW(kept(w, name), GENERIC_WRITE, 0, 0, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
   if (h == INVALID_HANDLE_VALUE) { LOGE("[car] %S cannot be written, error %u", name, GetLastError()); return 0; }
   CloseHandle(h);
   return 1;
 }
+int has_mark(const wchar_t *name) { return there(name); }
+void keep_mark(const wchar_t *name, int on) { if (on) leave_mark(name); else no_mark(name); }
+
+/* the map for the driver display: whether it was on, and whether the unit went down with it (map.c) */
+void map_mark(int rate) { keep_mark(L"dim-30", rate == 30); keep_mark(L"dim-60", rate == 60); }
+void map_trying(int on) { if (on) leave_mark(L"map-try"); else { no_mark(L"map-try"); no_mark(L"map-try-2"); } }
+static void map_remembered(void)
+{
+  int rate = there(L"dim-60") ? 60 : there(L"dim-30") ? 30 : 0;
+  dim_chip = there(L"dim-chip");
+  if (there(L"soft-try")) { LOGE("[map] the last start ended while the processor's decoder began: the unit's own is used"); no_mark(L"soft-try"); dim_chip = 1; leave_mark(L"dim-chip"); }
+  if (!rate) return;
+  if (there(L"map-try-2") && there(L"map-try")) { LOGE("[map] twice the unit went down while the iPhone connected: it is left off"); map_trying(0); map_mark(0); dim_state = DIM_GIVEN_UP; return; }
+  if (there(L"map-try")) { LOG("[map] the unit went down while the iPhone connected"); leave_mark(L"map-try-2"); no_mark(L"map-try"); }
+  LOG("[map] it was on, %d a second", rate);
+  map_was_on(rate);
+}
+
 static void first_size(void)
 {
-  if (there(L"full-try")) { LOG("[car] the last start ended within a minute, so the size is left alone this time"); DeleteFileW(kept(L"full-try")); return; }
+  if (there(L"full-try")) { LOG("[car] the last start ended within a minute, so the size is left alone this time"); no_mark(L"full-try"); return; }
   if (!leave_mark(L"full-try")) return;
   trying = GetTickCount() | 1;                         /* perhaps one ahead of the clock */
   new_size = 1;
@@ -561,6 +586,7 @@ static void speed(u32 now)
   if (room < least) least = room;
   if (t < 5000) return;
   LOG("[speed] a second: %u came, %u decoded, %u drawn; the decoder's queue had at least %d places free", (count.pictures - came_then) * 1000 / t, (video_pictures - decoded_then) * 1000 / t, (screen_drawn - drawn_then) * 1000 / t, least);
+  dim_watch((count.pictures - came_then) * 1000 / t, (video_pictures - decoded_then) * 1000 / t, (screen_drawn - drawn_then) * 1000 / t);
   from = now | 1; came_then = count.pictures; decoded_then = video_pictures; drawn_then = screen_drawn; least = room;
 }
 
@@ -572,7 +598,7 @@ static DWORD worker(void *unused)
   touch_stack(8);
   for (;; Sleep(ready ? 4 : 100)) {
     u32 now = GetTickCount();
-    if (trying && (ending || (int)(now - trying) > SETTLE_MS)) { trying = 0; DeleteFileW(kept(L"full-try")); }
+    if (trying && (ending || (int)(now - trying) > SETTLE_MS)) { trying = 0; no_mark(L"full-try"); }
     if (ending) {                                      /* the unit's own CarPlay page comes next, perhaps: it needs the unit's size */
       if (ready && carplay_size && look()) { if (is.told) set_told(0); set_settings(0); log_sync(); }
       ending = 2;
@@ -598,12 +624,14 @@ static DWORD worker(void *unused)
       }
       if (!look()) {
         LOGE("[car] DiPO.exe has ended");
+        map_gone();
         calls = 0; taken = 0; ready = 0; area_was[2] = 0; player_gets = ALL; carplay_link = LINK_NONE; carplay_size = 0;      /* its handle stays open: the other thread may be using it */
         if (state) { state = 0; end_live(LIVE_NO); }
         continue;
       }
     }
     if (!ready) continue;
+    map_beat(now, (int)is.session);
     static int opened;
     if (!opened && carplay_link == LINK_PHONE) { opened = 1; open_ring(); }
     if (!state) {
@@ -737,9 +765,14 @@ static DWORD fingers(void *unused)
   return 0;
 }
 
-void carplay_start(void) { first_size(); thread_start("carplay", worker, 0, 128 * 1024, 249); thread_start("fingers", fingers, 0, 0, 249); }
+void carplay_start(void) { map_remembered(); first_size(); thread_start("carplay", worker, 0, 128 * 1024, 249); thread_start("fingers", fingers, 0, 0, 249); }
 void carplay_resize(void) { new_size = 1; }
 void carplay_show(int on) { if (on && carplay_live < 0) carplay_live = LIVE_NO; wanted = on; }
 void carplay_on(int place) { full = place; }
 void carplay_press(void) { presses++; }
-void carplay_end(void) { ending = 1; for (int i = 0; i < 100 && ending != 2; i++) Sleep(20); }
+void carplay_end(void)
+{
+  display_show(0);                                     /* the driver display is the car's again */
+  ending = 1;
+  for (int i = 0; i < 100 && (ending != 2 || display_state > 0); i++) Sleep(20);
+}

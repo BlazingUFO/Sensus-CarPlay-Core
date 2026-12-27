@@ -16,7 +16,8 @@ import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
 
-STORIES = ["show", "small", "menu", "jam", "silent", "nothing", "gone", "stale", "other", "closed", "refused", "back", "busy", "leave", "own", "faster", "clock", "swipes", "broken", "early", "again", "tile", "smalltile", "rival", "connecting", "wrongplaces", "show_new", "menu_new", "leave_new", "tile_new", "other_new", "connecting_new", "wrongplaces_new"]
+STORIES = ["show", "small", "menu", "jam", "silent", "nothing", "gone", "stale", "other", "closed", "refused", "back", "busy", "leave", "own", "faster", "clock", "swipes", "broken", "early", "again", "tile", "smalltile", "rival", "connecting", "wrongplaces", "show_new", "menu_new", "leave_new", "tile_new", "other_new", "connecting_new", "wrongplaces_new",
+           "map", "mapchip", "mapkeys", "mapslow", "mapother", "map_new", "mapdown", "maptries"]
 if len(sys.argv) < 2 or sys.argv[1] not in STORIES + ["speed"]:              # speed: for test_speed.py
     with ThreadPoolExecutor(min(len(STORIES), os.cpu_count() or 1)) as pool:       # each story is a program of its own
         done = list(pool.map(lambda s: subprocess.run([sys.executable, __file__, s] + sys.argv[1:], text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT), STORIES))
@@ -122,12 +123,12 @@ while u32(o + 12):
 
 # ---- threads: one runs until it waits ----
 now, stop, in_call, ended = 1000.0, None, 0, None
-threads, current, stacks, born, pending = [], None, list(range(32)), [], []
+threads, current, stacks, born, pending = [], None, list(range(32)), [], []      # born: function, argument, handle
 
 
 class Thread:
     def __init__(self, fn, args, name):
-        self.name, self.wake, self.on, self.then, self.waits_for = name, now, None, None, None
+        self.name, self.wake, self.on, self.then, self.waits_for, self.handle = name, now, None, None, None, 0
         self.place = stacks.pop(0)
         for r in R: uc.reg_write(r, 0)
         for r, a in zip(R, args): uc.reg_write(r, a & 0xFFFFFFFF)
@@ -151,7 +152,8 @@ def run(t, result=None):
         raise
     if stop is None:
         t.wake = NEVER
-        if t in threads: threads.remove(t); stacks.append(t.place)
+        if t in threads: threads.remove(t)
+        stacks.append(t.place); events[t.handle] = True
         return "ended"
     t.pc, t.ctx = uc.reg_read(UC_ARM_REG_LR), uc.context_save()
     if stop != "Wait": t.waits_for = None
@@ -314,7 +316,7 @@ def on_call(_uc, at, _size, _):
             out += wstr(arg(k)) if f[j] == "s" else ("%" + f[i + 1:j + 1]) % arg(k); k += 1; i = j + 1
         wput(arg(0), out); r = len(out)
     # programs and libraries
-    elif n == "CreateThread": r = handle("thread"); born.append((arg(2), arg(3))); arg(5) and w32(arg(5), 0x500)
+    elif n == "CreateThread": r = handle("thread"); events[r] = False; born.append((arg(2), arg(3), r)); arg(5) and w32(arg(5), 0x500)
     elif n in ("CeSetThreadPriority", "AddVectoredExceptionHandler"): r = 1
     elif n == "LoadLibraryW": r = handle(wstr(arg(0)))
     elif n == "GetProcAddressW": r = stub(wstr(arg(1)))
@@ -330,14 +332,22 @@ def on_call(_uc, at, _size, _):
     elif n == "ReadProcessMemory":
         a, size = arg(1), arg(3)
         assert files[arg(0)] == "DiPO.exe"
-        if Car.lives and Car.LOW <= a and a + size <= Car.HIGH: uc.mem_write(arg(2), bytes(Car.mem[a:a + size])); w32(arg(4), size); r = 1
+        if Car.lives and Dim.LIB <= a and a + size <= Dim.END: uc.mem_write(arg(2), bytes(uc.mem_read(a, size))); w32(arg(4), size); r = 1
+        elif Car.lives and Car.LOW <= a and a + size <= Car.HIGH: uc.mem_write(arg(2), bytes(Car.mem[a:a + size])); w32(arg(4), size); r = 1
     elif n == "WriteProcessMemory":
         a, size = arg(1), arg(3); assert files[arg(0)] == "DiPO.exe"
+        if a >= Dim.LIB:
+            assert Dim.may_write(a, size), "it writes to %x, %d bytes" % (a, size)
+            uc.mem_write(a, bytes(uc.mem_read(arg(2), size))); w32(arg(4), size); uc.reg_write(R[0], 1); return
         assert a >= Car.CLIENT or (a, size) in ((Car.STATUS, 4), (Car.ASK_KIND, 4), (Car.ASK, 1), (Car.ASK_NOT, 1)), "it writes to %x, %d bytes" % (a, size)
         if Car.lives and STORY != "refused": Car.mem[a:a + size] = uc.mem_read(arg(2), size); Car.written.append((a, size)); w32(arg(4), size); r = 1
     elif n == "?NotifyTouchEvent@IPI_DiPO@@SA?AW4IPI_RESULT@@EPAKK@Z":
         assert Car.interface, "IPILib without its object: the program would end here"
         Car.name_finger(arg(0), u32(arg(1)), arg(2))
+    # the driver display and what the map needs
+    elif n in Dim.CALLS:
+        r = Dim.CALLS[n]()
+        if r is None: return
     # the decoder
     elif n == "OMX_FreeHandle": dec = Decoder; assert dec.comp == arg(0); assert not any(dec.buffers.values()); dec.freed += 1; dec.use = ""
     elif n == "OMX_GetHandle":
@@ -597,6 +607,172 @@ class Car:
         c.put(t + 0x10C, c.get(t + 0x108))
 
 
+class Dim:
+    """DipoClient.dll as inside.c uses it, the iPhone's second stream, and the unit's display chip"""
+    LIB, ROOM, END = 0x300000, 0x400000, 0x800000
+    CLIENT, SERVER, SESSION = LIB + 0xA8000, LIB + 0xA9000, LIB + 0xAA000
+    WORD = {0x7E460: "displays", 0x7E14C: "type", 0x7E39C: "uuid", 0x82050: "maxFPS", 0x82038: "widthPhysical", 0x82020: "heightPhysical", 0x8200C: "widthPixels", 0x81FF4: "heightPixels", 0x7EC34: "features",
+            0x7E8F8: "streams", 0x7FC48: "streamConnectionID", 0x81A98: "dataPort", 0x7F5CC: "extendedFeatures", 0x811AC: "forceKeyFrame", 0x7F38C: "params", 0x80BFC: "url"}
+    things, count, sent, commands, streams = {}, 0, [], [], []                # sent: what the stream has for its reader
+    given, alive, waits, taken, room_at, closed = 0, False, False, 0, ROOM, False
+    DU, CAR, PIECE = 0xFEB00000, (0x80100000, 0x80400000), 0x90000000
+    led, pieces, order = [], 0, 0
+
+    def may_write(a, size): return a >= Dim.ROOM or (a, size) in ((Dim.SERVER + 0x1C, 4), (Dim.SERVER + 0x24, 4))
+    def begin():
+        d = Dim
+        uc.mem_map(d.LIB, d.END - d.LIB); uc.mem_map(d.DU, 0x70000); uc.mem_map(0xE6150000, 0x1000); uc.mem_map(0x80000000, 0x1000000); uc.mem_map(d.PIECE, 0x1000000)
+        source = open(os.path.join(ROOT, "core", "map.c")).read(); code = re.search(r"CODE\[\] = \{(.*?)\n\};", source, re.S).group(1)
+        places_, total = [(int(a, 16), int(n)) for a, n in re.findall(r"\{ (0x\w+), (\d+) \}", code)], 0x811C9DC5
+        inside_ = open(os.path.join(ROOT, "core", "inside.c")).read()
+        d.names = {int(v, 16): k for k, v in re.findall(r"\b([A-Z_]+) = (0x\w+)", re.search(r"enum \{ DICT_NEW.*?\};", inside_, re.S).group(0))}
+        d.names.update({0x74540: "COPY", 0x74E2C: "SETUP", 0x7956C: "SESSION"})
+        for a in d.names: w32(d.LIB + a, 0xE12FFF1E)                         # bx lr: the library is ARM code, not Thumb
+        words = [a + 4 * k for a, n in places_ for k in range(n)]
+        for a in words[:-1]: total = (total ^ u32(d.LIB + a)) * 0x01000193 & 0xFFFFFFFF
+        want = int(re.search(r"CODE_SUM (0x\w+)u", source).group(1), 16)
+        w32(d.LIB + words[-1], total ^ (want * pow(0x01000193, -1, 1 << 32) & 0xFFFFFFFF) if STORY != "mapother" else 5)
+        w32(d.LIB + 0x1622C, 0xE51FF004, BACK | 1)                           # ldr pc, [pc, #-4]
+        struct.pack_into("<I", Car.mem, 0xBF124, d.LIB + 0x730E8)
+        uc.hook_add(UC_HOOK_CODE, d.library, begin=d.LIB, end=d.LIB + 0x7FFFF)
+        r = d.DU; w32(r + 0x11020, 0x50001, 0x20); w32(r + 0x40, 0, 768, 0, 1024); w32(r + 0x30040, 0, 640, 0, 480); w32(r + 0x51020, 0)
+        for n, w, h, a, b in ((1, 768, 1024, 0x80700000, 0x80A00000), (5, 768, 1024, 0x80700000, 0x80A00000), (2, 640, 480, *d.CAR)):
+            w32(r + n * 0x100, 0, w); w32(r + n * 0x100 + 0x10, w, h); w32(r + n * 0x100 + 0x20, a, b); w32(r + n * 0x100 + 0x90, 1)
+        for a in d.CAR: uc.mem_write(a, b"\x77" * (640 * 480 * 4))
+        d.before = bytes(uc.mem_read(d.DU, 0x70000))
+        uc.hook_add(UC_HOOK_MEM_WRITE, lambda _u, _k, a, size, v, _: d.led.append((now, a - d.DU, v & 0xFFFFFFFF)), begin=d.DU, end=d.DU + 0x6FFFF)
+    def server():
+        """the library sets up a server for the next iPhone"""
+        d = Dim; w32(d.LIB + 0xA2838, d.CLIENT); w32(d.CLIENT, d.SERVER); w32(d.SERVER + 0x1C, d.LIB + 0x74540, 0, d.LIB + 0x7956C)
+
+    # the library's things: dictionaries, lists and words, counted as the library counts them
+    def new(v): Dim.count += 1; h = 0x7A000000 + 16 * Dim.count; Dim.things[h] = [v, 1]; return h
+    def key(h): return Dim.WORD.get(h - Dim.LIB) or Dim.things[h][0]
+    def value(h): return Dim.things[h][0] if h in Dim.things else Dim.WORD[h - Dim.LIB]
+    def library(_uc, at, _size, _):
+        d, n = Dim, Dim.names.get(at - Dim.LIB)
+        if not n: return
+        r, a, th = 0, [arg(i) for i in range(7)], Dim.things
+        def error(p, e=0): w32(p, e)
+        if n == "DICT_NEW": r = d.new({})
+        elif n == "LIST_NEW": r = d.new([])
+        elif n == "TEXT_NEW": assert a[2] == 0x08000100; r = d.new(cstr(a[1]))
+        elif n == "RELEASE":
+            th[a[0]][1] -= 1; assert th[a[0]][1] >= 0, "released once too often: %s" % th[a[0]]
+        elif n == "DICT_SET": th[a[0]][0][d.key(a[1])] = d.value(a[2]); r = 0
+        elif n == "DICT_SET_NUMBER": th[a[0]][0][d.key(a[1])] = a[2] | a[3] << 32
+        elif n == "DICT_GET": r = 1 if d.key(a[1]) in th[a[0]][0] else 0
+        elif n == "DICT_NUMBER": v = th[a[0]][0].get(d.key(a[1])); error(a[2], 0 if v is not None else 5); uc.reg_write(R[1], (v or 0) >> 32); r = (v or 0) & 0xFFFFFFFF
+        elif n in ("DICT_TYPED", "LIST_TYPED"):
+            v = th[a[0]][0].get(d.key(a[1])) if n[0] == "D" else th[a[0]][0][a[1]]
+            error(a[3], 0 if v is not None else 5); r = d.new(v) if v is not None else 0
+        elif n == "LIST_ADD": th[a[0]][0].append(d.value(a[1]))
+        elif n == "LIST_COUNT": r = len(th[a[0]][0])
+        elif n == "ADD_STREAM": th[a[0]][0].setdefault("streams", []).append(d.value(a[1]))
+        elif n == "LISTEN": w32(a[4], 7011); w32(a[6], 0x5001); d.alive = d.closed = False
+        elif n == "KEY_NEW": assert a[1:3] == [0x55667788, 0x11223344] and a[5] == 32; uc.mem_write(a[6], b"K" * 32)
+        elif n == "KEY_OLD": uc.mem_write(a[4], b"K" * 16); uc.mem_write(a[5], b"I" * 16)
+        elif n == "CHACHA_BEGIN": assert bytes(uc.mem_read(a[1], 32)) == b"K" * 32; d.nonce = struct.unpack("<Q", uc.mem_read(a[2], 8))[0]; assert d.nonce == d.taken, "picture %d opened with the number of %d" % (d.taken, d.nonce); d.taken += 1
+        elif n == "CHACHA_ALSO": assert a[2] == 128
+        elif n in ("CHACHA_RUN", "AES_RUN"): uc.mem_write(a[3], bytes(x ^ 0x5A for x in uc.mem_read(a[1], a[2]))); r = a[2] if n[0] == "C" else 0
+        elif n == "CHACHA_END": error(a[3], 0 if bytes(uc.mem_read(a[2], 16)) == b"S" * 16 else 9)
+        elif n == "SEND_COMMAND": d.commands.append(dict(th[a[1]][0]))
+        elif n in ("COPY", "SETUP", "SESSION"): d.went_on.append((n, a[:3]))
+        elif n in ("LIST_TYPE", "DICT_TYPE", "AES_BEGIN", "AES_END"): pass
+        else: raise AssertionError(n)
+        uc.reg_write(R[0], r & 0xFFFFFFFF)
+    went_on, strayed = [], []
+
+    def enter(fn, args, stack=(), **regs):
+        """the library calls one of its pointers. stack: { place from the stack's start: word }"""
+        global current
+        assert u32(fn), "nothing is there"
+        t = Thread(fn, args, "the library"); uc.context_restore(t.ctx)
+        sp = uc.reg_read(UC_ARM_REG_SP) - 0x400
+        for at, v in dict(stack).items(): w32(sp + at, v)
+        uc.reg_write(UC_ARM_REG_SP, sp); uc.reg_write(UC_ARM_REG_LR, Dim.LIB + 0x1622C)
+        if "r9" in regs: uc.reg_write(UC_ARM_REG_R9, regs["r9"])
+        uc.reg_write(UC_ARM_REG_CPSR, uc.reg_read(UC_ARM_REG_CPSR) & ~0x20); t.pc = fn; t.ctx = uc.context_save()      # ARM
+        before = current
+        watch = uc.hook_add(UC_HOOK_CODE, lambda _u, a, _s, _: Dim.strayed.append(hex(a)), begin=base, end=base + 0xFFFFF)      # the app's own code, which DiPO.exe does not have
+        how = run(t)
+        while how != "ended": assert t.on(), "it waits in the library: " + how; then, t.on, t.then = t.then, None, None; how = run(t, then())
+        uc.hook_del(watch)
+        current = before
+
+    def info():
+        """/info: gives what the iPhone is told"""
+        d = Dim; answer = d.new({"displays": [{"uuid": "the middle screen"}]}); d.went_on.clear()
+        d.enter(u32(d.SERVER + 0x1C), (1, d.LIB + 0x7F410, 3, 4), {0x58 + 4: answer, 0x58 + 32: d.LIB + 0x7594})
+        assert d.went_on == [("COPY", [1, d.LIB + 0x7F410, 3])], "the library's own does not go on as it was: %s" % d.went_on
+        return d.things[answer][0]
+    def setup(request):
+        d = Dim; answer = d.new({}); q = d.new(request); d.went_on.clear()
+        d.enter(u32(d.SESSION + 0x48), (d.SESSION, 2, 3), {0x8C + 32: d.LIB + 0x8080, 0x8C + 36 + 16: answer}, r9=q)
+        assert d.went_on == [("SETUP", [d.SESSION, 2, 3])], d.went_on
+        return d.things[answer][0]
+    def session(paired):
+        d = Dim; w32(d.SESSION + 0x48, d.LIB + 0x74E2C); w32(d.SESSION + 0x310, paired); d.went_on.clear()
+        d.enter(u32(d.SERVER + 0x24), (d.SERVER, d.SESSION, 3)); assert d.went_on == [("SESSION", [d.SERVER, d.SESSION, 3])], d.went_on
+
+    def connect(paired=1, pictures=NEVER):
+        """an iPhone, up to its first pictures of the map"""
+        d = Dim; d.told = d.info(); d.session(paired); d.features = d.setup({"sourceVersion": "1"}); d.sealed = paired
+        d.answer = d.setup({"streams": [{"type": 110}, {"type": 111, "streamConnectionID": 0x1122334455667788}]})
+        d.sent, d.taken, d.given = [], 0, 0
+        screens = [x for x in d.told["displays"] if x.get("uuid") != "the middle screen"]
+        if not screens: return
+        d.alive = True
+        stream = open(os.path.join(ROOT, "tests", "data", "map.h264"), "rb").read()
+        units, last = [u for u in re.split(b"\0\0\0?\1", stream) if u], []
+        sps, pps, frames = next(u for u in units if u[0] & 31 == 7), next(u for u in units if u[0] & 31 == 8), [u for u in units if u[0] & 31 in (1, 5)]
+        d.send(1, b"\1" + sps[1:4] + b"\xFF\xE1" + struct.pack(">H", len(sps)) + sps + b"\1" + struct.pack(">H", len(pps)) + pps)
+        def picture():
+            if not d.alive or d.given >= min(len(frames), pictures): return
+            d.send(0, struct.pack(">I", len(frames[d.given])) + frames[d.given]); d.given += 1; soon_done.append((now + 1000 / screens[0]["maxFPS"], picture))
+        soon_done.append((now + 100, picture))
+    def send(kind, b):
+        if kind == 0: b = bytes(x ^ 0x5A for x in b) + (b"S" * 16 if Dim.sealed else b"")
+        Dim.sent.append(struct.pack("<IB", len(b), kind) + b"\0" * 123 + b)
+
+    # what is on show
+    def shown(): return u32(Dim.DU + 0x220) & ~15
+    def screen(at): return bytes(uc.mem_read(at, 640 * 480 * 4))
+
+    # the system's functions
+    def accept():
+        def go(): return 0x5002 if Dim.alive else 0xFFFFFFFF
+        pause("accept", NEVER, lambda: Dim.alive or Dim.closed, go)
+    def select():
+        assert u32(arg(1)) == 1 and u32(arg(1) + 4) == 0x5002
+        pause("select", now + 200, lambda: Dim.sent or Dim.closed or not Dim.alive, lambda: int(bool(Dim.sent or Dim.closed or not Dim.alive)))
+    def recv():
+        a, n = arg(1), arg(2)
+        def go():
+            if not Dim.sent: return 0
+            b = Dim.sent[0][:n]; uc.mem_write(a, b); Dim.sent[0] = Dim.sent[0][n:]
+            if not Dim.sent[0]: Dim.sent.pop(0)
+            return len(b)
+        pause("recv", NEVER, lambda: Dim.sent or Dim.closed or not Dim.alive, go)
+    def closesocket():
+        if arg(0) == 0x5002 or not Dim.alive: Dim.closed = True
+        return 0
+    def allocate():
+        assert files[arg(0)] == "DiPO.exe" and arg(3) == 0x3000 and arg(4) == 0x40
+        r, Dim.room_at = Dim.room_at, Dim.room_at + (arg(2) + 0xFFFF & ~0xFFFF); assert Dim.room_at <= Dim.END; return r
+    def kernel():
+        what, w = arg(1), arg(2)
+        if what == 1:
+            at, n = u32(w), u32(w + 4); assert at == 0xE6150000 or at == Dim.DU or 0x80000000 <= at and at + n <= 0x81000000 or Dim.PIECE <= at and at + n <= Dim.PIECE + 0x1000000, "%x is not the display's" % at
+            w32(arg(4), at)
+        return 1
+    def piece(): Dim.pieces += 1; assert arg(0) == 640 and arg(1) * 2560 >= 2 * 1228800 + 16; return 0x7B000000
+    def piece_end(): Dim.pieces -= 1; return 0
+    CALLS = {"accept": accept, "select": select, "recv": recv, "closesocket": closesocket, "ioctlsocket": lambda: 0, "VirtualAllocEx": allocate, "FlushInstructionCache": lambda: 1, "LoadKernelLibrary": lambda: handle("memory"),
+             "KernelLibIoControl": kernel, "NGFX_CreatePixmapSurface": piece, "NGFX_DeletePixmapSurface": piece_end, "?GetCurrent3DRenderAddress@NSurface@@QAAKXZ": lambda: Dim.PIECE}
+
+
+Dim.CALLS = {k: getattr(v, "__func__", v) for k, v in Dim.CALLS.items()}
 uc.hook_add(UC_HOOK_CODE, on_call, begin=STUBS, end=STUBS + 0xEFFF)
 
 
@@ -640,7 +816,7 @@ def advance(ms):
         Car.round()
         for x in sorted((x for x in soon_done if x[0] <= now), key=lambda x: x[0]): soon_done.remove(x); x[1]()
         while pending: fn, a = pending.pop(0); threads.append(Thread(fn, a, "callback"))
-        while born: fn, a = born.pop(0); threads.append(Thread(fn, (a,), "thread at %x" % fn))
+        while born: fn, a, h = born.pop(0); threads.append(Thread(fn, (a,), "thread at %x" % fn)); threads[-1].handle = h
         ran = False
         for t in list(threads):
             if t in threads and (t.wake <= now or (t.on and t.on())):
@@ -972,6 +1148,98 @@ def refused():
     Car.connect(); advance(700); press(2, 1); advance(3000); check("not by Show CarPlay either", not Car.says and props["live"] == 0)
 
 
+def look_at(n):
+    """the driver display beside what ffmpeg made of picture n, blurred to 16 x 12 dots of brightness: tests/data/map.txt"""
+    at = Dim.shown(); s = Dim.screen(at); y = 40
+    def light(x0, y0): b = [s[4 * ((y + y0 + j) * 640 + x0 + i):][:3] for j in range(0, 32, 4) for i in range(0, 40, 4)]; return sum((29 * p[0] + 150 * p[1] + 77 * p[2]) / 256 for p in b) / len(b)
+    is_ = [light(x, r) for r in range(0, 384, 32) for x in range(0, 640, 40)]
+    want = [int(v) for v in open(os.path.join(ROOT, "tests", "data", "map.txt")).read().splitlines()[n].split()]
+    return max(abs(a - b) for a, b in zip(is_, want))
+
+
+def map_on(rate, way=0, paired=1, **more):
+    Dim.begin(); start(); place(4); advance(300); Dim.server(); advance(500)
+    check("off: nothing of the unit is touched for a map", not Dim.led and u32(Dim.SERVER + 0x1C) == Dim.LIB + 0x74540 and Dim.room_at == Dim.ROOM and now_is("dim", "dimRate") == (0, 0), props)
+    if way: press(5, way)
+    press(4, rate); advance(600)
+    check("on: it waits for the iPhone, and is in the library's server", now_is("dim", "dimRate") == (1, rate) and u32(Dim.SERVER + 0x1C) >= Dim.ROOM and u32(Dim.SERVER + 0x24) >= Dim.ROOM, props)
+    Dim.connect(paired, **more); Car.connect()
+    check("the code that was put there never left its own memory and the library's", not Dim.strayed, Dim.strayed[:5])
+    screen = Dim.told["displays"][-1]
+    check("the iPhone is told of a second screen, %d a second" % rate, len(Dim.told["displays"]) == 2 and (screen["widthPixels"], screen["heightPixels"], screen["maxFPS"], screen["features"]) == (640, 384, rate, 0), Dim.told)
+    check("with its safe area, inside it", (v := screen["viewAreas"][0]) and v["safeArea"]["originXPixels"] + v["safeArea"]["widthPixels"] <= 640 and v["safeArea"]["originYPixels"] + v["safeArea"]["heightPixels"] <= 384 and screen["initialViewArea"] == 0, screen)
+    check("and may ask for a map", Dim.told["extendedFeatures"] == ["altScreen", "viewAreas"] and Dim.features["enabledFeatures"] == ["altScreen", "viewAreas"], (Dim.told, Dim.features))
+    check("the stream it asks for has an answer, and the middle screen's is left to the library", Dim.answer.get("streams") == [{"type": 111, "dataPort": 7011}], Dim.answer)
+
+
+def map():
+    if NEW:
+        Dim.begin(); start(); place(4); Dim.server(); press(4, 60); advance(1500)
+        check("with the other DiPO.exe there is no map yet: said, and nothing is touched", now_is("dim") == (-3,) and Dim.room_at == Dim.ROOM and not Dim.led, props)
+        Car.connect(); advance(1500); live(); check("CarPlay itself goes on", props["live"] == 2); return
+    map_on(60, pictures=100); advance(1200); live()
+    check("the map is on the driver display", until(lambda: props["dim"] == 5, 3000) and Dim.shown() in (Dim.PIECE, Dim.PIECE + 0x12C000), (props, hex(Dim.shown())))
+    until(lambda: Dim.given == 100, 9000); advance(400)
+    check("decoded on the processor: the last picture is on show, as ffmpeg has it", look_at(99) < 4, look_at(99))
+    edges = Dim.screen(Dim.shown()); check("above and below it is black", not any(edges[i] for i in range(0, 640 * 40 * 4, 4)) and not any(edges[i] for i in range(640 * 424 * 4, len(edges), 4)))
+    check("the car's own pictures were not drawn in", all(Dim.screen(a) == b"\x77" * (640 * 480 * 4) for a in Dim.CAR))
+    times = [t for t, a, _ in Dim.led if a == 0x220]
+    check("up to 60 are drawn a second, never two within the display's own time", len(times) > 60 and min(b - a for a, b in zip(times, times[1:])) >= 15, (len(times), min((b - a for a, b in zip(times, times[1:])), default=0)))
+    check("only the two addresses of the map's layer are written", {a for _, a, _ in Dim.led} == {0x220, 0x224}, {hex(a) for _, a, _ in Dim.led})
+    check("the iPhone is told once to show the map, and never asked for a whole picture", [c["type"] for c in Dim.commands] == ["showUI"], Dim.commands)
+    check("nothing of the library's is left behind or let go too often", all(v[1] >= 0 for v in Dim.things.values()))
+    check("the middle screen has its 60 a second all the while", re.search(r"\[speed\] a second: (59|60) came, (59|60) decoded, (59|60) drawn", (advance(11000), the_log())[1]), the_log()[-900:])
+    check("the log says what the map takes", re.search(r"\[map\] a second: \d+ came, \d+ ready, \d+ drawn", the_log()), the_log()[-900:])
+    press(4, 0); advance(500)
+    check("off: the driver display is the car's again, as it was", bytes(uc.mem_read(Dim.DU, 0x70000)) == Dim.before and Dim.pieces == 0 and now_is("dim") == (0,), (hex(Dim.shown()), Dim.pieces, props))
+    check("CarPlay goes on", props["live"] == 2)
+
+
+def mapchip():
+    map_on(30, way=1); advance(1200)
+    check("decoded by the video chip instead", until(lambda: props["dim"] == 5, 4000) and Decoder.use == "used", props)
+    n = len(Dim.led); advance(2000); check("30 a second are drawn", 100 <= len(Dim.led) - n <= 130, len(Dim.led) - n)      # two addresses each
+    Dim.alive = False; Car.unplug(); advance(1000)
+    check("unplugged: the car has its display back", bytes(uc.mem_read(Dim.DU, 0x70000)) == Dim.before and now_is("dim") == (1,), props)
+    Dim.server(); advance(200); Dim.connect(); Car.connect(); check("the next connection has the map again", until(lambda: props["dim"] == 5, 6000), props)
+
+
+def mapkeys():
+    map_on(30, paired=0, pictures=20); advance(2500)
+    check("an iPhone with the older kind of key", props["dim"] == 5 and look_at(19) < 4, (props, look_at(19)))
+
+
+def mapslow():
+    map_on(30); advance(1200); live(); check("the map is there", until(lambda: props["dim"] == 5, 3000), props)
+    advance(4000); Decoder.delay = 25; then = now; behind = until(lambda: props["dim"] == -5, 3000); Decoder.delay = 0; advance(100)
+    check("the middle screen falls behind: the map goes, the car has its display back", behind and bytes(uc.mem_read(Dim.DU, 0x70000)) == Dim.before, props)
+    check("before any of the middle screen's pictures is lost", "a picture is lost" not in the_log() and Car.says == [3], (Car.says, now - then))
+    n = len(Dim.led); advance(3000); check("and it stays away, while CarPlay goes on", len(Dim.led) == n and now_is("dim", "live") == (-5, 2), props)
+    Decoder.delay = 25; advance(1000); Decoder.delay = 0; advance(2000)
+    check("once more: it is not decoded any more either, and CarPlay goes on", "not decoded any more either" in the_log() and props["live"] == 2 and "a picture is lost" not in the_log(), the_log()[-600:])
+    Dim.alive = False; Car.unplug(); advance(1000); Dim.server(); advance(200); Dim.connect(); Car.connect(); advance(1200); press(2, 1)
+    check("the iPhone's next connection has it again", until(lambda: props["dim"] == 5, 6000), props)
+
+
+def mapother():
+    Dim.begin(); start(); place(4); Dim.server(); press(4, 30); advance(1500)
+    check("another DipoClient.dll is not touched", now_is("dim") == (-3,) and Dim.room_at == Dim.ROOM and u32(Dim.SERVER + 0x1C) == Dim.LIB + 0x74540, props)
+
+
+def mapdown():
+    [put(HOME + "data\\" + f) for f in ("dim-60", "map-try", "map-try-2")]; Dim.begin(); start(); place(4); Dim.server(); advance(1500)
+    check("the unit went down twice as the iPhone connected: the map is left off", now_is("dim") == (-1,) and Dim.room_at == Dim.ROOM and not os.path.exists(real(HOME + "data\\dim-60")), props)
+
+
+def maptries():
+    put(HOME + "data\\dim-60"); Dim.begin(); start(); place(4); Dim.server(); advance(1000)
+    check("it is remembered from the last start", now_is("dim", "dimRate") == (1, 60) and u32(Dim.SERVER + 0x1C) >= Dim.ROOM, props)
+    for _ in range(5):
+        if len(Dim.info()["displays"]) < 2: break
+        advance(6000)
+    check("an iPhone that never gets connected with it: turned off by itself", now_is("dim") == (-1,) and len(Dim.info()["displays"]) == 1, props)
+
+
 def speed():
     """how much the program does for each picture, and for each second without one: read by test_speed.py. Counts, not times: the same on every PC"""
     def code(_uc, _at, size, _): work["code"] += size
@@ -999,5 +1267,5 @@ broken = [hex(a) for a, n in sizes.items() if bytes(uc.mem_read(a + n, 16)) != b
 check("no write behind a block of memory", not broken, broken)
 errors = [x for x in the_log().splitlines() if "ERROR" in x or " there is no " in x]
 if VERBOSE: print(the_log())
-check("no errors in the log but those expected", STORY in ("broken", "silent", "busy", "nothing", "gone", "stale", "other", "wrongplaces", "closed", "refused") or not errors, errors)
+check("no errors in the log but those expected", STORY in ("mapslow", "mapother", "mapdown", "maptries", "broken", "silent", "busy", "nothing", "gone", "stale", "other", "wrongplaces", "closed", "refused") or CASE == "map_new" or not errors, errors)
 sys.exit(1 if fails else 0)

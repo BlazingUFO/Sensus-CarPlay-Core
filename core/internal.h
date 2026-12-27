@@ -18,6 +18,41 @@ void touch_stack(int pages);                           /* before a function with
 /* ---- carplay.c ---- */
 void carplay_on(int place);                            /* PLACE_... Only in full view are touches passed on */
 void set_start_codes(u8 *p, u32 n);                    /* in place of each unit's length */
+int dipo_peek(u32 at, void *to, u32 n), dipo_poke(u32 at, const void *from, u32 n);      /* DiPO.exe's memory; its thread only */
+HANDLE dipo_process(void);
+extern u32 dipo_ui;                                    /* see places.ui */
+int has_mark(const wchar_t *name);                     /* a file of that name in data */
+void keep_mark(const wchar_t *name, int on);
+void map_mark(int rate);                               /* remembers it for the next start; 0: off */
+void map_trying(int on);                               /* a mark while an iPhone connects: does the unit go down with it? */
+
+/* ---- map.c ---- */
+void map_beat(u32 now, int session);                   /* on carplay.c's thread */
+void map_gone(void);
+void map_was_on(int rate);
+int map_gap(void);                                     /* ms from one picture on the driver display to the next, at least */
+void dim_watch(u32 came, u32 decoded, u32 drawn);      /* how the middle screen does, each a second */
+
+/* ---- map_video.c: as video.c below ---- */
+extern volatile int map_failed, map_lost;              /* map_lost: a whole picture is needed */
+extern volatile unsigned map_pictures;
+extern unsigned map_ms;
+void map_start(int width, int height, int crop_x, int crop_y, int crop_w, int crop_h);
+void map_push(const u8 *p, u32 n, u32 ts, int config);
+int map_room(void);
+void map_stop(void);
+const u8 *map_look(const u8 **uv, int *w, int *h);     /* the newest picture. display.c's thread only; it stays valid until its next call */
+
+/* ---- display.c ---- */
+enum { DISPLAY_NONE = -1, DISPLAY_OFF, DISPLAY_MAP };  /* NONE: no other screen that can be drawn on */
+extern volatile int display_state;
+extern unsigned display_drawn, display_ms;
+void display_crashed(void);                            /* the car's own picture back, before anything else */
+void display_show(int what);
+
+/* ---- convert.c ---- */
+void row_colours(u32 *to, const u8 *y, const u8 *uv, int n);
+void row_mixed(u8 *to, const u8 *u, const u8 *v, int n);
 
 /* ---- video.c ---- */
 extern volatile int video_failed;                      /* 1: the decoder cannot be had */
@@ -25,6 +60,7 @@ void video_start(int width, int height, int crop_x, int crop_y, int crop_w, int 
 void video_push(const u8 *p, u32 n, u32 ts, int config);
 int video_room(void);                                  /* how many more video_push takes now */
 void video_stop(void);
+void copy_large(u8 *to, const u8 *from, u32 n);        /* memory that is not cached, a multiple of 4 */
 void video_drawn(void);                                /* the picture that video_take gave has been drawn: for the log */
 u32 video_waited(void);                                /* how long ago, in ms, that picture came out of the decoder and was copied */
 /* the newest picture: planes of w x h bytes and w/2 x h/2 pairs; 0: none. Drawing thread only; it stays valid until the next call. */

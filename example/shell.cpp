@@ -170,6 +170,8 @@ public:
     if (what == 1) carplay_resize();
     else if (what == 2) carplay_show(v);
     else if (what == 3) carplay_press();
+    else if (what == 4) dim_map(v);
+    else if (what == 5) dim_way(v);
   }
 
   /* the QML is there: show the window if the unit already gave the app its place */
@@ -253,6 +255,7 @@ private:
     if (!video_came) onPicture();                      /* only where its signal could not be connected */
     if (beats++ % 20) return;
     set("car", carplay_link); set("size", carplay_size); set("live", carplay_live);
+    set("dim", dim_state); set("dimRate", dim_rate); set("dimChip", dim_chip);
   }
 
   void watch()

@@ -64,6 +64,24 @@ void screen_hole(int x, int y, int r);                 /* a round place left out
 extern void (*volatile video_came)(void);              /* called for each decoded picture, on the decoder's thread: only pass a signal on */
 extern volatile unsigned video_pictures, screen_drawn; /* how many have been decoded, and drawn */
 
+/* ---- the iPhone's own map on the driver display (DIM), whatever is open on the middle screen. Off until you ask for it. EXPERIMENTAL: it may
+ * stutter, freeze or stop CarPlay, and the unit may restart. It is there from the iPhone's next connection on, in the place of the car's own map,
+ * which the driver has to have on show there. The middle screen comes first: when it falls behind, the map is turned off by itself. ---- */
+enum {
+  DIM_TOO_SLOW = -5,                                   /* the middle screen fell behind: off until the iPhone's next connection */
+  DIM_NO_DECODER,
+  DIM_OTHER,                                           /* this unit has another DiPO.exe or DipoClient.dll than those it was made for. Nothing was changed */
+  DIM_CLOSED,                                          /* DiPO.exe cannot be written */
+  DIM_GIVEN_UP,                                        /* the iPhone did not connect with it, or the unit went down with it */
+  DIM_OFF, DIM_WAITS,                                  /* WAITS: for an iPhone */
+  DIM_REPLUG,                                          /* the iPhone was connected before: unplug it and connect it again */
+  DIM_ASKED, DIM_NONE,                                 /* NONE: this iPhone sends no map */
+  DIM_LIVE
+};
+extern volatile int dim_state, dim_rate, dim_chip;
+void dim_map(int rate);                                /* pictures a second, 30 or 60; 0: off. Remembered for the next starts */
+void dim_way(int chip);                                /* what decodes it. 0: the processor, so that the video chip is the middle screen's alone; 1: the video chip. Remembered too */
+
 /* ---- touches ---- */
 void carplay_press(void);                              /* a finger has come down on the picture in full view; where, the core finds out itself */
 

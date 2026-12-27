@@ -100,6 +100,30 @@ The times of the touches are 16 bits long and begin anew every 65.5 seconds. `wh
 
 In the tile nothing is passed on, see the open questions.
 
+## 6. The map on the driver display
+
+Off until an app calls `dim_map()`. From [Lysview 2.0](https://github.com/Zephyre195/lysviewv2.0) by Zephyre195, whose author has run it in a car; with
+the changes below it has not been in one yet.
+
+* **Asking for it** (`inside.c`, `map.c`). An iPhone draws a map of its own for a car's instrument cluster if the car names a second screen when it
+  connects. The car's `DipoClient.dll` does not, so a piece of code is put into `DiPO.exe`'s memory, and two pointers in the library's server, which
+  it calls on the way, lead there. It adds the second screen, answers the iPhone's request for stream 111, reads that, has the library's own functions
+  decrypt it, and puts it into a ring. Before this, 42 places of the library are compared by a checksum (`9962823B`).
+* **Decoding** (`map_video.c`, `h264/`): on the processor, with FFmpeg's decoder, so that the video chip is CarPlay's alone. `dim_way(1)` has the chip do it.
+* **Drawing** (`display.c`). The driver display's map is a layer of the unit's display chip. Its two addresses are led to memory of our own, and
+  back at the end. The car goes on drawing its map, unseen.
+
+**No picture may be left out.** The iPhone sends one whole picture, the first; asked for another it sends one of the middle screen, and CarPlay ends.
+So all are decoded, and only the drawing can be skipped.
+
+**The middle screen comes first.** It is still asked for at 60 a second (Lysview goes down to 30), and the map's threads are less urgent than all of
+its own. When ten of its pictures wait for the decoder for a tenth of a second, or two times five seconds in a row are bad (`dim_watch`), the map is not
+drawn any more. If that does not help, it is not decoded either, until the iPhone's next connection.
+
+The log says every five seconds how many pictures of the map came and were drawn, and what that took (`[map] a second: ...`).
+
+With the `DiPO.exe` `0F5D5C05` there is no map: where it has the library's address is not known (`places.ui`).
+
 ## Another DiPO.exe
 
 For another version, these have to be found again, and a row with its checksum added to `BUILDS`:

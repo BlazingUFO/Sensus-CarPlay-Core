@@ -42,6 +42,17 @@ def compile_all(cc, flags, sources, objdir):
     return [obj for obj, _, _ in done]
 
 
+def decoder(tc, flags, out):
+    """FFmpeg's H.264 decoder (third_party/ffmpeg, unchanged) for the map on the driver display, and h264/, which stands in for the rest of FFmpeg"""
+    soft, ff = os.path.join(HERE, "h264"), os.path.join(HERE, "third_party", "ffmpeg")
+    sources = [f for f in sorted(glob.glob(ff + "/lib*/*.c") + glob.glob(ff + "/lib*/arm/*.[cS]")) if not f.endswith(("_template.c", "/neon.S", "/asm.S"))]
+    objdir = os.path.join(out, "obj-h264")
+    shutil.rmtree(objdir, ignore_errors=True)
+    os.makedirs(objdir)
+    return compile_all(tc.cc, ["-I" + soft, "-I" + os.path.join(soft, "libc"), "-I" + ff] + [f for f in flags if not f.startswith("-W")]
+                       + "-w -std=c11 -fno-math-errno -ffunction-sections -fdata-sections -DHAVE_AV_CONFIG_H -mfpu=neon".split(), sources + [os.path.join(soft, "decoder.c"), os.path.join(soft, "back.S")], objdir)
+
+
 def program(app, conf, out):
     """the core and the app's own sources, in one program"""
     tc = toolchain.Ihu(SDK, out)
@@ -52,12 +63,14 @@ def program(app, conf, out):
     flags = tc.cflags + ["-Wall", "-Wextra", "-Wframe-larger-than=3900", "-I" + os.path.join(HERE, "ihu", "libc"), "-I" + CORE, "-ffile-prefix-map=%s=." % HERE,
                          "-ffile-prefix-map=%s=app" % app, '-DAPP_VERSION="%s"' % conf["VersionName"], '-DAPP_NAME="%s"' % conf["ApplicationName"]]
     own = glob.glob(app + "/*.c") + glob.glob(app + "/*.cpp")
-    objs = []
+    objs = decoder(tc, flags, out)
     for name, folder in (("core", CORE), ("app", app if own else EXAMPLE)):
         objdir = os.path.join(out, "obj-" + name)
         shutil.rmtree(objdir, ignore_errors=True)
         os.makedirs(objdir)
-        objs += compile_all(tc.cc, flags, sorted(glob.glob(folder + "/*.c")), objdir)
+        neon = os.path.join(CORE, "convert.c")               # it alone uses the processor's vector unit
+        objs += compile_all(tc.cc, flags, sorted(set(glob.glob(folder + "/*.c")) - {neon}), objdir)
+        if folder == CORE: objs += compile_all(tc.cc, flags + ["-mfpu=neon"], [neon], objdir)
         objs += compile_all(tc.cxx, flags + tc.cxxflags, sorted(glob.glob(folder + "/*.cpp")), objdir)
     return tc.link(conf["ViewProcess"], objs, ["coredll", "qt"])
 
@@ -81,6 +94,7 @@ def package(app, conf, out):
     licenses = os.path.join(pkg, "licenses")
     os.makedirs(licenses)
     for source, name in ((os.path.join(HERE, "LICENSE"), "GPL-2.0.txt"), (os.path.join(SDK, "LICENSE"), "openihu.txt"), (os.path.join(HERE, "NOTICE.txt"), "carplay-core.txt"),
+                         (os.path.join(HERE, "third_party", "ffmpeg", "COPYING.LGPLv2.1"), "ffmpeg-COPYING.LGPLv2.1"), (os.path.join(HERE, "third_party", "ffmpeg", "CREDITS"), "ffmpeg-CREDITS"),
                          (os.path.join(app, "NOTICE.txt"), "NOTICE.txt")):
         if os.path.exists(source): shutil.copy(source, os.path.join(licenses, name))
     manifest.write_manifest(conf, os.path.join(pkg, "ManifestFile.ini"))
