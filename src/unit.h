@@ -75,6 +75,7 @@ typedef struct {
                                                           changes, which goes back to 1 by itself with a phone that ends over it - as the one phone it was tried with did, each time, so 1 as it comes. 3: the phone is told "automatic" and left to follow
                                                           the night sensor. settings.txt only, as phone_bars */
   int defaults;                                        /* which round of new values "as they come" this unit has had, see settings_load */
+  int map_song;                                        /* 1: what plays is told on the live map too, below it, and the phone keeps to what is above. */
 } settings;
 extern settings g_set;
 void settings_load(void);
@@ -153,6 +154,7 @@ void session_ui(ui_state *u);
 void ui_far(char *to, int cap, const ui_state *u);     /* how far, and the exit of a roundabout: "350 m, exit 2" */
 void session_plain_sound(const char *why);             /* the AAC cannot be used: plain samples from now on, and the phone is asked once more */
 int session_turn_ours(void);                            /* 1: the phone leaves the next turn out of its map on the driver display, and we show it */
+int session_map_low(void);                             /* 1: the phone keeps to the upper part of the live map, as a song may be below it */
 void ui_video_bad(int bad);                            /* 1: the decoder does not work, 2: it is left alone, see video_check */
 void ui_link(int connected, const char *head, const char *detail);     /* what the cable is doing, while there is no session */
 
@@ -210,6 +212,7 @@ void *qvi(const char *name);                           /* a function of QtVictor
 void dim_start(void);
 void dim_turn_picture(const u8 *p, u32 n);             /* the navigation app's own picture of the next turn, a file; n 0: none */
 void dim_cover(const u8 *p, u32 n);                    /* the song's picture, a file; n 0: none */
+u32  dim_art(u32 *to, u32 have);                       /* the song's cover for the live map, SONG_ART x SONG_ART points (strip.h): its number, 0 without one. Copied only if it is not the one there */
 void dim_cover_file(char *to, u32 cap);                /* where it is now, "": there is none */
 void dim_again(void);                                  /* tell the car once more */
 

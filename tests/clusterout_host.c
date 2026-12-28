@@ -171,6 +171,11 @@ int main(int argc, char **argv)
   if (knob("dare", 0)) clusterout_dare();
   printf("held %d\n", clusterout_held());
   if (*knob_text("road") || *knob_text("lanes") || knob("sign", 0)) printf("strip %d\n", strip_set(knob("sign", 0), test_picture(), knob("angle", 0), knob_text("distance"), knob_text("road"), knob_text("lanes"), knob("clear", 20)));
+  if (*knob_text("title") || *knob_text("artist")) {
+    static u32 art[SONG_ART * SONG_ART];
+    for (int i = 0; i < SONG_ART * SONG_ART; i++) art[i] = 0xC04000 + (i & 127);
+    printf("song %d\n", strip_song(knob_text("title"), knob_text("artist"), knob("art", 0) ? art : 0, knob("art", 0)));
+  }
   int rounds = knob("rounds", 1), pictures_n = knob("pictures", 3), result = 0;
   for (int round = 0; round < rounds; round++) {
     int ok = clusterout_open();

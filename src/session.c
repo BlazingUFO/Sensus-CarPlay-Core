@@ -107,6 +107,8 @@ static void on_aac(void *c, const u8 *p, u32 n) { (void)c; sound_aac(p, n); }
 
 static int turn_ours, turn_refused, turn_proven;                    /* the next turn on the driver display's map is ours to show; the phone would not have it */
 int session_turn_ours(void) { return turn_ours; }
+static volatile int map_low;
+int session_map_low(void) { return map_low; }
 
 static void on_event(void *c, int e, int a, int b, const char *t)
 {
@@ -261,10 +263,16 @@ int session_dpi_normal(void)
   return 160 * uw / g_set.full_w;
 }
 
+static int of_picture(int rows, int ph, int dh)        /* rows of the plane from its edge on, in rows of a picture of ph that is shown dh high in the middle of it */
+{
+  rows -= (H_PLANE - dh) / 2;
+  return rows > 0 ? rows * ph / dh : 0;
+}
+
 void session_open(int wireless)
 {
   static aa_config c;
-  int w, h, uw, uh, cx, cy, wide, ours_map, t_ours = 0;
+  int w, h, uw, uh, cx, cy, wide, ours_map, t_ours = 0, song = 0;
   touch_stack(40);
   silent = 0;
   shape(&w, &h, &uw, &uh);
@@ -299,7 +307,7 @@ void session_open(int wireless)
     if (c.map_edge_top + c.map_edge_y > 400) { c.map_edge_top = 44; c.map_edge_y = 72; }
     LOG("[session] the live map: the phone is told that %d points at each side, %d above and %d below are covered on the driver display (area %d)", c.map_edge_x, c.map_edge_top, c.map_edge_y, g_set.live_area);
     t_ours = !g_set.map_card && !turn_refused;
-    int pw = g_set.live_w, ph = g_set.live_h, coded_w = 0, coded_h = 0, card = STRIP_Y + STRIP_H + 6;      /* card: the lowest that leaves our card out, in rows of the plane */
+    int pw = g_set.live_w, ph = g_set.live_h, coded_w = 0, coded_h = 0, card = STRIP_Y + STRIP_H + 6, tight = 120, under = H_PLANE - SONG_Y + 6, high = H_PLANE;      /* card: the lowest that leaves our card out, in rows of the plane. With a song below the map less than that, tight: what is left is high enough to drive by. under: what the song takes */
     if (g_set.live_area == 3 && (g_set.live_w || g_set.live_h)) {      /* "Custom": a picture of another size, for a driver display that shows more than the car's own theme does */
       for (int k = 2; k <= 8 && pw >= 200 && ph >= 200 && !aa_map_coded(pw, ph, 0, 0); k++) {      /* larger than a phone sends, as a display of 2400x700: the same shape, a half, a third... of it */
         if (!aa_map_coded(g_set.live_w / k, g_set.live_h / k, 0, 0)) continue;
@@ -317,13 +325,20 @@ void session_open(int wireless)
         if (g_set.live_edge_y < 0) c.map_edge_y = c.map_edge_y * ph / dh;
         if (c.map_edge_x > pw * 2 / 5) c.map_edge_x = pw * 2 / 5;
         if (c.map_edge_top + c.map_edge_y > ph * 4 / 5) c.map_edge_top = c.map_edge_y = 0;
-        card = card > (H_PLANE - dh) / 2 ? (card - (H_PLANE - dh) / 2) * ph / dh : 0;
+        card = of_picture(card, ph, dh); tight = of_picture(tight, ph, dh); under = of_picture(under, ph, dh); high = ph;
         LOG("[session] the live map is asked for in %dx%d, the middle of a picture of %dx%d, and shown as %dx%d on the plane of 640x480 (%s); covered: %d at each side, %d above, %d below", pw, ph, coded_w, coded_h, dw, dh, g_set.live_fill ? "all of it, whatever its shape" : "in its own shape", c.map_edge_x, c.map_edge_top, c.map_edge_y);
       }
+    }
+    if (g_set.map_song) {
+      int top = t_ours && c.map_edge_top < tight ? tight : c.map_edge_top, below = c.map_edge_y < under ? under : c.map_edge_y;
+      song = top + below <= high * 3 / 4;
+      if (song) { c.map_edge_top = top; c.map_edge_y = below; card = tight; }
+      LOG("[session] music on the live map: %s, %d of %d rows covered above and %d below", song ? "below it" : "no room for the song", c.map_edge_top, high, c.map_edge_y);
     }
     if (t_ours) { if (c.map_edge_top < card) c.map_edge_top = card; c.protocol = 43; }      /* the lowest that leaves the card out. From 5.0 on other things change as well */
     else if (c.protocol < 6) c.protocol = 6;           /* 1.1 knows nothing of displays; aasdk, which has their fields, asks for 1.6 */
   }
+  map_low = song;
   aac_asked = c.aac = wireless && g_set.wifi_aac && !aac_refused;
   c.sound_ahead = wireless ? 16 : 0;
   plain_why = 0; got_to = 0; far_at = GetTickCount() - 1000;

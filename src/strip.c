@@ -6,9 +6,10 @@
 #include "signs.h"
 #include "round.h"
 
-enum { BACK = 0x1A2444, INK = 0xFFFFFF, EDGE = 18, ROUND = 16 };
-static u32 dot[STRIP_H][STRIP_W];                   /* colour, and in the top byte how much of it covers the map */
-static int there;
+enum { BACK = 0x1A2444, INK = 0xFFFFFF, SOFT = 0xB8C0D0, DARK = 0x06080E, EDGE = 18, ROUND = 16 };
+static u32 turn_dot[STRIP_H][STRIP_W], song_dot[SONG_H][STRIP_W];      /* colour, and in the top byte how much of it covers the map */
+static u32 (*dot)[STRIP_W] = turn_dot;                 /* the one that is written on */
+static int high = STRIP_H, there, plays;
 typedef struct { const letter *l; int n, high; const u8 *shade; } font;
 static const font far_font = { large, LARGE_N, LARGE_H, large_shade }, road_font = { small, SMALL_N, SMALL_H, small_shade };
 
@@ -38,7 +39,7 @@ static int length(const font *f, const char *t) { int w = 0; while (*t) w += fin
 
 static void lay(int x, int y, u32 k, u32 ink)          /* k of 256 of the ink on this point */
 {
-  if (!k || x < 0 || x >= STRIP_W || y < 0 || y >= STRIP_H) return;
+  if (!k || x < 0 || x >= STRIP_W || y < 0 || y >= high) return;
   u32 old = dot[y][x], a = old >> 24;
   a += (255 - a) * k >> 8;
   dot[y][x] = a << 24 | mix(old & 0xFFFFFF, ink, k);
@@ -51,7 +52,7 @@ static void blot(const u8 *shade, int w, int h, int x, int y, u32 ink)     /* a 
     lay(x + c, y + r, s * 17 + (s >> 3), ink);
   }
 }
-static void print(const font *f, const char *t, int x, int y, int end)     /* what does not fit ends in three dots */
+static void print(const font *f, const char *t, int x, int y, int end, u32 ink)     /* what does not fit ends in three dots */
 {
   const letter *dots = find(f, 0x2026);
   int cut = x + length(f, t) > end;
@@ -59,7 +60,7 @@ static void print(const font *f, const char *t, int x, int y, int end)     /* wh
   while (*t) {
     const letter *l = find(f, next_code(&t));
     if (cut && x + l->step > end) { l = dots; t = ""; }
-    blot(f->shade + l->at, l->step + 2, f->high, x - 1, y, INK);
+    blot(f->shade + l->at, l->step + 2, f->high, x - 1, y, ink);
     x += l->step;
   }
 }
@@ -102,6 +103,7 @@ int strip_set(int sign, const u8 *picture, int angle, const char *distance, cons
   fmt(d, sizeof d, "%s", distance); fmt(r, sizeof r, "%s", road);
   there = sign || d[0] || r[0] || l[0];
   if (!there) return 0;
+  dot = turn_dot; high = STRIP_H;
   for (int j = 0; j < STRIP_H; j++) for (int i = 0; i < STRIP_W; i++) {
     int cx = i < ROUND ? ROUND - i : i >= STRIP_W - ROUND ? i - (STRIP_W - ROUND - 1) : 0, cy = j < ROUND ? ROUND - j : j >= STRIP_H - ROUND ? j - (STRIP_H - ROUND - 1) : 0;
     dot[j][i] = (cx && cy && cx * cx + cy * cy > ROUND * ROUND ? 0 : (u32)((100 - clear) * 255 / 100) << 24) | BACK;
@@ -117,15 +119,39 @@ int strip_set(int sign, const u8 *picture, int angle, const char *distance, cons
   else if (sign) blot(sign_shade + (sign - 1) * SIGN_SIDE * SIGN_SIDE / 2, SIGN_SIDE, SIGN_SIDE, x, (STRIP_H - SIGN_SIDE) / 2, INK);
   if (sign) x += SIGN_SIDE + 16;
   int upto = lanes_set(l, x + (d[0] ? length(&far_font, d) + 14 : 0), end), upper = d[0] || upto < end;      /* beside how far it is; both or one of them make the upper line */
-  if (d[0]) print(&far_font, d, x, r[0] || upto < end ? 6 : (STRIP_H - LARGE_H) / 2, end);
-  if (r[0]) print(&road_font, r, x, upper ? 46 : (STRIP_H - SMALL_H) / 2, end);
+  if (d[0]) print(&far_font, d, x, r[0] || upto < end ? 6 : (STRIP_H - LARGE_H) / 2, end, INK);
+  if (r[0]) print(&road_font, r, x, upper ? 46 : (STRIP_H - SMALL_H) / 2, end, INK);
+  return 1;
+}
+
+int strip_song(const char *title, const char *artist, const u32 *art, u32 number)
+{
+  static char t[170], a[170];
+  static u32 was;
+  if (!art) number = 0;
+  if (number == was && str_eq(t, title) && str_eq(a, artist)) return plays;
+  was = number;
+  fmt(t, sizeof t, "%s", title); fmt(a, sizeof a, "%s", artist);
+  plays = t[0] || a[0];
+  if (!plays) return 0;
+  dot = song_dot; high = SONG_H;
+  for (int j = 0; j < SONG_H; j++) for (int i = 0; i < STRIP_W; i++) dot[j][i] = 0xFF000000u | DARK;
+  int x = 0, y = (SONG_H - SMALL_H - (t[0] && a[0] ? 38 : 0)) / 2;
+  if (number) {
+    for (int j = 0; j < SONG_ART; j++) for (int i = 0; i < SONG_ART; i++) dot[(SONG_H - SONG_ART) / 2 + j][i] = 0xFF000000u | (art[j * SONG_ART + i] & 0xFFFFFF);
+    x = SONG_ART + 14;
+  }
+  if (t[0]) { print(&road_font, t, x, y, STRIP_W - 2, INK); y += 38; }
+  if (a[0]) print(&road_font, a, x, y, STRIP_W - 2, SOFT);
   return 1;
 }
 
 void strip_row(int y, u32 *line, int from, int to)
 {
-  if (!there || y < STRIP_Y || y >= STRIP_Y + STRIP_H) return;
-  const u32 *s = dot[y - STRIP_Y];
+  int below = plays && y >= SONG_Y;                    /* there the map ends */
+  if (below) for (int x = from; x < to; x++) line[x] = 0xFF000000u | DARK;
+  if (below ? y >= SONG_Y + SONG_H : !there || y < STRIP_Y || y >= STRIP_Y + STRIP_H) return;
+  const u32 *s = below ? song_dot[y - SONG_Y] : turn_dot[y - STRIP_Y];
   for (int i = 0, x = STRIP_X; i < STRIP_W; i++, x++) {
     u32 a = s[i] >> 24;
     if (a && x >= from && x < to) line[x] = 0xFF000000u | mix(line[x] & 0xFFFFFF, s[i] & 0xFFFFFF, a + (a >> 7));

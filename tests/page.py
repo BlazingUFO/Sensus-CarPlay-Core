@@ -203,7 +203,9 @@ check("it follows the finger, and is told once at the end", a == "60%" and n == 
 commands.clear(); [(QTest.mousePress(view, Qt.LeftButton, Qt.NoModifier, along("transparency", 50)), QTest.mouseMove(view, along("transparency", k) + QPoint(d, 0)), QTest.mouseRelease(view, Qt.LeftButton, Qt.NoModifier, along("transparency", k) + QPoint(d, 0))) for k, d in ((0, -80), (100, 60))]
 check("from 0 to 100, and no further", commands == [(16, 0), (16, 100)], commands); put(transparency=20)
 rows = root.findChild(QObject, "settings"); low = lambda: rows.mapToScene(QPointF(0, rows.height())).y(); view.grabWindow(); a = low(); put(mic=0); shot("2-settings-all"); b = low(); put(mic=1); check("with every card there is, all still fits", max(a, b) <= 56 + 856 - 100, (a, b))
-put(map=0); check("without the map it is not there", find("Transparency") is None); put(map=3)
+put(mapSong=0, connected=1); commands.clear(); check("music on the map is a switch", find("Music") is not None and hint("song") != "", hint("song")); flip("song"); check("the phone has to hear of it: connect it anew?", commands == [(26, 1)] and ask() == 2, (commands, ask()))
+root.setProperty("asking", 0); put(mapSong=1); commands.clear(); shot("2-settings-song"); flip("song"); check("and off again", commands == [(26, 0)], commands); root.setProperty("asking", 0); put(mapSong=0)
+put(map=0); check("without the map they are not there", find("Transparency") is None and find("Music") is None); put(map=3)
 put(mapView=0); check("the car shows something else, as far as we know: how to change that", "in the car" in hint("maps"), hint("maps")); shot("2-settings-other-view")
 put(mapView=2); check("it shows the map: as ever", hint("maps") == "Set the driver display application to Map", hint("maps")); put(mapView=-1)
 put(smallDisplay=1); check("no 12.3-inch display: said, on or off", "12.3-inch" in hint("maps"), hint("maps")); shot("2-settings-small-display"); put(smallDisplay=0)
