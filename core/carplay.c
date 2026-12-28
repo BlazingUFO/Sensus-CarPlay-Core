@@ -287,9 +287,12 @@ static const volatile u32 *guarded;                    /* once the guard runs: h
  * note back, and have the menu switch to its own CarPlay page at the phone's next word. DiPO.exe keeps something of each such word at input + 0x40: 0, 1
  * or 2. Only its keys use it, and look for 1 and 2. So a 3 put there while the iPhone connects is gone once its first word has come. */
 #define NOT_YET 3u
-static void await_word(void)
+static u32 connected;                                  /* since when; 0: it was when the app started, or it has been asked since */
+static void await_word(void)                           /* at each look, whether or not the page wants the picture just then */
 {
-  static int put;
+  static int put, before = -1;
+  if (is.session == 4 && before != 4) connected = before >= 0 ? GetTickCount() | 1 : 0;
+  before = (int)is.session;
   if (is.session != 2 && is.session != 3) { if (is.session != 4) put = 0; return; }
   if (!put && is.input) put = poke_word(is.input + 0x40, NOT_YET);
 }
@@ -738,10 +741,7 @@ static DWORD worker(void *unused)
        * own CarPlay page, which ends this app (seen once in a car). The same after it has connected (4), three of eight times in cars, until its first
        * word has come: see await_word. That it was asked a second after connecting has always been well in cars, so it is not asked before that either.
        * After 5 seconds it is asked all the same. */
-      static u32 connecting, connected;
-      static int before = -1;
-      if (is.session == 4 && before != 4) connected = before >= 0 ? now | 1 : 0;      /* there already when the app started: no wait */
-      before = (int)is.session;
+      static u32 connecting;
       if (carplay_link != LINK_PHONE) { if (phase) turn_to(IDLE); connecting = 0; if (carplay_live > 0) carplay_live = LIVE_NO; continue; }
       if (is.session != 4) {
         if (!connecting) { connecting = now | 1; LOG("[car] the iPhone is still connecting: it is asked after that"); }
