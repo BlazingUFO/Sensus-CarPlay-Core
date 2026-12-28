@@ -235,11 +235,11 @@ ok("without a turn there is nothing", line("line-none")[1:3] == (0, None))
 ok("broken text does no harm", not line("line-odd", "sign=99", "distance=\x01", "road=~\x7f" * 60)[3])
 
 # ---- a roundabout: the exit at its real angle, and the ring the right way round ----
-# The sign sits at output x 118..178 (centre ~148), y 62..122. The exit arrow reaches the icon's edge, past the ring,
+# The sign sits at output x 118..178 (centre ~148), y 62..122. The exit arrow reaches out past the ring (which ends 14 from the centre),
 # so the outer margins tell left from right. sign 13 = ROUND_LEFT (drive on the left, clockwise), 14 = ROUND_RIGHT.
 ROUND_LEFT, ROUND_RIGHT = 13, 14
 def arm(a, side):                                       # white in the far-left or far-right margin of the icon, at its middle height
-    return white(a, 169, 84, 178, 100, 200) if side == "right" else white(a, 118, 84, 127, 100, 200)
+    return white(a, 163, 84, 177, 100, 200) if side == "right" else white(a, 119, 84, 133, 100, 200)
 def roundabout(name, sign, angle, exit=0):
     c, wide, box, wrong, top = line(name, "sign=%d" % sign, "angle=%d" % angle, "exit=%d" % exit, "distance=300 m", "road=Kreisverkehr")
     a = shot(name)
@@ -258,14 +258,11 @@ ok("roundabout, left-hand traffic mirrors it: the near exit points left", not wr
 def halves(a): return (white(a, 118, 94, 148, 120, 200), white(a, 148, 94, 178, 120, 200))      # (lower-left, lower-right) of the icon
 nL = halves(roundabout("round-r-a", ROUND_RIGHT, 45)[0]); fL = halves(roundabout("round-r-b", ROUND_RIGHT, 315)[0])
 ok("different exits of the same roundabout are drawn differently", nL != fL and nL[1] > nL[0] and fL[0] > fL[1], (nL, fL))
-# most roundabouts come with the number of the exit and no angle (seen in a car: every arrow pointed straight up). Driving on the left:
-up = lambda a: white(a, 138, 62, 158, 70, 200)          # above the ring, where an arrow straight ahead ends
-a, wide, wrong, L, R = roundabout("round-l-exit1", ROUND_LEFT, 0, 1); ok("no angle, first exit, driving on the left: the arrow points left, not up", L > R + 8 and L > 10 and not up(a), (L, R, up(a)))
-a, wide, wrong, L, R = roundabout("round-l-exit2", ROUND_LEFT, 0, 2); ok("the second exit: straight over", abs(L - R) <= 6 and up(a) > 20, (L, R, up(a)))
-a, wide, wrong, L, R = roundabout("round-l-exit3", ROUND_LEFT, 0, 3); ok("the third: to the right", R > L + 8 and R > 10 and not up(a), (L, R, up(a)))
-a, wide, wrong, L, R = roundabout("round-l-exit4", ROUND_LEFT, 0, 4); h4 = halves(a); ok("the fourth: further round, back on the right, and not down the way in", h4[1] > h4[0] + 8 and not up(a), (h4, up(a)))
-a, wide, wrong, L, R = roundabout("round-r-exit1", ROUND_RIGHT, 0, 1); ok("driving on the right the first exit is to the right", R > L + 8 and not up(a), (L, R, up(a)))
-a, wide, wrong, L, R = roundabout("round-l-135", ROUND_LEFT, 135, 1); ok("an angle from the phone counts before the number: up and to the left, where the number alone would say left", not up(a) and not R and white(a, 118, 62, 140, 84, 200) > 20, (L, R, up(a), white(a, 118, 62, 140, 84, 200)))
-a, wide, wrong, L, R = roundabout("round-none", ROUND_LEFT, 0, 0); ok("neither angle nor number: the ring alone, no arrow rather than a wrong one", not L and not R and not up(a) and white(a, 130, 70, 166, 110, 200) > 60, (L, R, up(a)))
+# a number of the exit without an angle is no ground for an arrow (seen in a car: Waze says 5 at the second exit of three, and the arrow made from it pointed down and right)
+up = lambda a: white(a, 138, 66, 158, 78, 200)          # above the ring, where an arrow straight ahead is
+for n in (1, 2, 5):
+    a, wide, wrong, L, R = roundabout("round-l-exit%d" % n, ROUND_LEFT, 0, n); ok("no angle, exit %d: the ring alone, no arrow rather than a wrong one" % n, not L and not R and not up(a) and white(a, 130, 70, 166, 110, 200) > 60, (L, R, up(a)))
+a, wide, wrong, L, R = roundabout("round-l-180", ROUND_LEFT, 180, 2); ok("with an angle of 180: straight over, and the arrow's tip is inside the sign", abs(L - R) <= 6 and up(a) > 20 and not white(a, 118, 62, 178, 64, 200), (L, R, up(a)))
+a, wide, wrong, L, R = roundabout("round-l-135", ROUND_LEFT, 135, 1); ok("135: up and to the left", not R and white(a, 118, 62, 140, 84, 200) > 20, (L, R, up(a)))
 
 sys.exit(1 if bad else 0)

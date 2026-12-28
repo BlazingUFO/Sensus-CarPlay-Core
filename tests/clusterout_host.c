@@ -170,7 +170,7 @@ int main(int argc, char **argv)
   if (knob("check", 0)) clusterout_check();
   if (knob("dare", 0)) clusterout_dare();
   printf("held %d\n", clusterout_held());
-  if (*knob_text("road") || *knob_text("lanes") || knob("sign", 0)) printf("strip %d\n", strip_set(knob("sign", 0), test_picture(), round_angle(knob("angle", 0), knob("exit", 0)), knob_text("distance"), knob_text("road"), knob_text("lanes"), knob("clear", 20)));
+  if (*knob_text("road") || *knob_text("lanes") || knob("sign", 0)) printf("strip %d\n", strip_set(knob("sign", 0), test_picture(), knob("angle", 0), knob_text("distance"), knob_text("road"), knob_text("lanes"), knob("clear", 20)));
   int rounds = knob("rounds", 1), pictures_n = knob("pictures", 3), result = 0;
   for (int round = 0; round < rounds; round++) {
     int ok = clusterout_open();

@@ -100,6 +100,7 @@ static void on_map(void *c, const u8 *p, u32 n, int config)
   else cluster_push(p, n, 0, config);
 }
 static void on_cover(void *c, const u8 *p, u32 n) { (void)c; dim_cover(p, n); }
+static void on_turn_picture(void *c, const u8 *p, u32 n) { (void)c; dim_turn_picture(p, n); }
 static void on_audio(void *c, int stream, const u8 *p, u32 n) { (void)c; sound_data(stream, p, n); }
 
 static void on_aac(void *c, const u8 *p, u32 n) { (void)c; sound_aac(p, n); }
@@ -137,7 +138,7 @@ static void on_event(void *c, int e, int a, int b, const char *t)
   case AA_EV_AUDIO: sound_stream(a, b); break;
   case AA_EV_AUDIO_FOCUS: sound_focus(a); break;
   case AA_EV_MIC: mic_open(a); break;
-  case AA_EV_EXIT: lock_in(&ui_lk); ui.exit = a; ui.exit_angle = round_angle(b, a); other_exit = 1; lock_out(&ui_lk); break;
+  case AA_EV_EXIT: lock_in(&ui_lk); ui.exit = b >= 1 && b <= 360 ? a : 0; ui.exit_angle = b >= 1 && b <= 360 ? b : 0; other_exit = 1;      /* a number without an angle is not shown, nor an arrow drawn from it: Waze's is not the exit */ lock_out(&ui_lk); break;
   case AA_EV_TURN:                                     /* how far it was to the last turn is not left standing beside a new one. Some phones say how far first, and then which turn */
     lock_in(&ui_lk);
     if ((a != ui.sign || other_exit || !str_eq(ui.turn, t)) && GetTickCount() - far_at > 100) ui.distance[0] = 0;
@@ -214,7 +215,7 @@ static struct { int used, id, x, y; } finger[FINGERS];      /* as the page repor
 
 void session_start(void)
 {
-  static const aa_host host = { 0, on_log, on_event, on_video, on_audio, on_wake, on_ms, on_cover, on_map, on_aac };
+  static const aa_host host = { 0, on_log, on_event, on_video, on_audio, on_wake, on_ms, on_cover, on_map, on_turn_picture, on_aac };
   lock_init(&lk);
   lock_init(&ui_lk);
   core = aa_new(&host, ihu_alloc, ihu_free);
@@ -274,6 +275,7 @@ void session_open(int wireless)
   c.touch_w = uw; c.touch_h = uh;
   c.unacked = wireless && g_set.unacked < 8 ? 8 : g_set.unacked;      /* an answer takes longer through the air */
   c.touch_micros = g_set.touch_micros;
+  c.turn_pictures = g_set.turn_pictures;
   c.right_hand_drive = g_set.right_hand_drive; c.mic = 1 /* switched off it is silent, see mic.c */; c.hide_clock = g_set.hide_clock;
   c.protocol = g_set.protocol;
   c.silence = wireless ? 10000 : 5000;                 /* seen on the cable: a phone that takes and gives nothing until it is reset */

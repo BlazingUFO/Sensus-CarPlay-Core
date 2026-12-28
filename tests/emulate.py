@@ -1552,15 +1552,19 @@ def story_15():
     p.message(9, 0x8005, pb((1, 800))); advance(900); check("how far it is to this one does not wait either", last()[0][0] == "Right, 800 m", last())
     p.message(9, 0x8004, pb((1, "Ring Road"), (2, 1), (3, 11), (5, 2), (6, 90))); p.message(9, 0x8005, pb((1, 60))); advance(1500); check("a roundabout, with its exit", last()[0][:2] == ["Roundabout, exit 2, 60 m", "Ring Road"] and props["distance"] == "60 m, exit 2", (last(), props["distance"]))
     p.message(9, 0x8004, pb((1, "Ring Road"), (2, 1), (3, 11), (5, 3), (6, 180))); advance(1500); check("the next one with the same name and sign: another exit, no old distance", last()[0][0] == "Roundabout, exit 3" and props["distance"] == "Exit 3", (last(), props["distance"]))
+    lit = None
     def ring(kind, *more):                             # the picture the car is given for this roundabout: how much of the arrow is left and right of the ring, and above it
         p.message(9, 0x8006, pb((1, pb((1, pb((1, kind), *more)), (2, pb((1, "Ring Road"))))))); advance(2500)
+        nonlocal lit
         im = Image.open(io.BytesIO(Dim.shown[-1][3])).convert("L"); ground = im.getpixel((2, 198)); lit = lambda box: sum(v > ground + 100 for v in im.crop(box).getdata())
-        return im.size, lit((38, 50, 60, 74)), lit((140, 50, 162, 74)), lit((90, 0, 110, 22))
-    size, left, right, up = ring(32, (2, 1)); check("a roundabout with the number of its exit and no angle, as most come (seen in a car: every arrow pointed up). Driving on the left, exit 1: to the left", size == (200, 200) and left > 100 and not right and not up and last()[0][0].startswith("Roundabout, exit 1"), (size, left, right, up, last()))
-    size, left, right, up = ring(32, (2, 2)); check("exit 2: straight over", up > 100 and not left and not right, (left, right, up))
-    size, left, right, up = ring(32, (2, 3)); check("exit 3: to the right", right > 100 and not left and not up, (left, right, up))
-    size, left, right, up = ring(34, (2, 1)); check("driving on the right, exit 1: to the right", right > 100 and not left and not up, (left, right, up))
-    size, left, right, up = ring(33, (2, 1), (3, 135)); a135 = (left, right, up); size, left, right, up = ring(33, (2, 1), (3, 90)); check("with an angle from the phone the arrow follows that: 135 up and to the left, 90 to the left", a135[0] < 60 and not a135[1] and left > 100 and not right and not up, (a135, left, right, up))
+        return im.size, lit((44, 46, 68, 78)), lit((132, 46, 156, 78)), lit((84, 6, 116, 30)), lit((70, 32, 130, 92))
+    size, left, right, up, mid = ring(32, (2, 5)); check("a roundabout with a number and no angle, as Waze gives it (seen in a car: 5 at the second exit of three): the ring alone, no arrow made up from the number, and no number in the words",
+                                                         size == (200, 200) and not left and not right and not up and mid > 500 and last()[0][0].startswith("Roundabout") and "exit" not in last()[0][0] and "exit" not in props["distance"].lower(), (size, left, right, up, mid, last()[0][0], props["distance"]))
+    check("what the phone said is in the log", "a roundabout: the phone says exit 5, angle 0" in the_log())
+    size, left, right, up, mid = ring(33, (2, 1), (3, 135)); a135 = (left, right, up); size, left, right, up, mid = ring(33, (2, 1), (3, 90))
+    check("with an angle from the phone the arrow follows that: 135 up and to the left, 90 to the left, and the exit is named", a135[0] < 150 and not a135[1] and left > 100 and not right and not up and last()[0][0].startswith("Roundabout, exit 1"), (a135, left, right, up, last()[0][0]))
+    size, left, right, up, mid = ring(35, (2, 2), (3, 180)); check("straight over: the arrow points up, and all of it is inside the picture", up > 100 and not left and not right and not lit((0, 0, 200, 5)), (left, right, up, lit((0, 0, 200, 5))))
+    size, left, right, up, mid = ring(35, (2, 1), (3, 90)); check("driving on the right, the first exit: to the right", right > 100 and not left and not up, (left, right, up))
     p.message(9, 0x8003, pb((1, 2))); advance(900); p.message(9, 0x8003, pb((1, 1)))
     p.message(9, 0x8005, pb((1, 700))); p.message(9, 0x8004, pb((1, "Side Street"), (2, 1), (3, 0))); advance(1500); check("a turn that the phone does not name: no arrow, the words alone", last()[0][1] == "Side Street" and last()[1] == "" and props["sign"] == 0, (last(), props["sign"]))
     p.message(9, 0x8004, pb((1, "Main Street"), (2, 1), (3, 4))); advance(900)
@@ -2267,6 +2271,24 @@ def story_38():
 def story_39():
     """the live map: the app is closed while the map is on the display"""
     live_map(6)
+
+
+def story_144():
+    """a roundabout with the navigation app's own picture: Waze gives a number that is not the exit, and draws its picture right"""
+    last = lambda: Dim.shown[-1][1:3] if Dim.shown else None
+    os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "settings.txt"), "w", newline="").write("turn_pictures = 1\r\ndriver_display = 2\r\n")
+    b = io.BytesIO(); im = Image.new("RGBA", (256, 256), (0, 0, 0, 0)); im.paste((255, 255, 255, 255), (100, 20, 156, 236)); im.save(b, "PNG"); own = b.getvalue()
+    start(); place(4); advance(2500); p = new_phone(); plug(p); check("a phone is connected", session(p), p.stage); advance(1500)
+    asked = dict(p.services[9][1])
+    check("the phone is asked for pictures of the turns, 256 points wide and high", asked[2] == 1 and dict(unpb(asked[3]))[1] == 256 and dict(unpb(asked[3]))[2] == 256 and props["turnPictures"] == 1, asked)
+    p.message(4, 0x8001, pb((1, 1), (2, 0))); p.message(0, 18, pb((1, 1))); p.message(10, 0x8003, pb((1, "One"), (2, "Band"))); p.message(9, 0x8003, pb((1, 1))); advance(1500)
+    step = lambda kind, *more, pic=None: p.message(9, 0x8006, pb((1, pb((1, pb((1, kind), *more)), (2, pb((1, "Ring Road"))), *([(5, pic)] if pic else [])))))
+    step(32, (2, 5), pic=own); advance(2500)
+    check("a roundabout that comes with the app's picture: the driver display is given that file as it is", Dim.shown and Dim.shown[-1][3] == own and last()[0][0].startswith("Roundabout") and "exit" not in last()[0][0], (last(), len(Dim.shown[-1][3]) if Dim.shown else None))
+    check("the picture is in the log, to be looked at", "the navigation app's own picture of the turn: %d bytes" % len(own) in the_log() and "[dim] png 89504e47" in the_log())
+    step(32, (2, 5)); advance(2500); check("the next one comes without: the ring drawn here, not the picture before", Dim.shown[-1][3] != own and Dim.shown[-1][3][:2] == b"BM", Dim.shown[-1][3][:8])
+    step(7, pic=own); advance(2500); check("another turn keeps our arrow, with or without a picture", Dim.shown[-1][3] != own, len(Dim.shown[-1][3]))
+    p.message(9, 0x8004, pb((1, "Ring Road"), (2, 1), (3, 13), (4, own), (5, 2), (6, 180))); advance(2500); check("the older message with a picture in it: taken too", Dim.shown[-1][3] == own, len(Dim.shown[-1][3]))
 
 
 def story_143():

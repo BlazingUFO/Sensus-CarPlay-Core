@@ -17,6 +17,50 @@ static u32 fresh_n;
 static volatile int news, again;
 static char cover[300];                                /* the file of the present cover, "" without one; written by the thread, under the lock */
 
+/* ---- the navigation app's own picture of the next turn: from the phone's thread a copy, written to a file by ours ---- */
+static u8 *turn_fresh;
+static u32 turn_fresh_n;
+static volatile int turn_news;
+static char turn_file[300];                            /* "": this turn has none */
+void dim_turn_picture(const u8 *p, u32 n)
+{
+  static u32 last_n, last_sum;
+  u32 sum = 0;
+  for (u32 i = 0; i < n; i += 7) sum = sum * 31 + p[i];
+  if (n == last_n && sum == last_sum) return;          /* the same again, every few seconds */
+  last_n = n; last_sum = sum;
+  u8 *b = n && n <= PICTURE_MOST ? ihu_alloc(n) : 0;
+  if (b) memcpy(b, p, n);
+  lock_in(&lk);
+  u8 *old = turn_fresh;
+  turn_fresh = b; turn_fresh_n = b ? n : 0; turn_news = 1;
+  lock_out(&lk);
+  if (old) ihu_free(old);
+}
+static void take_turn_picture(void)
+{
+  static int turn, told;
+  wchar_t w[320];
+  DWORD put = 0;
+  lock_in(&lk);
+  u8 *b = turn_fresh;
+  u32 n = turn_fresh_n;
+  turn_fresh = 0; turn_news = 0;
+  lock_out(&lk);
+  turn_file[0] = 0;
+  if (!b) return;
+  turn = (turn + 1) % 4;                               /* another name each time: the display may keep a picture by its name */
+  wsprintfW(w, L"%sturnpic%d.img", g_data, turn);
+  HANDLE h = CreateFileW(w, GENERIC_WRITE, 0, 0, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
+  if (h != INVALID_HANDLE_VALUE) { WriteFile(h, b, n, &put, 0); CloseHandle(h); }
+  if (put == n) { for (int i = 0; i < 299 && w[i]; i++) { turn_file[i] = (char)w[i]; turn_file[i + 1] = 0; } }
+  if (told++ < 6) {                                    /* the first few in the log, to be looked at: what such a picture is like is not known yet */
+    LOG("[dim] the navigation app's picture of a turn, %u bytes, written: %d. It follows in hexadecimal, 48 bytes a line", n, put == n);
+    for (u32 i = 0; i < n && i < 24000; i += 48) { char x[100]; u32 k = n - i < 48 ? n - i : 48; for (u32 j = 0; j < k; j++) fmt(x + 2 * j, 3, "%02x", b[i + j]); LOG("[dim] png %s", x); }
+  }
+  ihu_free(b);
+}
+
 /* ---- from the phone's thread: only a copy ---- */
 void dim_cover(const u8 *p, u32 n)
 {
@@ -243,6 +287,7 @@ static int wanted(view *v, const ui_state *u)          /* 1: the turn, 2: the so
     int bearing = roundy ? round_bearing(sign == AA_SIGN_ROUND_LEFT, u->exit_angle) : -1;      /* a roundabout is drawn with its exit at the real angle */
     wsprintfW(w, L"%sturn%d.png", g_app, sign ? sign : AA_SIGN_STRAIGHT);
     if (map && g_set.map == 2) memcpy(v->picture, map_file, sizeof map_file);      /* the words tell the turn, the picture is the map's */
+    else if (roundy && g_set.turn_pictures && turn_file[0]) memcpy(v->picture, turn_file, sizeof turn_file);      /* the navigation app's own picture of the roundabout: it knows the exit */
     else if (u->lanes[0] || roundy) fmt(v->picture, sizeof v->picture, "%s", lanes_picture(sign, w, u->lanes, bearing));
     if (!v->picture[0] && sign) narrow(v->picture, sizeof v->picture, w);
     return 1;
@@ -289,6 +334,7 @@ static DWORD dim_thread(void *unused)
   (void)unused;
   for (;; Sleep(200)) {
     if (news) take_cover();
+    if (turn_news) take_turn_picture();
     session_ui(&u);
     if (map_shown()) map_seen = GetTickCount();
     if (!g_set.map || u.stage != AA_RUNNING || (map_file[0] && GetTickCount() - map_seen > 3000)) { map_file[0] = 0; map_at = 0; }      /* a stream that begins anew has none for a moment */

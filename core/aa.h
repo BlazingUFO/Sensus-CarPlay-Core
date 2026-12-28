@@ -46,6 +46,7 @@ typedef struct {
   u32 (*ms)(void *ctx);
   void (*cover)(void *ctx, const u8 *p, u32 n);        /* the song's picture as a file, PNG or JPEG; n 0: it has none. After AA_EV_SONG. */
   void (*map)(void *ctx, const u8 *p, u32 n, int config);               /* as video, of the small map; aa_map_done follows */
+  void (*turn_picture)(void *ctx, const u8 *p, u32 n);  /* with turn_pictures: the navigation app's own picture of the next turn, a PNG as a rule; n 0: this turn came without one. Before AA_EV_TURN */
   void (*aac)(void *ctx, const u8 *p, u32 n);          /* the music, in place of `audio`, when the phone has chosen to send it as AAC: a piece of a stream of ADTS frames */
 } aa_host;
 
@@ -70,6 +71,8 @@ typedef struct {
   int silence;                                         /* ms without a word from the phone, nor an answer to a ping, until it is given up */
   int aac;                                             /* 1: the music is asked for as AAC with ADTS headers, a third of the size; 0: as plain samples */
   int sound_ahead;                                     /* pieces of sound the phone may send ahead; 0: 4 */
+  int turn_pictures;                                   /* 1: the phone is asked for the navigation app's own picture of each turn, beside its number. Waze gives a roundabout a
+                                                          number that is not its exit (seen in a car: 5 at the second of three), and draws its own picture right */
   int touch_micros;                                    /* 1: touches are timed in microseconds, as up to 3.3.0. 0: in nanoseconds, which is what the car's own Android Auto
                                                           was found to send (by others, in its program). Phones took both so far */
   char bluetooth[20];                                  /* the car's address, "" to leave calls to the car's own Bluetooth */

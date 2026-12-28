@@ -24,13 +24,6 @@ int round_bearing(int cw, int angle)
   return b;
 }
 
-int round_angle(int angle, int number)
-{
-  if (angle >= 1 && angle <= 360) return angle;
-  if (number < 1 || number > 30) return 0;
-  return number <= 3 ? 90 * number : 360 * number / (number + 1);
-}
-
 #define SS 6                                           /* the span sampled, in sixths of a point */
 typedef long long ll;
 
@@ -63,7 +56,8 @@ void round_icon(unsigned char *to, int side, int cw, int bearing)
 {
   int N = side;
   int cx = (N / 2) * SS + SS / 2, cy = (N / 2) * SS;
-  int R = N * SS * 9 / 48, hs = N * SS * 7 / 100;                      /* ring radius, half the line's width. Ring, shaft and arrowhead together stay inside the picture: 23/48 of its side */
+  int R = N * SS * 8 / 48, hs = N * SS * 7 / 100;                      /* ring radius, half the line's width. Ring, shaft and arrowhead together reach 20/48 of the side from the middle: the
+                                                                          driver display cuts a little off the edge of a picture, and at 23/48 an arrow straight up lost its tip (seen in a car) */
   if (hs < SS * 3 / 2) hs = SS * 3 / 2;
   (void)cw;                                                            /* the exit side already shows which way the ring goes */
   int known = bearing >= 0;                                            /* else the ring and the way in alone */
@@ -71,11 +65,11 @@ void round_icon(unsigned char *to, int side, int cw, int bearing)
 
   int seg[2][4], k = 0;
   seg[k][0] = cx; seg[k][1] = N * SS - 1; seg[k][2] = cx; seg[k][3] = cy + R + hs; k++;         /* the way in, from the bottom edge to the ring */
-  int base = R + N * SS * 5 / 48;                                     /* where the arrowhead begins, out from the centre */
+  int base = R + N * SS * 4 / 48;                                     /* where the arrowhead begins, out from the centre */
   int rx = cx + R * dx / 1024, ry = cy + R * dy / 1024;               /* the shaft starts in the middle of the ring's line, so its round end does not show in the hole */
   int bx = cx + base * dx / 1024, by = cy + base * dy / 1024;         /* the base of the arrowhead */
   seg[k][0] = rx; seg[k][1] = ry; seg[k][2] = bx; seg[k][3] = by; k++;/* the exit shaft */
-  int tip = base + N * SS * 9 / 48, hw = N * SS * 7 / 48;             /* the arrowhead: tip further out, this half-wide at its base */
+  int tip = base + N * SS * 8 / 48, hw = N * SS * 6 / 48;             /* the arrowhead: tip further out, this half-wide at its base */
   int tri[6] = { cx + tip * dx / 1024, cy + tip * dy / 1024,          /* the tip */
                  bx - dy * hw / 1024, by + dx * hw / 1024,            /* one corner, to the side of the shaft */
                  bx + dy * hw / 1024, by - dx * hw / 1024 };          /* the other */

@@ -65,6 +65,7 @@ struct aa {
   char lanes[64];                                      /* as last told */
   int exit;                                            /* the same: of the roundabout ahead, 0: none */
   int exit_angle;                                      /* and the angle that came with it */
+  u32 pictures;                                        /* of turns, so far: the first are told to the log */
   u32 input_ms; u64 input_now, input_us;               /* the time of touches and keys, see input_time */
   int video_focus, video_started, mic_open, mic_unacked, mic_window, mic_acked;
   int driving, night, want_driving, want_night;
@@ -345,7 +346,13 @@ static void send_services(aa *s)
     add_service(&all, CH_BLUETOOTH, 6, &w);
   }
   pb_init(&w, b, sizeof b);
-  pb_int(&w, 1, 1000); pb_int(&w, 2, 2);               /* turns as numbers, not as pictures */
+  pb_int(&w, 1, 1000);
+  if (c->turn_pictures) {                              /* turns with the navigation app's own picture: 256x256, as other head units ask for it */
+    u8 o[24]; pbw opt;
+    pb_init(&opt, o, sizeof o);
+    pb_int(&opt, 1, 256); pb_int(&opt, 2, 256); pb_int(&opt, 3, 16); pb_int(&opt, 4, 255);
+    pb_int(&w, 2, 1); pb_sub(&w, 3, &opt);
+  } else pb_int(&w, 2, 2);                             /* turns as numbers, not as pictures */
   add_service(&all, CH_NAVIGATION, 8, &w);
   pb_init(&w, b, sizeof b);
   add_service(&all, CH_PLAYBACK, 9, &w);
@@ -710,8 +717,24 @@ static void leave_at(aa *s, int round, int number, int angle)     /* see AA_EV_E
   if (!number) angle = 0;
   if (number == s->exit && (!angle || angle == s->exit_angle)) return;      /* the same exit again without an angle, as inside the ring (kind 43), says nothing new */
   s->exit = number; s->exit_angle = angle;
-  if (number) say(s, AA_DETAIL, "[aa] a roundabout: exit %d, angle %d", number, angle);      /* 0: the phone gave none, as with most. Seen in a car: 90 and 135 at a first exit */
+  if (number) say(s, AA_INFO, "[aa] a roundabout: the phone says exit %d, angle %d%s", number, angle, angle ? "" : " (none: no arrow is drawn from the number, which Waze does not fill with the exit)");      /* 0: the phone gave none, as with most. Seen in a car: 90 and 135 at a first exit */
   event(s, AA_EV_EXIT, number, angle, 0);
+}
+
+/* the navigation app's own picture of a turn: a PNG or a JPEG among the fields of this message, or of the one inside it */
+static int is_picture(const pbr *r) { return r->type == 2 && r->len >= 16 && ((r->data[0] == 0x89 && r->data[1] == 'P' && r->data[2] == 'N' && r->data[3] == 'G') || (r->data[0] == 0xFF && r->data[1] == 0xD8 && r->data[2] == 0xFF)); }
+static void turn_picture(aa *s, int id, const u8 *p, u32 n, const u8 *p2, u32 n2)
+{
+  pbr r;
+  const u8 *at = 0; u32 size = 0; int field = 0;
+  if (!s->conf.turn_pictures || !s->host.turn_picture) return;
+  for (int k = 0; k < 2 && !at; k++) {
+    if (!(k ? p2 : p)) continue;
+    pb_read(&r, k ? p2 : p, k ? n2 : n);
+    while (pb_next(&r)) if (is_picture(&r)) { at = r.data; size = r.len; field = r.field + 100 * k; break; }
+  }
+  if (at && s->pictures++ < 12) say(s, AA_INFO, "[aa] the navigation app's own picture of the turn: %u bytes, field %d of message %x", size, field, id);
+  s->host.turn_picture(s->host.ctx, at, at ? size : 0);
 }
 
 static void on_navigation(aa *s, int id, const u8 *p, u32 n)
@@ -725,6 +748,7 @@ static void on_navigation(aa *s, int id, const u8 *p, u32 n)
     while (pb_next(&r)) if (r.field == 1 && r.type == 2) copy_text(t, sizeof t, &r); else if (r.field == 2) side = (int)r.v; else if (r.field == 3) what = (int)r.v;
       else if (r.field == 5) number = (int)r.v; else if (r.field == 6) angle = (int)r.v;
     leave_at(s, what >= 11 && what <= 13, number, angle);
+    turn_picture(s, id, p, n, 0, 0);
     event(s, AA_EV_TURN, old_sign(s, what, side), 1, t);
   } else if (id == 0x8005) {
     int m = (int)pb_get(p, n, 1, 0), shown = (int)pb_get(p, n, 3, 0), unit = (int)pb_get(p, n, 4, 0);
@@ -737,6 +761,7 @@ static void on_navigation(aa *s, int id, const u8 *p, u32 n)
     if (!inner(p, n, 1, &r)) return;
     int there = inner(r.data, r.len, 1, &q), what = there ? (int)pb_get(q.data, q.len, 1, 0) : 0;
     leave_at(s, is_round(what), there ? (int)pb_get(q.data, q.len, 2, 0) : 0, there ? (int)pb_get(q.data, q.len, 3, 0) : 0);
+    turn_picture(s, id, r.data, r.len, there ? q.data : 0, there ? q.len : 0);
     if (inner(r.data, r.len, 2, &q) && inner(q.data, q.len, 1, &x)) copy_text(t, sizeof t, &x);
     if (!t[0] && inner(r.data, r.len, 4, &q) && inner(q.data, q.len, 1, &x)) copy_text(t, sizeof t, &x);
     event(s, AA_EV_TURN, new_sign(s, what), 1, t);

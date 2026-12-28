@@ -50,11 +50,11 @@ class Host(C.Structure):
     COVER = C.CFUNCTYPE(None, C.c_void_p, C.POINTER(C.c_ubyte), C.c_uint32)
     MAP = C.CFUNCTYPE(None, C.c_void_p, C.POINTER(C.c_ubyte), C.c_uint32, C.c_int)
     WAKE, MS = C.CFUNCTYPE(None, C.c_void_p), C.CFUNCTYPE(C.c_uint32, C.c_void_p)
-    _fields_ = [("ctx", C.c_void_p), ("log", LOG), ("event", EVENT), ("video", VIDEO), ("audio", AUDIO), ("wake", WAKE), ("ms", MS), ("cover", COVER), ("map", MAP), ("aac", COVER)]
+    _fields_ = [("ctx", C.c_void_p), ("log", LOG), ("event", EVENT), ("video", VIDEO), ("audio", AUDIO), ("wake", WAKE), ("ms", MS), ("cover", COVER), ("map", MAP), ("turn_picture", COVER), ("aac", COVER)]
 
 
 class Config(C.Structure):
-    _fields_ = [(n, C.c_int) for n in "width height fps margin_w margin_h dpi touch_w touch_h unacked rhd mic hide_clock map_dpi map_w map_pic_w map_pic_h map_beside map_ahead map_theme map_edge_x map_edge_top map_edge_y silence aac sound_ahead touch_micros".split()] + \
+    _fields_ = [(n, C.c_int) for n in "width height fps margin_w margin_h dpi touch_w touch_h unacked rhd mic hide_clock map_dpi map_w map_pic_w map_pic_h map_beside map_ahead map_theme map_edge_x map_edge_top map_edge_y silence aac sound_ahead turn_pictures touch_micros".split()] + \
                [("bluetooth", C.c_char * 20), ("protocol", C.c_int), ("name", C.c_char * 40), ("version", C.c_char * 24), ("seed", C.c_ubyte * 32)]
 
 
@@ -79,7 +79,7 @@ class Unit:
         for n in ("aa_identity", "aa_start", "aa_feed", "aa_next_out", "aa_tick", "aa_bye", "aa_drop", "aa_stage_of", "aa_touch", "aa_key", "aa_video_focus",
                   "aa_video_done", "aa_audio_focus", "aa_driving", "aa_night", "aa_mic"):
             getattr(L, n).argtypes = None
-        self.now, self.lines, self.events, self.video, self.audio, self.covers = 5000, [], [], [], {0: b"", 1: b"", 2: b""}, []
+        self.now, self.lines, self.events, self.video, self.audio, self.covers, self.turn_pictures = 5000, [], [], [], {0: b"", 1: b"", 2: b""}, [], []
         self.maps, self.aac = [], b""
 
         def log(_, level, t):
@@ -89,7 +89,7 @@ class Unit:
                          Host.VIDEO(lambda _, p, n, ts, c: self.video.append((C.string_at(p, n), ts, c))),
                          Host.AUDIO(lambda _, s, p, n: self.audio.__setitem__(s, self.audio[s] + C.string_at(p, n))), Host.WAKE(lambda _: None), Host.MS(lambda _: self.now),
                          Host.COVER(lambda _, p, n: self.covers.append(C.string_at(p, n) if n else b"")),
-                         Host.MAP(lambda _, p, n, c: self.maps.append((C.string_at(p, n), c))), Host.COVER(lambda _, p, n: setattr(self, "aac", self.aac + C.string_at(p, n))))
+                         Host.MAP(lambda _, p, n, c: self.maps.append((C.string_at(p, n), c))), Host.COVER(lambda _, p, n: self.turn_pictures.append(C.string_at(p, n) if n else b"")), Host.COVER(lambda _, p, n: setattr(self, "aac", self.aac + C.string_at(p, n))))
         self.s = C.c_void_p(L.aa_new(C.byref(self.host), ALLOC, FREE))
         self.outbuf = C.create_string_buffer(0x4000)
 
