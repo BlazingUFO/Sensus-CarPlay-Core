@@ -10,7 +10,8 @@ void operator delete(void *) noexcept {}                 /* nothing here is ever
 void operator delete(void *, unsigned int) noexcept {}
 
 extern "C" { wchar_t g_base[260], g_data[300]; }
-static const core_app app = { g_data, L"CarPlay-logs" };
+static wchar_t exe_name[64];                              /* CarPlayExample.exe -> CarPlayExample: also the name of the folder for the shared log */
+static const core_app app = { g_data, L"CarPlay-logs", exe_name };
 
 static QString qs(const wchar_t *s) { return QString::fromWCharArray((const ushort_t *)s, (int)ihu_wcslen(s)); }
 static void on_qt_message(QtMsgType type, const QMessageLogContext &, const QString &text) { LOG("[qt %d] %S", (int)type, (const wchar_t *)text.utf16()); }
@@ -21,6 +22,7 @@ extern "C" int ihu_main(void)
   wchar_t dir[260], path[320], qdir[300];
   int n = (int)GetModuleFileNameW(0, dir, 260);
   while (n > 0 && dir[n - 1] != L'\\') n--;
+  for (int i = 0; dir[n + i] && dir[n + i] != L'.' && i < 63; i++) exe_name[i] = dir[n + i];
   dir[n] = 0;                                              /* ...<PackageID>/app/ */
   int b = n - 1;
   while (b > 0 && dir[b - 1] != L'\\') b--;

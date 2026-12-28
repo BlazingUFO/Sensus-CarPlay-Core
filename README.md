@@ -57,8 +57,8 @@ Then, in the car:
 If you write your own window, this is what it has to do:
 
 ```c
-static const core_app app = { data_folder, L"MyApp-logs" };
-core_start(&app);                                   /* the log */
+static const core_app app = { data_folder, L"MyApp-logs", L"MyApp" };
+core_start(&app);                                   /* the log, also in \HDD3\homebrew\logs\MyApp */
 carplay_start();                                    /* before Qt: the iPhone may connect meanwhile */
 screen_start();                                     /* then screen_draw on QQuickWindow::afterRendering */
 video_came = redraw;                                /* on the decoder's thread: only pass a signal on */
