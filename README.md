@@ -11,8 +11,8 @@ It does the following, behind [one header](core/carplay_core.h):
 * **Touches.** Taps and swipes go to the iPhone in full view.
 * **CarPlay in the tile** on the home screen, to look at. A tap can lead to full view.
 * **The rest of the car.** The reversing camera, calls and messages come first, and CarPlay comes back after them.
-* **The iPhone's map on the driver display**, if your app asks for it. Experimental: it may stutter, freeze or stop CarPlay, and it has not run
-  in a car with this code yet. [How](docs/how-it-works.md#6-the-map-on-the-driver-display).
+* **The iPhone's map on the driver display**, if your app asks for it. Experimental: it may stutter, freeze or stop CarPlay. It has run
+  in one car. [How](docs/how-it-works.md#6-the-map-on-the-driver-display).
 * **A log** of what happened, which can be copied to a USB stick.
 
 [example/](example/) is a small, complete app made with it. [How it works](docs/how-it-works.md) says what was found out about the
@@ -128,7 +128,7 @@ To have it run before each push (about half a minute): `git config core.hooksPat
 * **Other head units.** Send the checksum that the log gives for your `DiPO.exe` ("this DiPO.exe is another one: ..."), and your IHU
   version. Please do not upload the car's files. [What has to be found](docs/how-it-works.md#another-dipoexe) for another version.
 * **Touches in the tile**, without the home screen moving along. [What was tried](docs/how-it-works.md#open-questions).
-* **More pictures a second.** The decoder kept up with all that came in our test, but only about 30 a second were drawn.
+* **More pictures a second.** Nearly all that come are drawn now, but the iPhone sent only about 31 to 35 a second in our car, though it is asked for 60.
 * **The full size after an update.** [Not understood yet](docs/how-it-works.md#open-questions).
 
 A log from a car is worth a lot in any issue. Look through it before you post it.
