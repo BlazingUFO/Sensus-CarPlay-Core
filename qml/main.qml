@@ -74,6 +74,8 @@ Item {
     property int transparency: 20                  // of the card with the next turn on that live map, in percent
     property int mapWidth: 0                        // the live map's picture in a size of its own, for a driver display theme that shows more; 0: 640x480
     property int mapHeight: 0
+    property int voiceSource: 0                     // 1: directions and the assistant on the car's own source for them, with its own volume
+    property int oldUnit30: 0                       // an IHU 3.0, which has none of that
     property int mapArea: 0                         // how much of the live map the driver display's theme leaves free: 0 as the car's own, 1 larger, 2 all of it
     property int picturesAhead: 4                   // how many pictures the phone sends over a cable before an answer; fewer is quicker to the touch
     property int pages: 0                          // 1: these pages although the phone's picture could be shown, from the small view's gear
@@ -406,6 +408,12 @@ Item {
                 Text { anchors { left: parent.left; leftMargin: 140; verticalCenter: parent.verticalCenter } text: "Advanced"; color: plane.ink; font.pixelSize: 38 }
             }
             Step { objectName: "picturesAhead"; width: parent.width; height: 100; name: "Frames ahead (cable)"; hint: "Fewer: quicker to the touch. More: smoother."; now: plane.picturesAhead; lo: 1; hi: 12; onPicked: plane.command(17, value) }
+            Card {
+                objectName: "voiceSource"; visible: plane.oldUnit30 === 0
+                width: parent.width; height: 132
+                Choice { width: parent.width; height: 88; name: "Voice on its own volume"; values: [0, 1]; texts: ["Off", "On"]; now: plane.voiceSource; onPicked: plane.command(22, value) }
+                Text { x: 24; y: 84; width: parent.width - 48; elide: Text.ElideRight; color: plane.soft; font.pixelSize: 21; text: "Directions and the assistant on the car's voice channel. Not tried in many cars." }
+            }
             Card {                                 // the live map: as the car has it, all of what the unit sends, or a picture of one's own size
                 objectName: "liveMap"
                 width: parent.width; height: plane.mapArea === 3 ? 176 : 88

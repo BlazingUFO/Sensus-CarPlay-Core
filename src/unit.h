@@ -66,6 +66,7 @@ typedef struct {
                                                           plane over an opening of that shape. 0: it keeps its shape on the plane, with black beside it */
   int live_edge_x, live_edge_top, live_edge_y;         /* -1: by live_area. Else what the theme covers at each side, above and below, in points of the plane of 640x480 */
   int touch_micros;                                    /* 1: touches timed in microseconds as up to 3.3.0, should a phone want that; 0: nanoseconds */
+  int guidance_source;                                 /* 1: directions and the assistant are played on the car's own source for them, which has its own volume (guide.c). Not on an IHU 3.0 */
   int map_theme;                                       /* an override of how the driver display's map is drawn. 0: follow the app's Theme (day and night as the car, like the big picture); 1 light; 2 dark. Was settings.txt onlyas the car, 1: light, 2: dark. A Pixel 10 does it; not seen in a car */
 } settings;
 extern settings g_set;
@@ -229,6 +230,17 @@ int plane_busy(void);                                  /* 1: it has not been giv
 int plane_draw(const cluster_picture *p, int turn);   /* turn: with strip.c's card over it. 0: it does not work */
 void plane_close(void);
 void plane_forget(void);
+/* ---- guide.c: the car's own source for spoken directions, with a volume of its own ---- */
+void guide_check(void);                                /* at the start: a run that ended while it was starting is not followed by another try */
+void guide_dare(void);                                 /* the setting is chosen anew */
+int guide_held(void);
+void guide_start(void);                                /* if the setting asks for it; once */
+void guide_end(void);
+int guide_ready(void);                                 /* 1: it can be asked for */
+int guide_ask(void);                                   /* 1: asked; guide_reply says 1 when it is ours, 2 when refused */
+int guide_reply(void);
+void guide_refused(void);                              /* not asked again for half a minute */
+void guide_give_back(void);
 void plane_fade(void);                                  /* a day<->night change: dip the live map through black, so it does not flash the driver */
 
 /* ---- wheel.c: the voice button on the steering wheel ---- */

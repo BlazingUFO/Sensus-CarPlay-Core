@@ -1045,6 +1045,13 @@ def story_1():
     advance(450)
     s = struct.unpack("<%dh" % ((len(Car.played[5]) - n0) // 2), Car.played[5][n0:]); low = min(abs(v) for v in s if v)
     check("the music is softer while directions are spoken (%d of 8000)" % low, low < 4000)
+    # the car's own source for directions, chosen where the car's library for it is not as it was read: speech is mixed as before
+    emit("command(int,int)", 22, 1); advance(800); n0 = len(Car.played[5])
+    for k in range(10): p.data(5, (20 + k) * 20000, struct.pack("<320h", *[3000] * 320))
+    advance(600); s = struct.unpack("<%dh" % ((len(Car.played[5]) - n0) // 2), Car.played[5][n0:])
+    check("voice on its own volume, where the car has no way for it: said so, kept, and the directions are in the mix as ever", "[guide] the car's own source for directions is not used" in the_log()
+          and "guidance_source = 1" in open(os.path.join(DATA, "settings.txt")).read() and props["voiceSource"] == 1 and max(s, default=0) > 1500, (max(s, default=0), the_log()[-600:]))
+    emit("command(int,int)", 22, 0); advance(1700)
     # fingers
     emit("finger(int,int,int,int)", 0, 1, 5000, 5000); emit("finger(int,int,int,int)", 0, 2, 0, 10000); emit("finger(int,int,int,int)", 2, 1, 4000, 5000); emit("finger(int,int,int,int)", 3, 0, 0, 0)
     emit("finger(int,int,int,int)", 1, 1, 4000, 5000); emit("finger(int,int,int,int)", 1, 2, 0, 9000); advance(200)

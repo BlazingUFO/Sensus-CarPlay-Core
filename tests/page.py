@@ -107,6 +107,7 @@ tap(*find("Advanced")); check("the advanced button opens the advanced screen", r
 _step = root.findChild(QObject, "picturesAhead")
 _c = _step.mapToScene(QPointF(_step.width() - 50, _step.height() / 2)); commands.clear(); tap(int(_c.x()), int(_c.y()))
 check("frames ahead + sends command 17, one more than the default", commands == [(17, 5)], commands)
+commands.clear(); tap(*find("On")); check("voice on its own volume: On sends command 22", commands == [(22, 1)], commands)
 _live = root.findChild(QObject, "liveMap"); low = lambda: _live.mapToScene(QPointF(0, _live.height())).y(); _keys = root.findChild(QObject, "sizeKeys")
 check("the live map as it comes: no field for a size", root.findChild(QObject, "mapSize").isVisible() is False)
 commands.clear(); tap(*find("Full")); tap(*find("Custom")); check("Full and Custom send command 18", commands == [(18, 2), (18, 3)], commands); root.setProperty("mapArea", 3)
