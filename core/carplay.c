@@ -576,25 +576,13 @@ static int open_ring(void)
   return 1;
 }
 
-/* The phone sends each unit with its length in front, 4 bytes, the highest first. The decoder wants start codes, which are as long. */
-void set_start_codes(u8 *p, u32 n)
-{
-  static const u8 code[4] = { 0, 0, 0, 1 };
-  u32 i, k;
-#define UNIT_BYTES (k = (u32)p[i] << 24 | p[i + 1] << 16 | p[i + 2] << 8 | p[i + 3])
-  for (i = 0; n - i > 4 && UNIT_BYTES && k <= n - i - 4; i += 4 + k) ;
-  if (i != n) return;                                  /* those are no lengths */
-  for (i = 0; i < n; i += 4 + k) { UNIT_BYTES; memcpy(p + i, code, 4); }
-}
-
 /* what is done for each picture or in each round is given its way by run() */
 #define IN_RUN static inline __attribute__((always_inline))
 IN_RUN void show_picture(const picture_way *way, u32 n, u32 now)
 {
   static int odd;
   h264_info i;
-  set_start_codes(picture, n);
-  h264_look(&i, picture, n);
+  h264_take(&i, picture, n);
   if (!i.starts || i.bad) { if (odd++ < 5) { char h[80]; LOGE("[ring] %u bytes that are no H.264: %s", n, hex_text(h, sizeof h, picture, n, 16)); } return; }
   count.pictures++; count.bytes += n; came = now;
   if (n > count.most) count.most = n;
