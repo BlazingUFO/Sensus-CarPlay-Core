@@ -52,6 +52,8 @@ ok("the distance changes: the last one stays until the new one is drawn, no blin
 ok("nor when lanes come beside it", ink(got[2][0], 194, 54, 300, 94) == ink(got[1][1], 194, 54, 300, 94))
 ok("another street: neither the old one nor its distance", ink(got[3][0], *ROAD) == 0 and ink(got[3][0], *DIST) == 0 and ink(got[3][1], *ROAD) > 60)
 code, said, got = run("beat", CARDS["swedish"], ("340 \u0645", CARDS["swedish"][1])); ok("a distance of long ago does not come back", ink(got[1][0], *DIST) == 0)
+code, said, got = run("beat", ("20 \u0645", street), ("", CARDS["hebrew"][1]), ("900 \u0645", CARDS["hebrew"][1]))
+ok("a turn that comes before its distance: not with that of the last turn", ink(got[2][0], *DIST) == 0 and ink(got[2][1], *DIST) > 60, ink(got[2][0], *DIST))
 one_, two_ = ("350 \u0645", street), ("90 \u05de\u05f3", CARDS["hebrew"][1]); ok("a street that changes while the last is still to be drawn", run("hurry", one_, two_)[2][1][1] == run("beat", two_)[2][0][1])
 code, said, got = run("beat", CARDS["arabic"], CARDS["swedish"], CARDS["hebrew"], CARDS["arabic"]); ok("one after the other", got[0][1] == got[3][1] and got[0][1] != got[2][1] and got[1][1] == now["swedish"][1])
 code, said, got = run("beat", ("350 \u0645", "\u0634\u0627\u0631\u0639 \u0627\u0644\u0645\u0644\u0643", "\u5357\u4eac\u4e1c\u8def")); ok("the street on the map and the song below it", ink(got[0][0], *SONG) == 0 and ink(got[0][1], *SONG) > 60 and ink(got[0][1], *ROAD) > 60, said)

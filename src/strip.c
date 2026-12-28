@@ -122,7 +122,7 @@ int strip_set(int sign, const u8 *picture, int angle, const char *distance, cons
   if (clear < 0 || clear > 100) clear = 0;
   if (!roundy) angle = 0;                                /* only a roundabout turns on the angle */
   if (!turn_waits && sign == was && clear == was_clear && picture == was_picture && angle == was_angle && str_eq(d, distance) && str_eq(r, road) && str_eq(l, lanes)) return there;
-  int same = there && sign == was && str_eq(r, road);  /* the same turn: how far it is may stay until the new distance is drawn, so that it does not blink */
+  int same = there && d[0] && sign == was && picture == was_picture && angle == was_angle && str_eq(r, road);  /* the same turn: how far it is may stay until the new distance is drawn, so that it does not blink */
   was = sign; was_clear = clear; was_picture = picture; was_angle = angle;
   fmt(l, sizeof l, "%s", lanes);
   fmt(d, sizeof d, "%s", distance); fmt(r, sizeof r, "%s", road);
