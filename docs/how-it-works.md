@@ -103,13 +103,14 @@ In the tile nothing is passed on, see the open questions.
 ### Shared memory
 
 Handing a picture over to OpenGL (`glTexSubImage2D`) is a copy on Qt's drawing thread: 15 to 19 ms of each picture in a car, beside the map. So
-`shared.c` takes four pieces of memory from the unit's `GraphicsLib.dll` and has `libEGL.dll` make images of them (`eglCreateImageKHR` with a native
-pixmap). The decoder's pictures are copied there once, and the graphics read them from there. A dot of such a texture is four bytes of the picture side
+`shared.c` takes four pieces of memory from the unit's `GraphicsLib.dll` and has the unit's EGL make images of them (`eglCreateImageKHR` with a native
+pixmap: width, height, format, address; the format is 2 for four bytes a dot, though `GraphicsLib.dll` says 0). The decoder's pictures are copied there once, and the graphics read them from there. A dot of such a texture is four bytes of the picture side
 by side, and a shader of its own takes them apart.
 
 Nobody has described this for the unit, so it has to prove itself. Test pictures are drawn unseen and every dot is compared. Then it is timed beside the
 other way, and stays only if it is faster (`data\share-good`, `share-bad`). If a start ends badly twice while it is new, it is not used again.
-Not tried in a car yet: the log's `[shared]` lines say how it went.
+With the format that `GraphicsLib.dll` says, a car found every dot wrong and went on in the other way. With 2 it has not been in
+a car yet: the log's `[shared]` lines say how it went.
 
 ## 6. The map on the driver display
 

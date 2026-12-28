@@ -201,16 +201,16 @@ class Share:
     def make():
         w, h, about = arg(0), arg(1), arg(2); assert (w, h) == (192, 1344), (w, h)
         i = next(i for i in range(4) if i not in Share.pieces); Share.pieces[i] = 1
-        w32(about, w, h, w, 0, 37, Share.AT + i * Share.STEP); return 0x7B000010 + i
+        at = Share.AT + i * Share.STEP; w32(about, w, h, 0, at, at, 0x41BF7384); return 0x7B000010 + i
     def image():
-        assert (arg(1), arg(2)) == (0, 0x30B0); at = u32(arg(3) + 20); Share.images[at + 1] = at; return at + 1
+        assert (arg(1), arg(2)) == (0, 0x30B0); w, h, kind, at = struct.unpack("<4I", uc.mem_read(arg(3), 16)); assert (w, h) == (192, 1344); Share.two_bytes = kind != 2; Share.images[at + 1] = at; return at + 1
     def written(at):                                     # not one that is on the screen or was until just now
         if (at - Share.AT) % Share.STEP == 0 and at in Share.seen[-2:]: Share.failed.append(at)
     def read(w, h):
         """what the program for shared pictures makes of the texture, dot by dot"""
         a = Share.textures[Share.last]; all_ = bytes(uc.mem_read(a, 768 * 1344)); m = lambda x, y: all_[y * 768 + x]
         swap = STORY == "shareknown"                     # these graphics have red and blue the other way round
-        def byte(x, y): i = x & 3; i = i if (Share.order == "rgba") == swap else (2, 1, 0, 3)[i]; return m((x & ~3) + i, y) if STORY != "shareother" else 9
+        def byte(x, y): i = x & 3; i = i if (Share.order == "rgba") == swap else (2, 1, 0, 3)[i]; return m((x & ~3) + i, y) if STORY != "shareother" and not Share.two_bytes else 9
         limit, out = (lambda v: max(0, min(255, round(v)))), bytearray()
         Y = [[byte(x, y) for x in range(w)] for y in range(h)]; C = [[byte(x, 896 + y) for x in range(w)] for y in range(h // 2)]
         def colour(x, y, k):
@@ -444,7 +444,7 @@ def on_call(_uc, at, _size, _):
     elif n in ("glGetString", "eglQueryString"):       # a long list, as real ones are
         t = b" ".join(b"GL_TEST_extension_%d" % i for i in range(60)) + b"\0"; r = alloc(len(t)); uc.mem_write(r, t)
     elif n == "eglGetCurrentDisplay": r = 1
-    elif n == "eglGetProcAddress": r = stub("found") if "Image" in cstr(arg(0)) else 0
+    elif n == "eglGetProcAddress": r = stub(cstr(arg(0))) if "Image" in cstr(arg(0)) else 0
     elif n == "glGetVertexAttribiv": w32(arg(2), 0)
     elif n in ("glCreateShader", "glCreateProgram"): r = 5
     elif n == "glGenTextures": drawn["textures"] = drawn.get("textures", 10) + 1; assert arg(0) == 1; w32(arg(1), drawn["textures"])
