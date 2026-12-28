@@ -32,7 +32,7 @@ static const places BUILDS[] = {
 const places *build = BUILDS;                          /* the right one from known() on */
 static unsigned drawn(void) { return screen_drawn; }
 /* video.c and screen.c: an IHU 3.2. It stands here for the compiler to see what is in it, see run() */
-static const picture_way video_way = { 0, 15, 3000, 0, 100, video_start, video_push, video_room, video_stop, video_closed, drawn, 0, 0, 0, 0, 0, 0, 0, 0 };
+static const picture_way video_way = { 0, 15, 3000, 0, 100, video_start, video_push, video_room, video_stop, video_closed, drawn, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
 static const picture_way *its_way = &video_way;        /* the one of the unit that runs */
 static const u32 unit_size[6] = { 748, 480, 134, 86, 8, 60 };
 static u32 our_size[6] = { FULL_W, FULL_H, 134, 153, 8, 60 };      /* 748 pixels are 134 mm. The last one becomes places.fps */
@@ -156,6 +156,7 @@ static int known(void)
   if (its->under && !may_under) { LOGE("[car] its picture lies under the window, and this app's page is not made for that. Nothing is changed"); return LINK_OTHER; }
   build = b; dipo_ui = b->ui; our_size[5] = b->fps; its_way = its;
   if (its->found) its->found();
+  if (its->fps) our_size[5] = its->fps();
   carplay_plane = its->under;
   return LINK_READY;
 }
@@ -276,7 +277,8 @@ static int phase;                                      /* see turn_to() */
  * settings only scale touches, so they have to be what the connected iPhone has. */
 static int size_in(const u32 *v, int n)                /* 1: ours, 0: the unit's, -1: neither */
 {
-  return !memcmp(v, our_size, 4u * (u32)n) ? 1 : !memcmp(v, unit_size, 4u * (u32)n) ? 0 : -1;
+  if (!memcmp(v, our_size, 4u * (u32)(n < 5 ? n : 5)) && (n < 6 || v[5] == our_size[5] || (its_way->fps && (v[5] == 30 || v[5] == 60)))) return 1;      /* another version, or this one before it changed its mind, may have asked for another number */
+  return !memcmp(v, unit_size, 4u * (u32)n) ? 0 : -1;
 }
 int set_settings(int ours)
 {
@@ -314,12 +316,12 @@ static int sizes(void)                                 /* does what the page has
     return -1;
   }
   if (wish) {
-    if (is.told && next != (wish > 0) && !set_told(wish > 0)) return -1;
+    if (is.told && (next != (wish > 0) || (wish > 0 && its_way->fps && word(is.told + 0x10) != our_size[5])) && !set_told(wish > 0)) return -1;
     if (is.told || is.session <= 1) new_size = 0;      /* or the first iPhone is just connecting: once more when it is noted down */
     next = wish > 0;
   }
   int to = alone ? next : carplay_w != FULL_W ? has : carplay_h == FULL_H ? 1 : carplay_h == (int)unit_size[1] ? 0 : has;
-  if (to != has && !set_settings(to)) return -1;
+  if ((to != has || (to && v[5] != our_size[5])) && !set_settings(to)) return -1;
   return to ? next ? 2 : 3 : next ? 1 : 0;
 }
 
@@ -1056,6 +1058,7 @@ static DWORD fingers(void *unused)
 
 void carplay_start(void) { lock_init(&placing); pieces_init(); map_remembered(); first_size(); thread_start("carplay", worker, 0, 128 * 1024, 249); thread_start("fingers", fingers, 0, 0, 249); }
 void carplay_resize(void) { new_size = 1; }
+void carplay_rate(void) { our_size[5] = its_way->fps(); if (!ending && (carplay_size == 1 || carplay_size == 2)) new_size = 1; }      /* only if the large size is wanted at all */
 void carplay_show(int on) { if (on && carplay_live < 0) carplay_live = LIVE_NO; wanted = on; }
 void carplay_on(int place) { full = place; place_under(); }
 void carplay_under(void) { may_under = 1; }

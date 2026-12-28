@@ -24,6 +24,7 @@ int has_mark(const wchar_t *name);                     /* a file of that name in
 void keep_mark(const wchar_t *name, int on);
 void map_mark(int rate);                               /* remembers it for the next start; 0: off */
 void map_asking(int on);                               /* the same while an iPhone is asked for a whole picture of the map */
+void carplay_rate(void);                               /* way->fps() gives another number now: for the iPhone's next connection */
 u32 carplay_keys(void);                                /* whole pictures of the middle screen so far */
 void map_trying(int on);                               /* a mark while an iPhone connects: does the unit go down with it? */
 
@@ -83,6 +84,7 @@ typedef struct {
   unsigned (*shown)(void);                             /* pictures that have been on the screen */
   /* only if `under`: */
   void (*found)(void);                                 /* the unit is known now. Before anything else */
+  u32 (*fps)(void);                                    /* how many pictures a second the iPhone is asked for; after a change: carplay_rate() */
   void (*round)(int looked);                           /* now and then; looked: at least five times in a second */
   void (*anew)(void);                                  /* CarPlay is asked for from the beginning, by the user or a new iPhone */
   void (*place)(int x, int y, int w, int h);           /* w 0: nowhere */
