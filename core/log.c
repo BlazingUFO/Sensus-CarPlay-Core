@@ -1,7 +1,8 @@
 /* log.c - the log. A line goes into memory and a thread takes it to the disk five times a second, so writing one costs no time
  * where it is written. Every run has a file of its own in data\out, and only the last ones are kept. Nothing private belongs into a line.
- * From SensusMirror. */
+ * From SensusMirror. If the app gives a name for it, the lines also go to the folder that all apps share (ihu/applog.h), where a log collector finds them. */
 #include "internal.h"
+#include "../ihu/applog.h"
 
 #define ROOM (512 * 1024u)
 #define FILE_MOST (6u * 1024 * 1024)                   /* then only what matters, and nothing after twice that */
@@ -52,11 +53,12 @@ static void to_disk(void)
     l = lost; lost = 0;
     lock_out(&lk);
     DWORD put;
-    if (l) { char t[80]; int k = fmt(t, sizeof t, "ERROR [log] %u lines lost here: too many at once\r\n", l); WriteFile(out, t, (DWORD)k, &put, 0); }
+    if (l) { char t[80]; int k = fmt(t, sizeof t, "ERROR [log] %u lines lost here: too many at once\r\n", l); WriteFile(out, t, (DWORD)k, &put, 0); applog_write(t, (unsigned)k); }
     if (!n) return;
     if (out != INVALID_HANDLE_VALUE) { WriteFile(out, piece, n, &put, 0); FlushFileBuffers(out); }
     written += n;
-    on_disk = got_at;
+    on_disk = got_at;                                  /* log_sync() does not wait for the other file */
+    applog_write(piece, n);                             /* does nothing if applog_start() was not called or failed */
   }
 }
 
@@ -76,6 +78,7 @@ static LONG on_crash(void **info)
   n += fmt(t + n, (int)sizeof t - n, "\r\n");
   WriteFile(out, t, (DWORD)n, &put, 0);
   FlushFileBuffers(out);
+  applog_write(t, (unsigned)n);
   return 0;                                            /* EXCEPTION_CONTINUE_SEARCH */
 }
 
@@ -178,6 +181,7 @@ static void log_start(void)
   if (handler) handler(1, on_crash);
   WORD t[8] = { 0 };
   GetLocalTime(t);
+  if (core->shared_logs) applog_start(L"\\HDD3", core->shared_logs, L"view");
   LOG("[log] run %d, %04d-%02d-%02d %02d:%02d:%02d by the unit's clock; the numbers in front are seconds since the unit started", last, t[0], t[1], t[3], t[4], t[5], t[6]);
 }
 void core_start(const core_app *app)
