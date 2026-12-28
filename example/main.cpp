@@ -37,6 +37,7 @@ extern "C" int ihu_main(void)
   wsprintfW(qdir, L"%sqml", dir);
   wsprintfW(path, L"%s\\main.qml", qdir);
 
+  carplay_rejoin(1);
   carplay_start();                                         /* before Qt, which takes up to ten seconds while the unit starts: the iPhone may connect meanwhile */
 
   /* Qt objects live for the whole process: allocated generously, never freed */

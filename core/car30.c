@@ -4,7 +4,7 @@
 
 enum { TERMS = 8 };                                    /* offset in what `screen` leads to: how the car has the screen now, see let_go() */
 enum { TAKEN = 1, GIVEN_UP };                          /* the first word there: what the car did last. GIVEN_UP: at the word "CarPlay", if the screen was its own or lent */
-enum { LIBRARY = 0xB810C, LIST = 0x1E8E8 };            /* DiPO.exe's pointer into DipoClient.dll, and how far behind that the list in told_first() is */
+enum { LIST = 0x1E8E8 };                               /* how far behind what LIBRARY_30 leads to the list in told_first() is */
 
 /* A 3.0's DipoClient.dll makes a new object for each connection and adds it to a list, but tells every iPhone what is in the first one. The client
  * only has the newest, and none while no iPhone is there. The list: 0x56, 1, ...; +0x1C: how many; +0x20 -> they. */
@@ -12,7 +12,7 @@ static u32 told_first(u32 client)
 {
   enum { KIND = 0x156, COUNT = 7, ITEMS = 8, WORDS };
   static int said_so;
-  u32 list, head[WORDS], code = word(LIBRARY);
+  u32 list, head[WORDS], code = word(LIBRARY_30);
   if (code && peek(code + LIST, &list, 4)) {
     if (!list) return 0;
     if (peek(list, head, sizeof head) && (head[0] & 0xFFFF) == KIND) return head[COUNT] ? word(head[ITEMS]) : 0;
@@ -39,28 +39,27 @@ static void menu_was_first(u32 ours, u32 menu)
 
 /* A 3.0 tells each new iPhone that the car has the screen and that it may never take it. Only when the car takes the screen back from the unit's
  * own CarPlay does it say "you may, if the user wants it". Until then the phone answers our question with "the car has the screen". So the car is
- * made to take the screen back once before we ask. */
+ * made to take the screen back once before we ask. DiPO.exe says "never" again for each session, and an iPhone that connects once more (rejoin30.c) begins several
+ * within some seconds. So it is looked at afterwards, and done again if need be. */
 static int let_go(void)                                /* 0: it failed, and the phone would refuse */
 {
-  enum { NEVER = 1000, ANSWER_MS = 500 };
+  enum { NEVER = 1000, ANSWER_MS = 500, TIMES = 6 };
   u32 t[5];                                            /* what the car did last, how urgent, and who may do when: take, borrow, end a loan */
   if (is.owner != OWNER_CAR) return 1;
-  if (!peek(is.screen + TERMS, t, sizeof t)) return 0;
-  LOG("[car] the car has the screen: %u, %u, taking %u, borrowing %u, ending %u", t[0], t[1], t[2], t[3], t[4]);
-  if (t[0] == TAKEN && t[2] != NEVER) return 1;        /* after a refusal it is not TAKEN */
-  if (!poke_word(is.screen + 0x1C, OWNER_PHONE)) return 0;
-  if (!car_takes()) {                                  /* all as it was, so that nothing happens when it is taken in late */
-    if (word(is.screen + 0x1C) == OWNER_PHONE) poke_word(is.screen + 0x1C, OWNER_CAR);
-    if (word(build->status) == SAID_CARPLAY) poke_word(build->status, said);
-    return 0;
+  for (int n = 0;; n++) {
+    if (!peek(is.screen + TERMS, t, sizeof t)) return 0;
+    LOG("[car] the car has the screen: %u, %u, taking %u, borrowing %u, ending %u", t[0], t[1], t[2], t[3], t[4]);
+    if (t[0] == TAKEN && t[2] != NEVER) return 1;      /* after a refusal it is not TAKEN */
+    if (n == TIMES) { LOG("[car] the phone still may not take it, after %d times: asked all the same", n); return 1; }
+    if (!poke_word(is.screen + 0x1C, OWNER_PHONE)) return 0;
+    if (!car_takes()) {                                /* all as it was, so that nothing happens when it is taken in late */
+      if (word(is.screen + 0x1C) == OWNER_PHONE) poke_word(is.screen + 0x1C, OWNER_CAR);
+      if (word(build->status) == SAID_CARPLAY) poke_word(build->status, said);
+      return 0;
+    }
+    Sleep(ANSWER_MS);                                  /* the phone's answer to that must not come after our question. Nothing in DiPO.exe is known that tells when it has come */
+    if (ending || word(build->status) != said) return 1;      /* allow() looks at that */
   }
-  Sleep(ANSWER_MS);                                    /* the phone's answer to that must not come after our question. Nothing in DiPO.exe is known that tells when it has come */
-  if (ending || word(build->status) != said) return 1; /* allow() looks at that */
-  if (!peek(is.screen + TERMS, t, sizeof t)) return 0;
-  LOG("[car] the phone may take it now: %u, %u, taking %u; owner %u", t[0], t[1], t[2], word(is.screen + 0x1C));
-  if (t[2] != NEVER) return 1;                         /* 500 in a car, six times of six */
-  LOGE("[car] it still may not: something came in between, the camera for one, and is not noted any more. Not asked again without a tap");
-  return 0;
 }
 
 /* DiPO.exe leaves the screen noted as lent if it had given it up before the camera came, as it does at the word "CarPlay". It notes who has the screen before it
@@ -91,4 +90,4 @@ static int taken(u32 in)
   return TAKE_DONE;
 }
 
-const car car_30 = { "IHU 3.0", &plane_way, 0, 0, 1, told_first, allow, taken, left_over, menu_was_first };
+const car car_30 = { "IHU 3.0", &plane_way, 0, 0, 1, told_first, allow, taken, left_over, menu_was_first, &rejoin_30 };

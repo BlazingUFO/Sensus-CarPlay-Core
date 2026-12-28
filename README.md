@@ -59,6 +59,7 @@ If you write your own window, this is what it has to do:
 ```c
 static const core_app app = { data_folder, L"MyApp-logs", L"MyApp" };
 core_start(&app);                                   /* the log, also in \HDD3\homebrew\logs\MyApp */
+carplay_rejoin(1);                                  /* an IHU 3.0: an iPhone that is connected already gets the full size without being unplugged */
 carplay_start();                                    /* before Qt: the iPhone may connect meanwhile */
 screen_start();                                     /* then screen_draw on QQuickWindow::afterRendering */
 video_came = redraw;                                /* on the decoder's thread: only pass a signal on */
@@ -78,7 +79,8 @@ Read `carplay_link`, `carplay_size` and `carplay_live` to tell the user how thin
 * **One app at a time.** Only the first app on this core that runs has CarPlay. The others get `LINK_RIVAL` until it has ended. Lysview is
   recognised too.
 * **One size for each connection.** The iPhone lays CarPlay out for the size it was told when it connected. So the tile shows the lower
-  part of the full view, and an iPhone that was connected before your app was opened stays at 748 × 480 until it is connected again.
+  part of the full view, and an iPhone that was connected before your app was opened stays at 748 × 480 until it is connected again. On an IHU 3.0
+  the core can do that without the cable, in about 10 seconds: `carplay_rejoin(1)`. [How](docs/how-it-works.md#connecting-once-more-without-unplugging).
 * **Nothing is changed for good.** Everything is in memory, and a restart of the head unit brings back the car's own size. If the head unit
   goes down within a minute of a start, the next start leaves the size alone.
 * **You are responsible** for what your app shows to somebody who is driving, and for the law where it is used.

@@ -7,6 +7,7 @@
  *   2. makes the menu's call "CarPlay is on the screen" while the app is on the screen, so that the phone sends its picture,
  *   3. reads along in the ring, gives the pictures to a decoder of our own (video.c), and keeps large ones from the unit's player, and
  *   4. tells DiPO.exe where the picture is, and which finger is meant for it.
+ * An iPhone that was connected before the app was opened was told the unit's size. If the app asks for it, it is made to connect once more: rejoin30.c.
  * Everything is in memory: when the unit restarts, it is as it was. No file or setting of the unit is changed.
  *
  * All places and names below were read out of the programs of an IHU 3.2, and of a 3.0. Before anything is written, the code of the running
@@ -37,6 +38,7 @@ static const u32 unit_size[6] = { 748, 480, 134, 86, 8, 60 };
 static u32 our_size[6] = { FULL_W, FULL_H, 134, 153, 8, 60 };      /* 748 pixels are 134 mm. The last one becomes places.fps */
 static HANDLE dipo;
 static u32 dipo_id;
+u32 dipo_number(void) { return dipo_id; }
 static HANDLE (*open_process)(DWORD, BOOL, DWORD);
 static BOOL (*read_memory)(HANDLE, const void *, void *, DWORD, DWORD *), (*write_memory)(HANDLE, void *, const void *, DWORD, DWORD *);
 
@@ -120,25 +122,32 @@ static int alone(void)
   return 1;
 }
 
+enum { PART = 1024 };
+static u32 part[PART];                                 /* of the code; for the two below */
+int checksum(u32 at, u32 bytes, u32 *sum)              /* FNV-1a over 32-bit words. 0: it cannot be read */
+{
+  *sum = 0x811C9DC5u;
+  for (u32 n; bytes; at += n, bytes -= n) {
+    n = bytes < sizeof part ? bytes : sizeof part;
+    if (!peek(at, part, n)) { LOGE("[car] DiPO.exe cannot be read at %x, error %u", at, GetLastError()); return 0; }
+    for (u32 i = 0; i < n / 4; i++) *sum = (*sum ^ part[i]) * 0x01000193u;
+  }
+  return 1;
+}
+
 /* Which build runs, by the checksum of its code. That does not say whether our places are right for it. But its code has the address of each of
  * them, as whole words, wherever it uses one (4 to 19 times each in 4971FD1F). So a build of which one is not there is left alone too. */
 static int known(void)
 {
-  static u32 part[1024];
-  u32 sum = 0x811C9DC5u, seen[PLACES] = { 0 };
+  u32 sum, seen[PLACES] = { 0 };
   const places *b = BUILDS, *end = BUILDS + sizeof BUILDS / sizeof *BUILDS;
-  for (int again = 0; again < 2; again++) {
-    for (u32 at = CODE; at < CODE + CODE_BYTES; at += sizeof part) {
-      if (!peek(at, part, sizeof part)) { LOGE("[car] DiPO.exe cannot be read at %x, error %u", at, GetLastError()); return LINK_CLOSED; }
-      for (int i = 0; i < 1024; i++) {
-        if (!again) sum = (sum ^ part[i]) * 0x01000193u;
-        else for (int k = 0; k < PLACES; k++) seen[k] += part[i] == (&b->status)[k];
-      }
-    }
-    if (again) break;
-    carplay_sum = sum;
-    while (b < end && b->sum != sum) b++;
-    if (b == end) { LOGE("[car] this DiPO.exe is another one: %x. Nothing is changed", sum); return LINK_OTHER; }
+  if (!checksum(CODE, CODE_BYTES, &sum)) return LINK_CLOSED;
+  carplay_sum = sum;
+  while (b < end && b->sum != sum) b++;
+  if (b == end) { LOGE("[car] this DiPO.exe is another one: %x. Nothing is changed", sum); return LINK_OTHER; }
+  for (u32 at = CODE; at < CODE + CODE_BYTES; at += sizeof part) {
+    if (!peek(at, part, sizeof part)) { LOGE("[car] DiPO.exe cannot be read at %x, error %u", at, GetLastError()); return LINK_CLOSED; }
+    for (int i = 0; i < PART; i++) for (int k = 0; k < PLACES; k++) seen[k] += part[i] == (&b->status)[k];
   }
   LOG("[car] this DiPO.exe is %x; its code has our places %u %u %u %u %u %u %u %u %u times", sum, seen[0], seen[1], seen[2], seen[3], seen[4], seen[5], seen[6], seen[7], seen[8]);
   for (int k = 0; k < PLACES; k++) if (!seen[k]) { LOGE("[car] it does not use %x. Nothing is changed", (&b->status)[k]); return LINK_OTHER; }
@@ -204,11 +213,12 @@ static int find_calls(void)
 static int locked(HANDLE it, u32 ms) { u32 r = WaitForSingleObject(it, ms); return r == 0 || r == 0x80; }
 
 static u32 our_word;                                   /* what say() said last */
+enum { NO_WORD = 99 };
 static int words_stay;                                 /* 1: a word can still be read in the queue once it is answered. Seen at our own */
 int menu_was_last(void) { return words_stay && !calls->data[0] && calls->data[1] != our_word; }
 /* 1: the menu has just said something that DiPO.exe has not come to yet: the word in the queue is neither ours nor the one that is noted. Only once
  * for each: a word that is still there at the next question has been taken in, or passed over. */
-static int unheard(u32 noted)
+int unheard(u32 noted)
 {
   static u32 passed = 99;
   if (!calls || calls->data[0]) return 0;
@@ -219,18 +229,21 @@ static int unheard(u32 noted)
   return 1;
 }
 
-/* function 0: what is on the screen now. The menu fills the queue without its lock, so one that has just changed is left alone. */
-/* before: what has to be done right before the word goes into the queue, so that DiPO.exe cannot come to the menu's word in between. If it gives anything but SAY_DONE, nothing is said */
-int say(u32 what, int (*before)(void))
+/* words: the function's number, and what it is given. The menu fills the queue without its lock, so one that has just changed is left alone. */
+/* before: what has to be done right before the words go into the queue, so that DiPO.exe cannot come to the menu's word in between. If it gives anything but SAY_DONE, nothing is called */
+int call(const u32 *words, int n, int (*before)(void), const char *what)
 {
-  if (!calls && !find_calls()) return 0;
+  if (!calls && !find_calls()) return SAY_FAILED;
   for (int i = 0; i < 100; i++) {
     u32 put = calls->put, state = calls->state;
     Sleep(5);
     if (state != FREE || calls->state != FREE || calls->put != put || !locked(calls_lock, 200)) continue;
     int ours = calls->state == FREE && calls->put == put, may = ours && before ? before() : SAY_DONE;
+    if (ours && may == SAY_DONE && words[0] && (calls->state != FREE || calls->put != put)) may = SAY_NOT;      /* the menu has filled it just now: a key can wait. Not our own word, as what take_notes() has noted belongs to it */
     if (ours && may == SAY_DONE) {
-      calls->got = 0; calls->data[0] = 0; calls->data[1] = our_word = what; calls->put = 8;
+      calls->got = 0; for (int k = 0; k < n; k++) calls->data[k] = words[k];
+      if (!words[0]) our_word = words[1];
+      calls->put = 4 * (u32)n;
       __sync_synchronize();
       calls->state = CALLED;
       SetEvent(calls_event); SetEvent(calls_wake);
@@ -241,18 +254,19 @@ int say(u32 what, int (*before)(void))
     u32 t = GetTickCount();
     while (calls->state < 3 && GetTickCount() - t < 2000) Sleep(1);
     state = calls->state;
-    if (state == DONE && what && calls->data[1] == what) words_stay = 1;
+    if (state == DONE && !words[0] && words[1] && calls->data[1] == words[1]) words_stay = 1;
     WaitForSingleObject(calls_lock, 1000);             /* it has the lock until it has cleared the event for the wait after its answer */
     calls->state = FREE;
     ReleaseMutex(calls_lock);
     SetEvent(calls_event);
-    if (state == DONE) LOG("[car] said that %u is on the screen, done after %u ms", what, GetTickCount() - t);
-    else LOGE("[car] said that %u is on the screen, but no answer: %u", what, state);
-    return state == DONE;
+    if (state == DONE) LOG("[car] %s (%u), done after %u ms", what, words[1], GetTickCount() - t);
+    else LOGE("[car] %s (%u), but no answer: %u", what, words[1], state);
+    return state == DONE ? SAY_DONE : SAY_FAILED;
   }
   LOGE("[car] its queue does not get free: %u", calls->state);
-  return 0;
+  return SAY_FAILED;
 }
+int say(u32 what, int (*before)(void)) { const u32 words[] = { 0, what }; return call(words, 2, before, "said what is on the screen"); }      /* function 0 */
 
 /* ---- what is going on in DiPO.exe ---- */
 struct car_state is;
@@ -264,7 +278,7 @@ static int size_in(const u32 *v, int n)                /* 1: ours, 0: the unit's
 {
   return !memcmp(v, our_size, 4u * (u32)n) ? 1 : !memcmp(v, unit_size, 4u * (u32)n) ? 0 : -1;
 }
-static int set_settings(int ours)
+int set_settings(int ours)
 {
   const u32 *to = ours ? our_size : unit_size;
   LOG("[car] picture size in the settings: %ux%u", to[0], to[1]);
@@ -281,10 +295,11 @@ static int set_told(int ours)
 
 static int told_ours(void) { u32 t[4]; return is.told && peek(is.told + 0x18, t, sizeof t) && size_in(t, 4) == 1; }
 
+static int between;                                    /* the iPhone's session has been ended by rejoin30.c, and the next one has not begun */
 static int sizes(void)                                 /* does what the page has asked for; gives carplay_size, or -1: out of reach */
 {
   u32 v[6], t[4];
-  int wish = new_size, alone = is.session <= 1 || !is.told;      /* no iPhone, or none has been told a size yet, though the first may be connecting */
+  int wish = new_size, alone = is.session <= 1 || !is.told || between;      /* no iPhone, or none has been told a size yet, though the first may be connecting */
   if (!is.settings || !peek(is.settings, v, sizeof v)) return 0;
   if (build->kind->told_late && is.told && peek(is.told + 0x18, t, sizeof t) && size_in(t, 4) < 0) {      /* nothing has been written there yet: it may be anything */
     static u32 unknown;
@@ -336,13 +351,13 @@ static void who_has(void)                              /* what the menu said las
   if (build->kind->left_over && phase != OURS) build->kind->left_over();      /* the screen is not left over from a loan while it is ours: that is the camera, whose word comes in a moment */
 }
 
-static int look(void)                                  /* 0: DiPO.exe is not there any more */
+int look(void)                                         /* 0: DiPO.exe is not there any more */
 {
   static u32 told[4] = { 99, 99, 99, 99 };
   u32 client;
   u8 stream = 0;
   if (!peek(build->client, &client, 4)) return 0;
-  is.settings = client ? word(client + build->settings) : 0; is.told = build->kind->told(client);
+  is.client = client; is.settings = client ? word(client + build->settings) : 0; is.told = build->kind->told(client);
   if (is.settings) is.settings += 0x60;
   is.screen = word(build->screen); is.input = word(build->input);
   is.session = word(build->session); who_has();
@@ -363,6 +378,9 @@ static int look(void)                                  /* 0: DiPO.exe is not the
   carplay_link = refused ? LINK_CLOSED : phone ? LINK_PHONE : LINK_READY;
   return 1;
 }
+
+int wanted_full(void) { return !ending && wanted && full == PLACE_FULL; }
+void between_sessions(void) { between = 1; if (ending) new_size = -1; look(); between = 0; }
 
 /* ---- the picture's place, for touches ---- */
 static u32 area_was[4];
@@ -475,7 +493,7 @@ static int taken_32(u32 in)
   }
   return in == SAID_CARPLAY ? TAKE_DONE : TAKE_FAILED;
 }
-static const car car_32 = { "IHU 3.2", &video_way, 1, 1, 0, told_32, 0, taken_32, 0, 0 };
+static const car car_32 = { "IHU 3.2", &video_way, 1, 1, 0, told_32, 0, taken_32, 0, 0, 0 };
 
 static void give_back(void)
 {
@@ -783,6 +801,7 @@ static __attribute__((noinline)) void put_back(void)   /* the app ends: the unit
 {
   int size = carplay_size, late = build->kind->told_late;
   if ((!size && !late) || !look()) return;
+  if (build->kind->again) build->kind->again->closing();
   if (late ? told_ours() : is.told != 0) set_told(0);  /* the next one is told so even if none is there now */
   if (size && is.settings) set_settings(0);
   log_sync();
@@ -803,6 +822,7 @@ static int find(u32 now)
   if (!dipo) dipo = open_process(0x1F0FFF, 0, dipo_id);
   LOG("[car] DiPO.exe is process %x, handle %x, error %u", dipo_id, (u32)dipo, dipo ? 0 : GetLastError());
   carplay_link = dipo ? known() : LINK_CLOSED;
+  if (carplay_link > 0 && build->kind->again) { our_word = NO_WORD; build->kind->again->found(); }      /* 0 would be the camera, which can come before we have said anything */
   return carplay_link > 0;
 }
 
@@ -815,12 +835,13 @@ IN_RUN int run(const picture_way *way, u32 looked)
 {
   u32 listed = 0, changed = 0, since = 0, tries = 0, decoded = 0, decoded_at = 0, given = 0, reported = 0;
   static u32 asked_at;                                 /* static: rarely needed, and the loop is short of registers */
+  const rejoin_way *again = way->under ? build->kind->again : 0;
   for (;; Sleep(4)) {
     u32 now = GetTickCount();
     if (trying) settle(now);
     if (ending) return 1;
     if (now - listed > 2000) { listed = now; programs(); }
-    int go = full && wanted && (full == PLACE_FULL || !way->under);
+    int go = full && wanted && (full == PLACE_FULL || !way->under), once_more = 0;
     if (phase && way->under) { way->round(0); place_under(); }
     int news = phase >= OURS && menu_news(now);
     if (news || now - looked >= (phase ? 40u : 250u)) {
@@ -833,6 +854,7 @@ IN_RUN int run(const picture_way *way, u32 looked)
         if (phase >= WAITING) { turn_to(WAITING); end_live(LIVE_NO); }      /* there is nobody to give it back to */
         return 0;
       }
+      if (again) once_more = again->due() == DUE_NOW;             /* the connected iPhone has the small size, and can connect once more */
     }
     map_beat(now, (int)is.session);
     static int opened;
@@ -855,6 +877,8 @@ IN_RUN int run(const picture_way *way, u32 looked)
         LOG("[car] connected for %u ms; the iPhone's first word has come: %d", t, word_came());
       }
       connecting = connected = 0;
+      int due = again ? again->due() : DUE_NOT;
+      if (due) { carplay_live = due == DUE_NOW ? again->go() : LIVE_NOT_BACK; looked = 0; continue; }
       LOG("[car] CarPlay is to be shown; size %d", carplay_size);
       tries = 0; changed = now - 1000;
       video_failed = 0;                                /* a failure of the last try does not end this one */
@@ -870,6 +894,7 @@ IN_RUN int run(const picture_way *way, u32 looked)
     if (waits && carplay_live > 0) { LOG("[car] not in full view any more: the end of the loan is waited for"); carplay_live = LIVE_NO; }
     if (way->under && go && carplay_live == LIVE_NO) carplay_live = LIVE_ASKED;
     if (!waits && (!go || carplay_link != LINK_PHONE)) { LOG("[car] %s", !wanted ? "stopped" : !full ? "not on the screen any more" : "the iPhone is gone"); end_live(LIVE_NO); continue; }
+    if (once_more) { LOG("[car] the iPhone's picture is small, and it may connect once more now"); end_live(LIVE_ASKED); continue; }      /* it had to wait: a call, the camera */
 
     if (phase == OURS && is.status != said) {          /* the menu shows something else: a call, the camera, a message. It has taken the screen back itself */
       LOG("[car] the menu now says %u, it said %u", is.status, said);
@@ -910,6 +935,11 @@ IN_RUN int run(const picture_way *way, u32 looked)
       LOGD("[ring] %u pictures, %u kB, the largest %u; decoded %u, drawn %u; used %u, %u kept from the unit's player; %u MB free", count.pictures, count.bytes >> 10, count.most, video_pictures, way->shown(), ring->used, gate.hidden, free_memory());
     }
     if (video_failed) { wanted = 0; end_live(LIVE_NO_DECODER); continue; }
+    if (again && looked == now && decoded_at == since) {
+      int said_no = again->answer(now - since, carplay_w || way->opening());
+      if (said_no == ANSWER_NO) { turn_to(WAITING); tries = 0; changed = now; continue; }
+      if (said_no == ANSWER_NEVER) { wanted = 0; end_live(LIVE_NOT_BACK); continue; }
+    }
     if (is.owner == OWNER_CAR && decoded_at != since && now - since > 1500) { LOG("[car] the phone has given the screen back"); wanted = 0; end_live(LIVE_NO); continue; }
     /* it begins anew where a key picture is needed: the phone sends one only at the start */
     const char *why = lost ? "a piece is missing" : decoded_at != since && !is.stream && is.owner == OWNER_PHONE ? "the stream has ended, though nobody else wants the screen" : decoded_at == since && now - since > 12000 ? "no picture came"
@@ -1033,7 +1063,7 @@ void carplay_end(void)
   display_show(0);                                     /* the driver display is the car's again */
   ending = 1;
   place_under();                                       /* the picture goes at once */
-  for (int i = 0; i < its_way->end_rounds && (ending != 2 || display_state > 0); i++) Sleep(20);
+  for (int i = 0; i < its_way->end_rounds && (ending != 2 || display_state > 0); i = rejoining ? 0 : i + 1) Sleep(20);      /* without the last step of that the iPhone would have no session */
   screen_end();
   its_way->closed(); map_closed();                     /* not before the car's decoder is free again, and its display as it was */
 }

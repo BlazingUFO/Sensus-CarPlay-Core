@@ -20,7 +20,8 @@ from concurrent.futures import ThreadPoolExecutor
 STORIES = ["show", "small", "menu", "jam", "silent", "nothing", "gone", "stale", "other", "closed", "refused", "back", "busy", "leave", "own", "faster", "clock", "swipes", "broken", "early", "again", "tile", "smalltile", "rival", "connecting", "wrongplaces", "show_new", "menu_new", "leave_new", "tile_new", "other_new", "connecting_new", "wrongplaces_new",
            "map", "mapchip", "mapkeys", "mapslow", "mapother", "map_new", "mapdown", "maptries", "mapback", "mapwrong", "mapdeaf", "maptaken", "share", "shareknown", "shareother", "sharedown", "sharetwice", "early4", "direct", "directother", "directfew", "directstart", "sorting", "reverse", "reverse_call", "reverse_dark", "reverse_short", "reverse_end", "reverse_new", "lateword", "replug", "sametime", "lateend", "twice", "twice_word", "queuelock"]
 STORIES += [s + "_30" for s in ("plane", "small", "menu", "jam", "playerless", "lateend", "silent", "nothing", "gone", "stale", "other", "wrongplaces", "closed", "refused", "back", "busy", "leave", "own", "faster", "clock", "swipes", "broken", "early", "again",
-                                "rival", "connecting", "nextphone", "away", "strange", "handed", "nolist", "toolate", "slow", "race", "race2", "covered", "coveredlong", "camerastream", "camerarace", "cameratwice", "camerafirst", "reverse", "reverse_call", "reverse_short", "reverse_end", "reverse_late", "reverse_twice", "reverse_left", "reverse_cross", "reverse_pending", "owner2", "reverse_gap", "reverse_jam", "reverse_popup", "camerahomesees", "camerahome", "camerahomeback", "camerahomecall", "camerahomeend", "camerahomeother", "camerahomeunplug", "notjoined", "nokey", "opening", "twice", "notmade", "queuelock")] + ["race", "race2"]
+                                "rival", "connecting", "nextphone", "away", "strange", "handed", "nolist", "toolate", "slow", "race", "race2", "covered", "coveredlong", "camerastream", "camerarace", "cameratwice", "camerafirst", "reverse", "reverse_call", "reverse_short", "reverse_end", "reverse_late", "reverse_twice", "reverse_left", "reverse_cross", "reverse_pending", "owner2", "reverse_gap", "reverse_jam", "reverse_popup", "camerahomesees", "camerahome", "camerahomeback", "camerahomecall", "camerahomeend", "camerahomeother", "camerahomeunplug", "saysno", "notjoined", "nokey", "opening", "twice", "notmade", "queuelock",
+                                "rejoin", "rejoinpause", "rejoinsilent", "rejoinmutekept", "rejoinagain", "rejoinagain2", "rejoinagain3", "rejoinagain4", "rejoinagain5", "rejoinagain6", "rejoinagain7", "rejoincall", "rejoinlost", "rejoinself", "rejoinpulled", "rejoinend", "rejoinyank", "rejoinlate", "rejoinjam", "rejointired", "rejoinmark", "rejoinmend", "rejoinmend2", "stillfull", "notfull", "beginjam", "beginlost", "crossed", "rejoincamera", "rejoinpending", "rejoincovered", "rejoinring", "rejoinonce", "rejoinoff", "rejoinother", "otherphone", "rejoinendjam")] + ["race", "race2"]
 if len(sys.argv) < 2 or sys.argv[1] not in STORIES + ["speed"]:              # speed: for test_speed.py
     with ThreadPoolExecutor(min(len(STORIES), os.cpu_count() or 1)) as pool:       # each story is a program of its own
         done = list(pool.map(lambda s: subprocess.run([sys.executable, __file__, s] + sys.argv[1:], text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT), STORIES))
@@ -327,7 +328,11 @@ def on_call(_uc, at, _size, _):
             r = handle(open(p, "rb" if not w else "r+b" if how == 3 or how == 4 and os.path.exists(p) else "w+b"))
         except OSError: r, last_error = 0xFFFFFFFF, 2
     elif n == "ReadFile": d = files[arg(0)].read(arg(2)); uc.mem_write(arg(1), d); w32(arg(3), len(d)); r = 1
-    elif n == "WriteFile": files[arg(0)].write(bytes(uc.mem_read(arg(1), arg(2)))); w32(arg(3), arg(2)); r = 1
+    elif n == "WriteFile":
+        text = bytes(uc.mem_read(arg(1), arg(2))); files[arg(0)].write(text); w32(arg(3), arg(2)); r = 1
+        if STORY == "rejoinpending" and b"session is to end" in text and not Car.pended:      # the menu says "camera", and DiPO.exe has not come to it yet. It never does if the app's call takes its place
+            Car.pended = True; w32(Car.QUEUE + 20, 0, 0); soon_done.append((now + 60, lambda: Car.said(0) if (u32(Car.QUEUE + 20), u32(Car.QUEUE + 24)) == (0, 0) else Car.wiped.append(now)))
+        if STORY == "rejoinyank" and b"next session is to begin" in text and Car.get(Car.SESSION) == 2: Car.unplug()
     elif n == "SetFilePointer": files[arg(0)].seek(s32(arg(1)), arg(3)); r = files[arg(0)].tell()
     elif n == "GetFileSize":
         f = files[arg(0)]
@@ -341,6 +346,7 @@ def on_call(_uc, at, _size, _):
         p = changes(wstr(arg(0)))
         try: os.remove(p) if n[0] == "D" else os.mkdir(p) if n[0] == "C" else os.rename(p, changes(wstr(arg(1)))); r = 1
         except OSError: pass
+        if STORY == "rejoinendjam" and p.endswith("rejoin-try"): return pause("DeleteFileW", now + 60, None, lambda: 1)      # the worker does not get the processor for a while
     elif n == "GetFileAttributesW": p = real(wstr(arg(0))); r = 0xFFFFFFFF if not os.path.exists(p) else 0x10 if os.path.isdir(p) else 0x80
     elif n == "FindFirstFileW":
         d, _, pat = wstr(arg(0)).rpartition("\\")
@@ -387,11 +393,15 @@ def on_call(_uc, at, _size, _):
             assert Dim.may_write(a, size), "it writes to %x, %d bytes" % (a, size)
             uc.mem_write(a, bytes(uc.mem_read(arg(2), size))); w32(arg(4), size); uc.reg_write(R[0], 1); return
         assert not OLD or a != Car.INPUT + 0x40, "nobody has read what that place is on a 3.0"
-        assert a >= Car.CLIENT or (a, size) in ((Car.STATUS, 4), (Car.ASK_KIND, 4), (Car.ASK, 1), (Car.ASK_NOT, 1)), "it writes to %x, %d bytes" % (a, size)
+        assert a >= Car.CLIENT or (a, size) in ((Car.STATUS, 4), (Car.ASK_KIND, 4), (Car.ASK, 1), (Car.ASK_NOT, 1)) or OLD and (a, size) in ((Car.KEY, 4), (Car.SESSION, 4)), "it writes to %x, %d bytes" % (a, size)
+        assert not any(at <= a < at + 0x400 for at in (Car.STOP, Car.START)), "it writes into the library's code: %x" % a
         if Car.crossing and a == Car.INPUT + 0x38 and Car.get(Car.STATUS) == 1: Car.crossing = 0; w32(Car.QUEUE + 20, 0, 2); Car.said(2)      # the menu says "media" right after the app has looked
         if a == Car.STATUS and Car.between and u32(arg(2)) != 3: Car.between.pop()()
         if Car.lives and STORY != "refused": Car.mem[a:a + size] = uc.mem_read(arg(2), size); Car.written.append((a, size)); w32(arg(4), size); r = 1
         if Car.camera_at and Car.camera_at == {(Car.STATUS, 3): "poked", (Car.ASK, 1): "asked"}.get((a, Car.mem[a])): Car.camera_at = None; Car.event(lambda: Car.said(0))
+        if Car.crossed and a == Car.KEY and Car.get(a) != Car.BUTTON:       # the menu says something right now: it does not ask for the lock
+            Car.crossed = False; w32(Car.QUEUE + 20, 0, Car.get(Car.STATUS)); w32(Car.QUEUE + 8, 8, 0, 1); Car.woken = Car.signalled = True
+            soon_done.append((now + 40, lambda: (w32(Car.QUEUE + 16, 0), setattr(Car, "signalled", True), setattr(Car, "woken", True))))      # it has its answer
     elif n == "?NotifyTouchEvent@IPI_DiPO@@SA?AW4IPI_RESULT@@EPAKK@Z":
         assert Car.interface, "IPILib without its object: the program would end here"
         Car.name_finger(arg(0), u32(arg(1)), arg(2))
@@ -515,11 +525,17 @@ class Car:
     SUM, PLACES = (0xD9E75D0D, [0xBBA60, 0xC9150, 0xC9154, 0xC915C, 0xC916C, 0xC9170, 0xC917D, 0xC9180, 0xC91B1]) if OLD else (0x0F5D5C05, [0xC2ACC, 0xD037C, 0xD0380, 0xD0388, 0xD0398, 0xD039C, 0xD03A9, 0xD03AC, 0xD03DD]) if NEW else (0x4971FD1F, [0xC2ADC, 0xD038C, 0xD0390, 0xD0398, 0xD03A8, 0xD03AC, 0xD03B9, 0xD03BC, 0xD03ED])
     STATUS, AT_CLIENT, SESSION, ASK_KIND, AT_SCREEN, AT_INPUT, ASK, ASK_NOT, STREAM = PLACES
     AT_TOLD, AT_SETTINGS, OTHER, RATE = (0x24, 0x34, 4, 30) if OLD else (0x2C, 0x3C, 6, 60)       # OTHER: "something else is on the screen", as the menu says it
-    crossing, pending, wiped = 0, False, []
     camera_at = None                                                # when the menu says that the camera is on: see camerafirst()
     never, relaxed, IN_LIBRARY, LIBRARY, LISTED_TOLD = False, 0, 0xB810C, 0x220000, 0x206000       # a 3.0: the phone may not take the screen; how often the car has allowed it, unasked by the menu; where its library lists what its iPhones were told
     LOW, HIGH, ID, RING = 0x10000, 0x300000, 0x102, 0x70800
     CLIENT, SCREEN, INPUT, THREAD, LIST, TOLD = 0x200000, 0x201000, 0x202000, 0x203000, 0x204000, 0x205000
+    # a 3.0's DipoClient.dll, for rejoin(): where it is loaded, its stop and start, whose session runs. Only the stories of rejoin() have its code
+    DLL = LIBRARY - 0x3B644
+    KEY, BUTTON, STOP, START, BUSY, CALLS = 0xB8120, DLL + 0x3B480, DLL + 0x3E950, DLL + 0x40254, DLL + 0x5A0D4, 0x207000
+    keys, lib, returns, by_itself, stop_ms, notes, at_start, deaf_to_start, crossed = [], [], True, False, 400, [], [], 0, False
+    # seen in a car: a phone that had less than needs_ms between two sessions takes part in everything, and never sends a picture. once_more: see begins_again()
+    needs_ms, ended, pauses, once_more = 3000, 0, [], []
+    pended, wiped, crossing, pending = False, [], 0, False
     UNIT, OURS = (748, 480, 134, 86, 8, 60), (748, 856, 134, 153, 8, RATE)
     mem, lives, written, says, asked_menu, asked_phone, fingers, sent, lost = bytearray(HIGH), True, [], [], [], [], [], [], 0
     whole = False                                                            # a whole picture is sent next
@@ -538,16 +554,77 @@ class Car:
         for i in range(0x1A000 // 4 - 1): total = (total ^ c.get(0x1E000 + 4 * i)) * 0x01000193 & 0xFFFFFFFF
         c.put(0x38000 - 4, total ^ (c.SUM * pow(0x01000193, -1, 1 << 32) & 0xFFFFFFFF) if STORY != "other" else 1)
         c.put(Car.STATUS, c.OTHER); c.put(Car.AT_CLIENT, c.CLIENT); c.put(Car.SESSION, 1); c.put(Car.AT_SCREEN, c.SCREEN, c.INPUT); c.mem[Car.ASK_NOT] = 1
-        if OLD: c.put(c.IN_LIBRARY, c.LIBRARY); c.put(c.LIBRARY + 0x1E8E8, 0)
+        if OLD: c.put(c.IN_LIBRARY, c.LIBRARY); c.put(c.LIBRARY + 0x1E8E8, 0); c.put(c.KEY, c.BUTTON); c.put(0xC9280, c.CALLS); c.put(c.CALLS, c.CALLS + 0x100); c.put(c.CALLS + 0x220, 0x1000, 0x1000)
         c.put(c.CLIENT + c.AT_TOLD, 0); c.put(c.CLIENT + c.AT_SETTINGS, c.CLIENT + 0x100); c.put(c.CLIENT + 0x160, *c.UNIT); c.put(c.INPUT + 0xC, 10, 424, 748, 480)
         c.locked, c.waits, c.todo = False, False, []; c.hum()
         w32(c.LISTED + 0x80, 9)
         for i in range(9): wput(c.LISTED + 0x88 + 128 * i, "DIPO" if i == 7 else "PROGRAM%d" % i); wput(c.LISTED + 0x1488 + 128 * i, "EVHANDLER_EVNAME_%d" % i); w32(c.LISTED + 0x2888 + 4 * i, c.ID if i == 7 else 0x200 + i)
         w32(c.QUEUE, 0x10410, 0x10400, 12, 12, 0)                   # as the last call left it
+        if OLD: w32(c.QUEUE + 20, 0, c.OTHER)                       # what was said last is what is noted
         w32(c.DATA, 0x11435612, 0x70700, 0x70700, 0, 2)             # so that the first pictures go over its end
+
+    def has_code():
+        """its stop and start are zeros here, and a last word that makes the sum right"""
+        for at, n, target in ((Car.STOP, 0x32C, 0xE0D2F859), (Car.START, 0x2EC, 0x72482408)):
+            total = 0x811C9DC5
+            for i in range(n // 4 - 1): total = total * 0x01000193 & 0xFFFFFFFF
+            Car.put(at + n - 4, total ^ (target * pow(0x01000193, -1, 1 << 32) & 0xFFFFFFFF))
+
+    def session(state, busy): Car.put(Car.CLIENT + 0x5C, state); Car.put(Car.BUSY, busy)
+
+    def lib_stop():
+        """_Stop of DipoClient.dll: at once in state 3; when the phone has let go, DiPO.exe is told (4: disconnectSession), then the session's thread ends"""
+        c = Car
+        if c.get(c.CLIENT + 0x5C) == 3 or not c.get(c.BUSY): return
+        c.put(c.CLIENT + 0x5C, 3)
+
+        def told_4():
+            if c.get(c.SESSION) != 1: c.put(c.SESSION, 2)
+            c.put(c.SCREEN + 0x1C, 0); c.stop()
+
+        def thread_ends():
+            c.session(0, 0); c.ended = now
+            if c.by_itself: c.lib_start()
+        soon_done.append((now + c.stop_ms, told_4)); soon_done.append((now + c.stop_ms + 60, thread_ends))
+
+    def lib_start():
+        """_Start: only if none runs. The phone finds the car again, and DiPO.exe accepts it only in state 2 (completeCarPlayAuth)"""
+        c = Car
+        assert c.get(c.CLIENT + 0x5C) != 3, "a start in a stop: DiPO.exe's thread waits for up to ten seconds"
+        if c.get(c.CLIENT + 0x5C) or c.get(c.BUSY): return
+        c.pauses.append(now - c.ended); c.phone_sends = c.by_itself or c.pauses[-1] >= c.needs_ms
+        c.at_start.append(c.get(c.TOLD + 0x1C)); c.put(c.CLIENT + 0x5C, 1); soon_done.append((now + 80, lambda: c.session(2, c.CLIENT)))
+
+        def accepted():
+            c.notes.append(c.get(c.SESSION))
+            if c.returns and c.get(c.SESSION) == 2: c.tell(); c.put(c.SESSION, 3); soon_done.append((now + 900, lambda: c.phone() and c.put(c.SESSION, 4))); soon_done.append((now + 900 + c.word_after, c.first_word)); drops()
+        def drops():
+            if not c.once_more: return
+            after, away = c.once_more.pop(0)
+            def drop():
+                if not c.phone(): return
+                if not away: c.tell(); drops(); return                                                               # only told anew, "never" among it: seen between two words of the app
+                c.put(c.SESSION, 2); c.put(c.SCREEN + 0x1C, 0); c.stop(); soon_done.append((now + away, again))
+            def again(): c.tell(); c.put(c.SESSION, 4); soon_done.append((now + c.word_after, c.first_word)); drops()
+            soon_done.append((now + after, drop))
+        def too_late(): c.returns or c.put(c.SESSION, 5)                                                     # _ConnectTimerProc: the iPhone has ten seconds
+        soon_done.append((now + 1500, accepted)); soon_done.append((now + 10000, too_late))
+
+    def key(kind, press):
+        """notifyKeyEvent: taken only while an iPhone is there, and handed to the library through the pointer"""
+        c = Car
+        if not c.phone(): return
+        to = c.get(c.KEY); c.keys.append((kind, press, to))
+        assert to in (c.BUTTON, c.STOP, c.START), "DiPO.exe jumps to %x" % to
+        if to == c.START and c.deaf_to_start: c.deaf_to_start -= 1; return                                   # it came to the key too late: the pointer leads to the keys again
+        if to != c.BUTTON: c.lib.append("stop" if to == c.STOP else "start"); (c.lib_stop if to == c.STOP else c.lib_start)()
 
     def connect():
         """the first iPhone is told what the settings say; that is noted down (_SetupAirPlay), and all that follow are told what is noted"""
+        c = Car
+        c.tell(); c.session(2, c.CLIENT); c.put(Car.SESSION, 2)
+        soon_done.append((now + 300, lambda: c.put(Car.SESSION, 4))); soon_done.append((now + 300 + c.word_after, c.first_word))
+    def tell():
         c = Car
         n = OLD and c.get(c.LIBRARY + 0x1E8E8) and c.get(c.LISTED_TOLD + 0x1C)      # a 3.0 adds one for each connection, and uses the first
         if OLD or not c.get(c.CLIENT + c.AT_TOLD):
@@ -555,8 +632,7 @@ class Car:
             w, h, wm, hm, _, rate = struct.unpack_from("<6I", c.mem, c.CLIENT + 0x160); c.put(to + 0xC, 8, rate, 0, w, h, wm, hm); c.put(c.CLIENT + c.AT_TOLD, to)
             if OLD: c.put(c.LIBRARY + 0x1E8E8, c.LISTED_TOLD); c.put(c.LISTED_TOLD, 0x156); c.put(c.LISTED_TOLD + 0x1C, n + 1, c.LISTED_TOLD + 0x100); c.put(c.LISTED_TOLD + 0x100 + 4 * n, to)
         if OLD: c.never = True; c.put(c.SCREEN + 8, 1, 500, 1000, 500, 0)      # getInitialModeParam: the car has the screen, and the phone may never take it
-        c.size = struct.unpack_from("<2I", c.mem, c.TOLD + 0x18); c.put(Car.SESSION, 2)
-        soon_done.append((now + 300, lambda: c.put(Car.SESSION, 4))); soon_done.append((now + 300 + c.word_after, c.first_word))
+        c.size = struct.unpack_from("<2I", c.mem, c.TOLD + 0x18)
     word_after = 60
 
     def first_word():
@@ -565,7 +641,7 @@ class Car:
         if not c.phone(): return
         c.put(c.INPUT + 0x40, 1)
         if c.get(c.SCREEN + 0x1C) in (3, 4): c.put(c.SCREEN + 0x1C, 0)
-    def unplug(): OLD and Car.put(Car.CLIENT + Car.AT_TOLD, 0); Car.put(Car.SESSION, 1); Car.put(Car.SCREEN + 0x1C, 0); Car.stop()
+    def unplug(): Car.session(0, 0); OLD and Car.put(Car.CLIENT + Car.AT_TOLD, 0); Car.put(Car.SESSION, 1); Car.put(Car.SCREEN + 0x1C, 0); Car.stop()
     def phone(): return Car.get(Car.SESSION) in (3, 4)
     def knows(): return Car.get(Car.STATUS) == 0 or Car.get(Car.STATUS) == 3 and Car.get(Car.SCREEN + 0x1C) == 1      # a 3.0's DiPO.exe, of the camera: its word, or the app's note while the screen is lent
 
@@ -579,6 +655,10 @@ class Car:
             c.signalled = c.waits = False; c.woken = True
         if not c.woken: return
         if u32(q + 16):
+            if OLD and u32(q + 16) == 1 and (u32(q + 8), u32(q + 12), u32(q + 20)) == (12, 0, 2):
+                kind, let_go = u32(q + 24), u32(q + 28)
+                assert (kind, let_go) == (2, 2), "a key that means something to the phone: %s" % ((kind, let_go),)
+                c.todo.append(lambda: c.key(kind, let_go)); w32(q + 8, 0, 0); w32(q + 16, 4); c.locked = True; soon_done.append((now + 2, c.answered)); return
             assert u32(q + 16) == 1 and (u32(q + 8), u32(q + 12), u32(q + 20)) == (8, 0, 0), "another function: %s" % [u32(q + 4 * i) for i in range(7)]
             v = u32(q + 24); slow, c.slow = c.slow, 0
             if c.never and v == c.OTHER: c.relaxed += 1
@@ -953,7 +1033,7 @@ class Plane:
         return 1
     def put(x, y, w, h, *_): Plane.place = (x, y, w, h) if w else None; Plane.places.append(Plane.place); Plane.show(); return 0
     def tidy(*_): Plane.tidied += 1; return 0
-    def check(*_): Plane.checked += 1; return 0
+    def check(*_): Plane.checked += 1; return int(STORY == "rejoinoff")
     def end(*_): Plane.ended += 1; Plane.size_then = picture_size(), told(); assert Plane.state == Plane.NONE, "the decoder is still open"; return 1
     CALLS = [open, give, close, lambda *_: Plane.state, lambda *_: Plane.shown, lambda *_: Plane.alone, lambda *_: len(Plane.early) or Plane.waiting, lambda *_: 120 - len(Plane.early), lambda *_: Plane.wants_key or Plane.gone and not Plane.covered, put, tidy, lambda *_: Plane.covered, check, end, expect, fresh]
 
@@ -1267,6 +1347,254 @@ def race2():
     connected(); menu_interrupts(Car.OTHER if OLD else 3, lambda: press(2, 1)); advance(5000)
     check("the camera comes just as the phone is to be asked: CarPlay does not come over it", Car.get(Car.STATUS) == 3 and Car.get(Car.SCREEN + 0x1C) in (1, 2) and not (OLD and Car.asked_phone) and props["live"] == 1, (Car.get(Car.STATUS), props))
     n = len(Car.says); Car.menu(Car.OTHER); check("after it CarPlay comes by itself", until(lambda: props["live"] == 2, 5000) and Car.says[n:] == [3], (props, Car.says[n:]))
+
+
+def there_before(**what):
+    """an iPhone was connected before the app was opened"""
+    for k, v in what.items(): setattr(Car, k, v)
+    start(before=lambda: (Car.has_code(), Car.connect())); place(4); press(2, 1)
+
+
+def as_it_was(): return Car.get(Car.KEY) == Car.BUTTON and not os.path.exists(real(HOME + "data\\rejoin-try"))
+
+
+def full_now(ms=20000): return until(lambda: now_is("size", "live", "pictureHeight") == (2, 2, 856), ms)
+
+
+def closes():
+    end_it(); advance(13000)
+    check("the page is ended: all is as it was", "exit 0" in the_log() and picture_size() == Car.UNIT and told() == Car.UNIT[:4] and as_it_was() and u32(Car.QUEUE + 16) == 0, (picture_size(), told(), the_log()[-300:]))
+
+
+def rejoin():
+    there_before()
+    check("the page says that the iPhone connects once more", until(lambda: props["live"] == 3, 3000), props)
+    check("without a cable it gets the full size, and is shown", full_now() and Car.size == (748, 856) and drawn["at"] == place_of(10, 56, 748, 856), (Car.size, props, Car.lib))
+    check("its session was ended once and begun once", Car.lib == ["stop", "start"], Car.lib)
+    check("DiPO.exe was waiting for the iPhone when it came", Car.notes == [2], Car.notes)
+    check("DiPO.exe's pointer leads to the keys again, and no mark is left", as_it_was(), hex(Car.get(Car.KEY)))
+    advance(250); check("touches count for the full size", picture_size() == Car.OURS and tap(), picture_size())
+    advance(20000); check("and not again", Car.lib == ["stop", "start"] and props["live"] == 2, Car.lib)
+    Car.unplug(); advance(1500); Car.connect(); check("a cable still does it too", full_now(8000) and Car.lib == ["stop", "start"], props)
+    closes()
+
+
+def rejoinpause():
+    """the phone needs a pause between two sessions"""
+    there_before(); check("three and a half seconds", full_now() and Car.lib == ["stop", "start"] and 3500 <= Car.pauses[0] < 4100, (props, Car.lib, Car.pauses)); closes()
+
+
+def rejoinsilent():
+    there_before(needs_ms=1e9)
+    check("it is back and never answers: the page says that it has to be unplugged", until(lambda: props["live"] == -5, 30000) and Car.lib == ["stop", "start"], (props, Car.lib))
+    advance(30000); check("nothing more is tried", len(Car.lib) == 2 and props["live"] == -5, (props, Car.lib))
+    Car.phone_sends = True; Car.unplug(); advance(1500); Car.connect(); advance(500); press(2, 1); check("with the cable it opens in full", full_now(9000) and len(Car.lib) == 2, (props, Car.lib))
+    end_it(); check("closed after that: this phone is well again", os.path.exists(real(HOME + "data\\full-phone")))
+
+
+def rejoinmutekept():
+    """a phone that does not answer is not one to come back to"""
+    there_before(needs_ms=1e9); until(lambda: props["live"] == -5, 70000); end_it()
+    check("a phone that does not answer is not kept in mind", not os.path.exists(real(HOME + "data\\full-phone")))
+
+
+def begins_again(*more):
+    """the phone begins more than one session after it is back: more is when, and how long it is away then; 0: it is only told anew, "never" among it"""
+    there_before(once_more=list(more)); check("it is shown in full", full_now(30000) and Car.lib == ["stop", "start"] and not Car.asked_menu and not Car.once_more, (props, Car.lib, Car.asked_menu, Car.once_more))
+    advance(6000); check("and stays", props["live"] == 2 and Car.stream, props); closes()
+
+
+def rejoinagain(): begins_again((2300, 0), (690, 2200))             # as in a car
+def rejoinagain2(): begins_again((2150, 0))                         # between the app's two words
+def rejoinagain3(): begins_again((2700, 2200))                      # right after it was asked
+def rejoinagain4():
+    begins_again(*[(k, 0) for k in (2150, 520, 520, 520)]); check("it was not asked before it may", len(Car.asked_phone) == 1, Car.asked_phone)
+def rejoinagain5(): begins_again((2448, 2200))                      # gone in the milliseconds before and after "CarPlay" is said: that is not the camera
+def rejoinagain6(): begins_again((2452, 2200))
+def rejoinagain7(): begins_again((2445, 0))                         # it may no more when it is asked, and says no: it is asked again
+
+
+def rejoincall():
+    begin = Car.begin; Car.begin = lambda: (begin(), Car.put(Car.CALLS + 0x224, 0x101C))      # one in the list
+    there_before(); check("during a call it opens small, and the call is left alone", until(lambda: now_is("live", "pictureHeight") == (2, 480), 9000) and not Car.lib, (props, Car.lib))
+    advance(5000); check("as long as it lasts", not Car.lib)
+    Car.put(Car.CALLS + 0x224, 0x1000); check("after it the iPhone gets the full size", full_now() and Car.lib == ["stop", "start"], (props, Car.lib))
+
+
+def rejoinlost():
+    there_before(returns=False)
+    check("the iPhone does not come back, and DiPO.exe gives it up: said", until(lambda: props["live"] == -5, 19000) and as_it_was() and Car.get(Car.SESSION) == 5, props)
+    advance(9000); check("and nothing more is tried", Car.lib == ["stop", "start"], Car.lib)
+    Car.unplug(); advance(1500); Car.connect(); check("with the cable it has the full size, and opens by itself", full_now(8000) and Car.size == (748, 856), (Car.size, props))
+
+
+def rejoinself():
+    there_before(by_itself=True); check("the car begins the next session itself: ours is not needed", full_now() and Car.lib == ["stop"], (Car.lib, props))
+
+
+def rejoinpulled():
+    there_before(stop_ms=3000); until(lambda: Car.lib == ["stop"], 5000); advance(300); Car.unplug(); advance(4000)
+    check("the cable is pulled meanwhile: it is left at that", Car.lib == ["stop"] and as_it_was() and Car.get(Car.SESSION) == 1, (Car.lib, Car.get(Car.SESSION)))
+    Car.connect(); check("and the iPhone opens in full when it is back", full_now(9000), props)
+
+
+def rejoinend():
+    there_before(stop_ms=15000); until(lambda: Car.lib == ["stop"], 5000); advance(100); end_it()      # longer than carplay_end() waits otherwise
+    check("the program ends only when that session has begun", until(lambda: "exit 0" in the_log(), 30000) and 0 < the_log().find("next session is to begin") < the_log().find("exit 0"), the_log()[-600:])
+    check("and all is as it was by then", picture_size() == Car.UNIT and told() == Car.UNIT[:4] and as_it_was() and u32(Car.QUEUE + 16) == 0, (picture_size(), told())); advance(4000)
+    check("closed meanwhile: the iPhone has a session again, with the car's own size", Car.lib == ["stop", "start"] and Car.phone() and Car.size == (748, 480) and Car.at_start == [480], (Car.lib, Car.size, Car.at_start))
+
+
+def rejoinyank():
+    there_before(); until(lambda: "gone meanwhile" in the_log(), 9000); advance(6000)
+    check("the cable is pulled right before the next session is to begin: DiPO.exe still knows that there is no iPhone", Car.get(Car.SESSION) == 1 and Car.lib == ["stop"] and as_it_was(), (Car.get(Car.SESSION), Car.lib))
+    Car.connect(); check("and the iPhone opens in full when it is back", full_now(9000), props)
+
+
+def rejoinlate():
+    there_before(deaf_to_start=1); check("DiPO.exe misses the first word to begin: it is said once more", full_now(30000) and Car.lib == ["stop", "start"] and Car.notes == [2], (Car.lib, Car.notes, props))
+
+
+def rejoinjam():
+    """the menu has the queue for a long time just as the session is to end"""
+    def taken(): Car.answers = False; w32(Car.QUEUE + 16, 2)
+    start(before=lambda: (Car.has_code(), Car.connect())); place(4); taken(); press(2, 1); led = set()
+    for i in range(36): advance(50); led.add((Car.get(Car.KEY), Car.get(Car.SESSION)))
+    check("as long as the queue is not ours nothing is changed in DiPO.exe: the car's own keys work as always", led <= {(Car.BUTTON, 2), (Car.BUTTON, 4)} and not Car.lib and "session is to end" in the_log(), (led, Car.lib))
+    w32(Car.QUEUE + 16, 0); Car.answers = True
+    check("and then all goes its way", full_now(30000) and Car.lib == ["stop", "start"] and as_it_was(), (Car.lib, props))
+
+
+def rejointired():
+    there_before(stop_ms=60000); check("a session that does not end is given up", until(lambda: props["live"] == -5, 40000) and Car.lib == ["stop"] and as_it_was(), (props, Car.lib))
+    advance(3000); press(2, 1); advance(1000); check("the page goes on saying what to do, also after a tap", props["live"] == -5 and not Car.says, (props, Car.says))
+    advance(40000); check("later as well", Car.lib == ["stop"] and not Car.says, (Car.lib, Car.says))
+    Car.unplug(); advance(1500); Car.connect(); check("with the cable it opens in full", full_now(9000), props)
+
+
+def rejoinmark():
+    put(HOME + "data\\rejoin-try"); there_before()
+    check("the app ended in the middle of it: this time the iPhone is left as it is, and shown small", until(lambda: now_is("live", "pictureHeight") == (2, 480), 9000) and not Car.lib, (Car.lib, props))
+    check("but only this once", not os.path.exists(real(HOME + "data\\rejoin-try")))
+
+
+def rejoinmend():
+    begin = Car.begin; Car.begin = lambda: (begin(), Car.put(Car.KEY, Car.STOP)); there_before()
+    check("the app ended while DiPO.exe's pointer led to the stop: it is put right first", until(lambda: Car.get(Car.KEY) == Car.BUTTON, 200) and not Car.lib, hex(Car.get(Car.KEY)))
+    check("and all works", full_now(), props)
+
+
+def rejoinmend2():
+    """the app ended while the pointer led to the start: DiPO.exe's note says that an iPhone is there, and there is none"""
+    begin = Car.begin; Car.begin = lambda: (begin(), Car.put(Car.KEY, Car.START), Car.put(Car.SESSION, 4)); start(); place(4)
+    check("both are put right", until(lambda: Car.get(Car.KEY) == Car.BUTTON, 200) and Car.get(Car.SESSION) == 2 and not Car.lib, (hex(Car.get(Car.KEY)), Car.get(Car.SESSION)))
+
+
+KEPT = "this iPhone still has the full size"
+
+def stillfull():
+    """the app was closed and is opened again, while the iPhone stayed connected with the full size"""
+    put(HOME + "data\\full-phone", struct.pack("<2I", Car.ID, Car.TOLD)); size = Car.phone_takes
+    Car.phone_takes = lambda: (setattr(Car, "size", (748, 856)), size())
+    there_before(); check("it is shown at once, without connecting anew", full_now(9000) and KEPT in the_log() and not Car.lib and picture_size() == Car.OURS, (Car.lib, props))
+    closes(); check("and noted again", open(real(HOME + "data\\full-phone"), "rb").read() == struct.pack("<2I", Car.ID, Car.TOLD))
+
+
+def notfull():
+    put(HOME + "data\\full-phone", struct.pack("<2I", Car.ID, Car.TOLD)); there_before()
+    check("the note was wrong: its picture shows it, and it connects once more", full_now() and KEPT in the_log() and Car.lib == ["stop", "start"], (Car.lib, props))
+
+
+def ended_and_jammed(ms):
+    """the menu has the queue for that long, from the moment on when the iPhone's session has ended"""
+    there_before(); until(lambda: Car.lib == ["stop"], 5000); Car.answers = False; w32(Car.QUEUE + 16, 2); advance(ms)
+    check("nothing is changed in DiPO.exe meanwhile", as_it_was_led() and Car.lib == ["stop"], (Car.get(Car.KEY), Car.lib))
+    w32(Car.QUEUE + 16, 0); Car.answers = True
+
+
+def as_it_was_led(): return Car.get(Car.KEY) == Car.BUTTON and Car.get(Car.SESSION) != 4
+
+
+def beginjam():
+    ended_and_jammed(6000); check("the menu had the queue for six seconds in between: the next session begins all the same", full_now(20000) and Car.lib == ["stop", "start"], (Car.lib, props))
+
+
+def beginlost():
+    ended_and_jammed(30000); advance(3000)
+    check("for half a minute: it is said that the iPhone has to be connected again", props["live"] == -5 and "does not count" not in the_log(), props)
+    Car.unplug(); advance(1500); Car.connect(); check("and that helps", full_now(12000), props)
+
+
+def crossed():
+    """the menu says something just as the queue is ours"""
+    said, heard = Car.said, []; Car.said = lambda v: (heard.append((v, len(Car.lib))), said(v)); Car.crossed = True; there_before()
+    check("its word is not lost, and the iPhone gets the full size", full_now(20000) and not Car.crossed and Car.lib == ["stop", "start"] and heard[0][1] == 0, (heard, Car.lib, props))
+
+
+def rejoinendjam():
+    """the app is closed when the iPhone's session has ended. The menu has the queue for a while then, and DiPO.exe misses two words: longer than carplay_end() waits otherwise"""
+    there_before(deaf_to_start=2); until(lambda: Car.lib == ["stop"], 5000); Car.answers = False; w32(Car.QUEUE + 16, 2); advance(700); end_it()
+    advance(5000); w32(Car.QUEUE + 16, 0); Car.answers = True
+    check("the app ends, and the iPhone has a session again by then", until(lambda: "exit 0" in the_log(), 40000) and Car.lib == ["stop", "start"], (Car.lib, the_log()[-600:]))
+    check("and only when the car has its own size back", Plane.size_then == (Car.UNIT, Car.UNIT[:4]) and as_it_was_led(), (Plane.size_then, picture_size(), told()))
+
+
+def otherphone():
+    """the note is about another connection"""
+    put(HOME + "data\\full-phone", struct.pack("<2I", Car.ID, Car.TOLD + 0x100)); there_before()
+    check("it is not taken for this one's: the iPhone connects once more", full_now() and KEPT not in the_log() and Car.lib == ["stop", "start"], (Car.lib, props))
+
+
+def stays_small(why):
+    check(why + ": the iPhone is shown small", until(lambda: now_is("live", "pictureHeight") == (2, 480), 9000), props); advance(5000)
+    check("and nothing was written for a reconnect", not Car.lib and not any(a in (Car.KEY, Car.SESSION) for a, _ in Car.written), Car.lib)
+
+
+def rejoinoff():
+    there_before(); stays_small("the app has not asked for it")
+
+
+def rejoinother():
+    begin = Car.begin; Car.begin = lambda: (begin(), Car.put(Car.KEY, Car.BUTTON + 4)); there_before()
+    stays_small("DiPO.exe's pointer leads somewhere else than in the programs that were read"); check("and still does", Car.get(Car.KEY) == Car.BUTTON + 4)
+
+
+def rejoinonce():
+    size = Car.phone_takes; Car.phone_takes = lambda: (setattr(Car, "size", (748, 480)), size())
+    there_before(); check("the iPhone comes back small all the same", until(lambda: Car.lib == ["stop", "start"], 9000) and until(lambda: now_is("live", "pictureHeight") == (2, 480), 15000), (Car.lib, props))
+    advance(15000); check("it is shown like that, and not sent away again", Car.lib == ["stop", "start"] and now_is("live", "pictureHeight") == (2, 480) and as_it_was(), (Car.lib, props))
+
+
+def rejoinring():
+    """a call that the iPhone's list does not have, only the menu"""
+    start(before=lambda: (Car.has_code(), Car.connect())); place(4); Car.menu(1); advance(300); press(2, 1); advance(8000)
+    check("the menu says that there is a call: the iPhone is left as it is", not Car.lib and as_it_was(), Car.lib)
+    Car.menu(Car.OTHER); check("after it, it gets the full size", full_now() and Car.lib == ["stop", "start"], (Car.lib, props))
+
+
+def rejoincovered():
+    """the display goes to something else, the camera for one, and the menu says nothing of it"""
+    begin = Car.begin; Car.begin = lambda: (begin(), Car.put(Car.CALLS + 0x224, 0x101C))      # a call at first, or it would be done at once
+    there_before(); until(lambda: now_is("live", "pictureHeight") == (2, 480), 9000); Plane.covered = True; advance(500)
+    Car.put(Car.CALLS + 0x224, 0x1000); advance(6000); check("the iPhone is left as it is meanwhile", not Car.lib and as_it_was(), Car.lib)
+    Plane.covered = False; check("and gets the full size afterwards", full_now() and Car.lib == ["stop", "start"], (Car.lib, props))
+
+
+def rejoinpending():
+    """the camera comes on right before the app has the iPhone's session ended"""
+    start(before=lambda: (Car.has_code(), Car.connect(), Car.menu(Car.OTHER))); place(4); press(2, 1); advance(9000)
+    check("its word is not wiped out, the iPhone is left as it is, and nothing is shown", Car.pended and not Car.wiped and Car.knows() and not Car.lib and not Plane.opened, (Car.pended, Car.wiped, Car.lib, Plane.opened))
+    Car.menu(Car.OTHER); check("after it, it gets the full size", full_now() and Car.lib == ["stop", "start"], (Car.lib, props))
+
+
+def rejoincamera():
+    """the reversing camera is on when it could be done; and another time it comes in the middle of it"""
+    start(before=lambda: (Car.has_code(), Car.connect())); place(4); Car.menu(0); advance(300); press(2, 1); advance(8000)
+    check("while the camera is on the iPhone is left as it is, and nothing is shown or said", not Car.lib and not Car.says and not Plane.opened and as_it_was(), (Car.lib, Car.says, Plane.opened))
+    Car.menu(Car.OTHER); check("after it the iPhone is to connect once more", until(lambda: Car.lib == ["stop"], 9000), (Car.lib, props))
+    Car.menu(0); advance(12000)
+    check("the camera comes meanwhile: the iPhone gets its session all the same, and nothing is put over the camera", Car.lib == ["stop", "start"] and Car.phone() and not Car.says and not Plane.opened and not any(Plane.places) and as_it_was(), (Car.lib, Car.says, Plane.places))
+    Car.menu(Car.OTHER); check("and is shown in full when the camera has gone", full_now(8000) and Car.lib == ["stop", "start"], (Car.lib, props))
 
 
 def show():
@@ -1912,6 +2240,16 @@ def camerahomesees():
     check("in full view CarPlay is back", full_again(), props); advance(3000); check("and then it is over", props["lent"] == 0 and props["live"] == 2, props)
 
 
+def saysno():
+    """the phone says that the car has the screen right when it is asked: nobody but the phone has said anything, so it is not the camera"""
+    connected(); said = Car.said
+
+    def answered(v):
+        said(v)
+        if v == 3 and Car.said is answered: Car.said = said; Car.put(Car.SCREEN + 0x1C, 0); Car.put(Car.SCREEN + 8, 3, 500, 0, 0, 500)
+    Car.said = answered; press(2, 1); check("it is asked again and shown, and the screen is not taken for lent", until(lambda: props["live"] == 2, 5000) and props["lent"] == 0, props)
+
+
 def reverse_left():
     """an app before this one broke off while the camera was on: "CarPlay" is still noted"""
     connected(); Car.menu(0); advance(300); Car.put(Car.STATUS, 3); Car.put(Car.INPUT + 0x38, 0); press(2, 1); advance(5000)
@@ -2008,5 +2346,5 @@ broken = [hex(a) for a, n in sizes.items() if bytes(uc.mem_read(a + n, 16)) != b
 check("no write behind a block of memory", not broken, broken)
 errors = [x for x in the_log().splitlines() if "ERROR" in x or " there is no " in x]
 if VERBOSE: print(the_log())
-check("no errors in the log but those expected", STORY in ("mapslow", "mapwrong", "mapdeaf", "mapother", "mapdown", "maptries", "sharedown", "sharetwice", "directstart", "broken", "silent", "busy", "nothing", "gone", "stale", "other", "wrongplaces", "closed", "refused", "race", "race2", "toolate", "slow", "strange", "nolist", "notjoined", "nokey", "camerafirst", "covered", "notmade", "reverse_late", "reverse_jam") or CASE == "map_new" or not errors, errors)
+check("no errors in the log but those expected", STORY in ("mapslow", "mapwrong", "mapdeaf", "mapother", "mapdown", "maptries", "sharedown", "sharetwice", "directstart", "broken", "silent", "busy", "nothing", "gone", "stale", "other", "wrongplaces", "closed", "refused", "race", "race2", "toolate", "slow", "strange", "nolist", "notjoined", "nokey", "camerafirst", "covered", "notmade", "reverse_late", "rejoinpending", "rejoinsilent", "rejoinmutekept", "rejoinendjam", "rejoinlost", "rejointired", "rejoinmend", "rejoinmend2", "reverse_jam", "rejoinjam", "beginjam", "beginlost", "crossed") or CASE == "map_new" or not errors, errors)
 sys.exit(1 if fails else 0)
