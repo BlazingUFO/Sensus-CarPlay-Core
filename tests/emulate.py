@@ -1803,6 +1803,13 @@ def live_map(part):
         check("too small to be a picture: 640x480 as ever, and the log says why", (offer()[1], offer()[3]) == (1, 160) and "is not asked for" in the_log(), offer())
         emit("command(int,int)", 19, 0); unplug(); advance(2500); p = connect()
         check("Custom with no size yet: 640x480", (offer()[1], offer()[3]) == (1, 160), offer())
+        room = lambda: [dict(unpb(m[1])) for m in unpb(offer()[11]) if m[0] == 3]
+        emit("command(int,int)", 18, 0); unplug(); advance(2500); p = connect(); ours = (p.asked, room())
+        emit("command(int,int)", 25, 1); unplug(); advance(2500); p = connect()
+        check("turn by turn, ours as it comes: the phone is asked to leave its card out, and room is kept for ours", ours == (43, [{1: 140, 2: 72, 3: 80, 4: 80}]), ours)
+        check("turn by turn, the app's: the phone draws its own card into the map, with no room kept for ours", p.asked == 6 and room() == [{1: 44, 2: 72, 3: 80, 4: 80}] and props["turnCard"] == 1 and "map_card = 1" in open(os.path.join(DATA, "settings.txt")).read(), (p.asked, room()))
+        begin(); draw(600); route = lambda: (p.message(9, 0x8003, pb((1, 1))), p.message(9, 0x8006, pb((1, pb((1, pb((1, 7))), (2, pb((1, "Ring Road"))))))), p.message(9, 0x8007, pb((1, pb((1, pb((1, 300), (2, "300"), (3, 1))))))))
+        route(); advance(400); draw(400); check("and ours is not drawn over it", "shown by us" not in the_log()[-3000:], the_log()[-800:])
         return
     if part == 0:
         emit("command(int,int)", 12, 1); p = connect(); begin(); draw(1500)

@@ -26,7 +26,7 @@ if root is None: sys.exit("\n".join(e.toString() for e in view.errors()))
 for n, v in dict(version="preview", head="Connect your phone", detail="This is the page alone, on the PC: nothing is connected.", lines="[preview] the page alone", identity=1,
                  safeX=10, safeY=56, safeWidth=748, safeHeight=856, freeY=56, layoutState=4, viewX=10, viewY=56, viewWidth=748, viewHeight=856).items(): root.setProperty(n, v)
 
-SETS = {3: "resolution", 4: "fps", 6: "night0", 16: "cardTransparency", 17: "picturesAhead", 18: "mapArea", 22: "voiceSource", 23: "voiceVolume", 24: "turnPictures"}      # the command, and the property the program sets after it
+SETS = {3: "resolution", 4: "fps", 6: "night0", 16: "cardTransparency", 17: "picturesAhead", 18: "mapArea", 22: "voiceSource", 23: "voiceVolume", 24: "turnPictures", 25: "turnCard"}      # the command, and the property the program sets after it
 
 
 def command(what, v):
