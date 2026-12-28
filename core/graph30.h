@@ -18,7 +18,7 @@ const char *graph30_error(void);                       /* "": none */
 unsigned graph30_shown(void);                          /* pictures the renderer has taken */
 int graph30_alone(void);                               /* 1: the unit's own player has been ended for this picture: nobody else takes anything from the phone's stream */
 int graph30_waiting(void);                             /* how many whole pictures wait for the decoder */
-int graph30_room(void);                                /* frames the graph queue can still accept */
+int graph30_room(void);                                /* frames the graph queue can still accept. All of it from the start on, before anything is expected: carplay.c reads nothing without */
 int graph30_wants_key(void);                           /* 1, now and then: it could show, and waits for a whole picture */
 int graph30_idle(void);                                /* 1: the filters have run, and nothing is asked of them now */
 
