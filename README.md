@@ -26,9 +26,10 @@ These are the app's own pages, rendered on a PC. While CarPlay runs, its picture
 > **Installing unofficial software can permanently damage your car's head unit.** This software is provided as is, with no
 > warranty. You use it entirely at your own risk, and the authors accept no responsibility for any damage.
 >
-> It has run in **one car**, an XC40 with an IHU 3.2. The code of 0.4.0 ran there for nine minutes, as 0.3.6 and with the map on the
-> driver display.
-> 0.5.0 ran there for three minutes, with the reversing camera four times. 0.5.1 changes what happens while the iPhone connects, and has not run in a car yet.
+> It has run in **one car**, an XC40 with an IHU 3.2. 0.4.0 ran there for nine minutes, as 0.3.6 and with the map on the driver display.
+> 0.5.1 ran for a minute and a half, standing still, with one iPhone connection and the reversing camera twice; 0.5.0 before it with the
+> camera four times. The fix for the car's own CarPlay page after the camera has only run in the emulator so far, as the car did not
+> open that page in those runs.
 
 > [!IMPORTANT]
 > **This project is not affiliated with Volvo or Apple in any way**, and **no Volvo VBF files or firmware are included or will be
