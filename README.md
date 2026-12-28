@@ -28,7 +28,7 @@ These are the app's own pages, rendered on a PC. While CarPlay runs, its picture
 >
 > It has run in **one car**, an XC40 with an IHU 3.2. The code of 0.4.0 ran there for nine minutes, as 0.3.6 and with the map on the
 > driver display.
-> 0.4.1 changes what happens after the reversing camera and after calls, and has not run in a car yet.
+> 0.5.0 changes what happens after the reversing camera and calls, and while the iPhone connects, and has not run in a car yet.
 
 > [!IMPORTANT]
 > **This project is not affiliated with Volvo or Apple in any way**, and **no Volvo VBF files or firmware are included or will be
@@ -55,7 +55,7 @@ pip install ziglang pillow
 python carplay-core/build.py --app . usb AA
 ```
 
-This makes one file, `build/usb/CarPlayF_v0.4.1.vbf`.
+This makes one file, `build/usb/CarPlayF_v0.5.0.vbf`.
 
 `AA` are the version letters: two capital letters. The car skips a file whose letters it already has, so **use higher ones for
 every new file** (`AB`, `AC`, ... `BA`). Other community apps installed from USB can use the same part number (31667039), so also
