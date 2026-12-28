@@ -2,7 +2,7 @@
 """Runs CarPlayExample.exe, the very file for the unit, in an ARM emulator. Or that of your app, if it has the example's shell.cpp and
 the same names for what goes between that and the page: APP_PKG=path/to/MyApp/build/pkg
 
-  python build.py && python build.py --fake30 && python tests/test_unit.py [story] [-v]        needs: pip install "unicorn>=2"
+  python build.py && python build.py --fake30 && python tests/test_unit.py [story] [-v] [--shard 2/6]        needs: pip install "unicorn>=2"
 
 Windows CE, Qt, OpenGL ES and the decoder are stand-ins, from SensusAuto's tests/emulate.py (GPL 2.0). The unit's CarPlay program, its menu,
 its player and the iPhone are stand-ins too, made after what the programs of an IHU 3.2 do; in the stories with _30, those of a 3.0, where a stand-in
@@ -22,6 +22,10 @@ STORIES = ["show", "small", "menu", "jam", "silent", "nothing", "gone", "stale",
 STORIES += [s + "_30" for s in ("plane", "small", "menu", "jam", "playerless", "lateend", "silent", "nothing", "gone", "stale", "other", "wrongplaces", "closed", "refused", "back", "busy", "leave", "own", "faster", "clock", "swipes", "broken", "early", "again",
                                 "rival", "connecting", "nextphone", "away", "strange", "handed", "nolist", "toolate", "slow", "race", "race2", "covered", "coveredlong", "camerastream", "camerarace", "cameratwice", "camerafirst", "reverse", "reverse_call", "reverse_short", "reverse_end", "reverse_late", "reverse_twice", "reverse_left", "reverse_cross", "reverse_pending", "owner2", "reverse_gap", "reverse_jam", "reverse_popup", "camerahomesees", "camerahome", "camerahomeback", "camerahomecall", "camerahomeend", "camerahomeother", "camerahomeunplug", "saysno", "notjoined", "nokey", "opening", "twice", "notmade", "queuelock",
                                 "rejoin", "rejoinpause", "rejoinsilent", "rejoinmutekept", "rejoinagain", "rejoinagain2", "rejoinagain3", "rejoinagain4", "rejoinagain5", "rejoinagain6", "rejoinagain7", "rejoincall", "rejoinlost", "rejoinself", "rejoinpulled", "rejoinend", "rejoinyank", "rejoinlate", "rejoinjam", "rejointired", "rejoinmark", "rejoinmend", "rejoinmend2", "stillfull", "notfull", "beginjam", "beginlost", "crossed", "rejoincamera", "rejoinpending", "rejoincovered", "rejoinring", "rejoinonce", "rejoinoff", "rejoinother", "otherphone", "rejoinendjam")] + ["race", "race2"]
+if "--shard" in sys.argv:                                                     # 2/6: only the second sixth of them, for several PCs at once
+    i = sys.argv.index("--shard"); at, of = map(int, sys.argv[i + 1].split("/")); del sys.argv[i:i + 2]
+    if not 1 <= at <= of: sys.exit("--shard is like 2/6")
+    STORIES = STORIES[at - 1::of]
 if len(sys.argv) < 2 or sys.argv[1] not in STORIES + ["speed"]:              # speed: for test_speed.py
     with ThreadPoolExecutor(min(len(STORIES), os.cpu_count() or 1)) as pool:       # each story is a program of its own
         done = list(pool.map(lambda s: subprocess.run([sys.executable, __file__, s] + sys.argv[1:], text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT), STORIES))
