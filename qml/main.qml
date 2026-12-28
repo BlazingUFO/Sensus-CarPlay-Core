@@ -5,6 +5,7 @@
 //
 // Opening the app is all there is to do: with an iPhone connected it asks for full view by itself, once for each opening. After the home button
 // the lower part of CarPlay goes on in the app's place on the home screen; a tap there leads back to full view.
+// Only the first start is different: it asks once whether the map is wanted on the driver display, as nobody would find that otherwise.
 import QtQuick 2.0
 import "Theme.js" as T
 
@@ -34,6 +35,17 @@ Item {
     property bool shown: layoutState === 3 || layoutState === 4      // not by way of `full`, which may be a moment behind
     property bool showing: shown && live === 2
 
+    // ---- the first start: CarPlay waits for the answer, as this page is not to be seen beside it ----
+    // That it was answered has to outlast the app, and only the core can keep something: dimChip, which means nothing while the map is off. So "off,
+    // and the video chip" is an answer, and "off, and the processor" is how it is when nobody has been asked. dimBest() sets it right again.
+    property bool answered: false                 // since the program started; the core tells of it a moment later
+    property bool steps: false                    // the answer was yes: what is left to do is shown
+    property bool unasked: !answered && dim === 0 && dimRate === 0 && dimChip === 0
+    property bool waits: unasked || steps
+    property bool setup: waits && car > 0 && live < 1
+    function dimOff() { answered = true; command(5, 1); command(4, 0) }
+    function goOn() { steps = false; if (shown) goLive.restart() }
+
     // ---- by itself: CarPlay in the tile and in full view, and the way from one to the other ----
     property bool fresh: true                     // not in full view since the app was opened
     property bool opening: false                  // just opened: goes to full view as soon as an iPhone is there
@@ -44,21 +56,22 @@ Item {
         was = layoutState
         if (returning) { if (lent === 2) goBack.restart(); else stays.restart() }
         if (layoutState === 2) { fresh = true; opening = false }
-        else if (layoutState === 3) { if (fresh && !opening) { opening = true; patience.restart(); if (car === 2) goFull.restart() } }
+        else if (layoutState === 3) { if (fresh && !opening) { opening = true; patience.restart(); if (car === 2 || car === 1 && waits) goFull.restart() } }
         else if (layoutState === 4) { fresh = false; opening = false }
     }
     onShownChanged: if (shown) goLive.restart(); else { goLive.stop(); command(2, 0) }
     onCarChanged: {
+        if (opening && (car === 2 || car === 1 && waits)) goFull.restart()      // `setup` may be a moment behind here
         if (car !== 2) return
-        if (opening) goFull.restart()
+        steps = false                             // the iPhone has just come: that was the last step
         if (shown) goLive.restart()
     }
     Timer { id: patience; interval: 120000; onTriggered: plane.opening = false }      // an iPhone that comes much later does not take the screen
-    Timer { id: goFull; interval: 400; onTriggered: if (plane.opening && plane.layoutState === 3) plane.toFull() }      // the unit is still moving the tile
+    Timer { id: goFull; interval: 400; onTriggered: if (plane.opening && plane.layoutState === 3 && (plane.car === 2 || plane.setup)) plane.toFull() }      // the unit is still moving the tile
     onLentChanged: if (lent === 2 && returning) goBack.restart()      // whichever comes last
     Timer { id: goBack; interval: 400; onTriggered: if (plane.returning && plane.layoutState === 3) plane.toFull() }
     Timer { id: stays; interval: 1500; onTriggered: if (plane.lent === 1) plane.returning = false }      // home was pressed during a call: it stays there
-    Timer { id: goLive; interval: 500; onTriggered: if (plane.shown && plane.live < 1) plane.show() }
+    Timer { id: goLive; interval: 500; onTriggered: if (plane.shown && plane.live < 1 && !plane.waits) plane.show() }
     Timer { id: asked; interval: 1000 }           // until the answer is here, there is no button to press
     function toFull() { opening = false; returning = false; fullScreenAsked() }
     function show() { asked.restart(); command(2, 1) }
@@ -68,6 +81,7 @@ Item {
         if (car === -2) return "This car has another CarPlay program. Nothing was changed."
         if (car === -1) return "The car's CarPlay program is out of reach. Nothing was changed."
         if (car === 0) return "Looking for the car's CarPlay program."
+        if (setup) return "One question before the first start."
         if (car === 1) return "Connect the iPhone."
         if (live === -1) return "The car's CarPlay picture was not found."
         if (live === -2) return "The car's CarPlay program did not answer."
@@ -81,7 +95,10 @@ Item {
     // 0.3.0 let one choose; what was chosen there is changed once. If the processor's decoder ends the app, the core takes the video chip by itself.
     function dimBest() { command(5, 0); command(4, 60) }
     onDimRateChanged: if (dimRate === 30 && dim === 1) dimBest()
-    onDimChanged: if (dimRate === 30 && dim === 1) dimBest()
+    onDimChanged: {
+        if (dimRate === 30 && dim === 1) dimBest()
+        if (dim === -1) command(5, 1)             // it was on and did no good: not asked about at the next start
+    }
 
     // The iPhone learns of the map when it connects, so it is chosen while CarPlay is not on the screen.
     property string dimSays: {
@@ -110,7 +127,7 @@ Item {
 
         Column {
             id: middle
-            visible: !plane.showing
+            visible: !plane.showing && !(plane.setup && plane.full)
             anchors.centerIn: parent; anchors.verticalCenterOffset: (plane.freeY - plane.safeY) / 2 - (dimPart.visible ? 190 : 0)
             width: parent.width - 72
             spacing: 32
@@ -122,7 +139,7 @@ Item {
             }
             Key {                                  // only where it does not go on by itself
                 objectName: "again"
-                visible: plane.shown && !asked.running && !goLive.running && (plane.car === 2 ? plane.live < 1 : plane.car === 1 && !plane.large)
+                visible: plane.shown && !plane.setup && !asked.running && !goLive.running && (plane.car === 2 ? plane.live < 1 : plane.car === 1 && !plane.large)
                 width: parent.width; height: 120
                 label: plane.car === 1 ? "Use the full size" : plane.live < 0 ? "Try again" : "CarPlay"
                 onTapped: {
@@ -133,9 +150,37 @@ Item {
         }
 
         Column {
+            id: ask
+            objectName: "ask"
+            visible: plane.setup && plane.full && !plane.steps
+            anchors.centerIn: parent
+            width: parent.width - 96
+            spacing: 32
+            Text { width: parent.width; text: "Show the iPhone's map on the driver display?"; color: T.text; font.pixelSize: 40; wrapMode: Text.WordWrap }
+            Text { width: parent.width; text: "It appears between the gauges, behind the steering wheel, while CarPlay stays on this screen."; color: T.text; font.pixelSize: 28; wrapMode: Text.WordWrap }
+            Text { width: parent.width; text: "This is still an experiment. It may stutter, freeze or stop CarPlay, and this screen may restart."; color: T.text2; font.pixelSize: 28; wrapMode: Text.WordWrap }
+            Key { objectName: "askYes"; width: parent.width; height: 110; size: 36; label: "Turn it on"; onTapped: { plane.steps = true; plane.answered = true; plane.dimBest() } }
+            Key { objectName: "askNo"; width: parent.width; height: 110; size: 36; on: false; label: "Leave it off"; onTapped: { plane.dimOff(); plane.goOn() } }
+            Text { width: parent.width; text: "To change it later, unplug the iPhone and open this app."; color: T.text2; font.pixelSize: 24; wrapMode: Text.WordWrap }
+        }
+
+        Column {
+            objectName: "steps"
+            visible: plane.setup && plane.full && plane.steps
+            anchors.centerIn: parent
+            width: parent.width - 96
+            spacing: 32
+            Text { width: parent.width; text: "It is on. Two things are left to do:"; color: T.text; font.pixelSize: 40; wrapMode: Text.WordWrap }
+            Text { width: parent.width; text: "1.  In the car's Settings, open My Car, Displays, Driver Display Information, and choose Show Map."; color: T.text; font.pixelSize: 30; wrapMode: Text.WordWrap }
+            Text { objectName: "step2"; width: parent.width; text: plane.car === 2 ? "2.  Unplug the iPhone and connect it again." : "2.  Connect the iPhone."; color: T.text; font.pixelSize: 30; wrapMode: Text.WordWrap }
+            Text { width: parent.width; text: "Start no route in the car's own navigation: that ends the iPhone's."; color: T.text2; font.pixelSize: 28; wrapMode: Text.WordWrap }
+            Key { objectName: "stepsDone"; width: parent.width; height: 110; size: 36; label: "Done"; onTapped: plane.goOn() }
+        }
+
+        Column {
             id: dimPart
             objectName: "dimPart"
-            visible: plane.full && !plane.showing && plane.car > 0 && plane.live !== 1 && !goLive.running && !asked.running
+            visible: plane.full && !plane.showing && !plane.setup && plane.car > 0 && plane.live !== 1 && !goLive.running && !asked.running
             x: 36; width: parent.width - 72
             anchors.bottom: parent.bottom; anchors.bottomMargin: 36
             spacing: 16
@@ -149,7 +194,7 @@ Item {
                         width: (dimPart.width - 12) / 2; height: 84; size: 28
                         on: index === (plane.dim > 0 || plane.dim < -3 ? 1 : 0)
                         label: modelData
-                        onTapped: if (index) plane.dimBest(); else plane.command(4, 0)
+                        onTapped: if (index) plane.dimBest(); else plane.dimOff()
                     }
                 }
             }
@@ -158,11 +203,11 @@ Item {
 
         Key {                                      // the way there from the home screen, where there is no room for it
             objectName: "toDim"
-            visible: plane.layoutState === 3 && !plane.showing && plane.car === 1 && plane.large && !goLive.running && !asked.running
+            visible: plane.layoutState === 3 && !plane.showing && (plane.setup || plane.car === 1 && plane.large && !goLive.running && !asked.running)
             x: 36; width: parent.width - 72; height: 72; size: 28
             anchors.bottom: parent.bottom; anchors.bottomMargin: 24
-            on: false
-            label: "Map on the driver display"
+            on: plane.setup
+            label: plane.setup ? "Continue" : "Map on the driver display"
             onTapped: plane.toFull()
         }
 
