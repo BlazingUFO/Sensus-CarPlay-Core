@@ -23,6 +23,8 @@ void log_line(int level, const char *f, ...)
   va_start(a, f); vsnprintf(t, sizeof t, f, a); va_end(a);
   if (strlen(said) + strlen(t) + 2 < sizeof said) { strcat(said, t); strcat(said, "\n"); }
 }
+static char path[1 << 14];                             /* what trace.c would be told */
+void trace(int what) { size_t n = strlen(path); if (n + 2 < sizeof path) { path[n] = "cioxdsfwlL"[what]; path[n + 1] = 0; } }
 static size_t synced;                                 /* how much of `said` was on the disk */
 void log_sync(void) { synced = strlen(said); }
 int fmt(char *out, int cap, const char *f, ...) { va_list a; va_start(a, f); int n = vsnprintf(out, (size_t)cap, f, a); va_end(a); return n; }
@@ -288,7 +290,8 @@ static void own_thread(void)
   int n;
   /* 7: drawing on a thread of its own */
   fresh(); W.steps = 1; check("the picture comes up", SHOWN() && drawers == 1 && !graph30_in_turn() && graph30_apart());
-  until(&drawing, 0, 500); W.keeps_ms = 40;
+  until(&drawing, 0, 500); *path = 0; picture(0); until((volatile int *)&I.drawn, 2, 1000); Sleep(30); check("the way of a picture is told step by step", !strcmp(path, "iods"));
+  graph30_close(); fresh(); W.steps = 1; SHOWN(); until(&drawing, 0, 500); W.keeps_ms = 40;
   DWORD began = GetTickCount(); for (int i = 0; i < 20; i++) { picture(0); Sleep(4); } until((volatile int *)&I.decoded, 21, 3000); began = GetTickCount() - began;
   check("the decoder does not wait for the renderer", I.decoded == 21 && began < 20 * 40 / 2 && !W.none_free);
   until(&drawing, 0, 500); Sleep(120);

@@ -631,6 +631,7 @@ IN_RUN void show_picture(const picture_way *way, u32 n, u32 now)
   h264_take(&i, picture, n);
   if (!i.starts || i.bad) { if (odd++ < 5) { char h[80]; LOGE("[ring] %u bytes that are no H.264: %s", n, hex_text(h, sizeof h, picture, n, 16)); } return; }
   count.pictures++; count.bytes += n; came = now;
+  if (way->under) trace(PATH_CAME);
   if (n > count.most) count.most = n;
   if (way->under && is.status == SAID_CAMERA) return;      /* nothing is opened beside the camera there: it has the same video surface */
   if (i.sps) {
@@ -680,7 +681,7 @@ IN_RUN void read_ring(const picture_way *way, u32 now)
     if ((ring->put - at + RING) % RING < behind) { LOGE("[ring] overtaken by the writer while reading"); at = ring->put; lost = 1; break; }
     behind = (ring->put - next + RING) % RING;
     at = next;
-    if (n != 8) show_picture(way, n, now);
+    if (n != 8) show_picture(way, n, now); else if (way->under) trace_stamp(picture);
   }
   was_behind = (ring->put - at + RING) % RING;
   if (ring->used > RING / 2 && now - got_moved > (way->under && (count.freed || way->alone()) ? way->again_ms : IDLE_MS) && was_behind < RING / 4 && locked(ring_lock, 20)) {
@@ -844,6 +845,7 @@ IN_RUN int run(const picture_way *way, u32 looked)
     if (ending) return 1;
     if (now - listed > 2000) { listed = now; programs(); }
     int go = full && wanted && (full == PLACE_FULL || !way->under), once_more = 0;
+    if (way->under) trace_watch(now, 0);
     if (phase && way->under) { way->round(0); place_under(); }
     int news = phase >= OURS && menu_news(now);
     if (news || now - looked >= (phase ? 40u : 250u)) {
@@ -974,6 +976,7 @@ static DWORD worker(void *unused)
   }
   /* the unit's own CarPlay page comes next, perhaps: it needs the unit's size */
   if (ready) put_back();
+  if (its_way->under) trace_watch(GetTickCount(), 1);
   map_trying(0); map_asking(0);                        /* an orderly end: the unit did not go down */
   if (phase >= WAITING) end_live(LIVE_NO);
   ending = 2;                                          /* not before: carplay_end() then waits for the decoder, which end_live() stops */
@@ -1048,6 +1051,7 @@ static DWORD fingers(void *unused)
     }
     before = whole(t[n - 1].time); named_at = now; done = presses; waits = 0;
     if (!named++) log_sync();
+    if (carplay_plane) trace(PATH_FINGER);
     /* shortcut: of a touch during which the 16 bits begin anew, what came after that and before this call is left out; matters once in thousands */
     int e = name_finger(1, &t[from].finger, t[from].time);
     /* not where it was: other apps can read the log, and places on a keyboard are what was typed */

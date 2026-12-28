@@ -623,9 +623,11 @@ static hr draw(void *sample)                           /* by one thread at a tim
   u8 *d = 0;
   if (moved && (I.bytes != 4 || M(sample, 3, u8 **)(sample, &d) < 0 || !d || ((u32)d & 3))) { fail("the decoder's picture is not an address", 0); return 0; }
   if (moved) *(u32 *)d += (u32)P.from;
+  trace(PATH_DRAW);
   drawn_since = now_not_0();
   hr r = M(mid.to_mem, 6, void *)(mid.to_mem, sample);
   drawn_since = 0;
+  if (!r) trace(PATH_SEEN);
   if (moved) *(u32 *)d -= (u32)P.from;
   if (!r) { if (!I.drawn++) LOG("[graph] the renderer has taken the first picture"); I.fails = 0; if (gate && state == G30_READY) state = G30_PICTURE; }
   else { if (!I.fails) LOGE("[graph] the renderer refuses a picture: %x", (unsigned)r); if (ADD(I.fails, 1) >= 30) fail("the renderer does not take the pictures", r); }
@@ -667,7 +669,7 @@ static void lay_down(void *sample, int wait)
   M(sample, 1)(sample);
   laid = 1;
   void *old = SWAP(waiting, sample);
-  if (old) M(old, 2)(old);
+  if (old) { trace(PATH_SKIPPED); M(old, 2)(old); }
   SetEvent(draw_go);
   while (wait && gate && (waiting || (FENCE(), drawing))) Sleep(1);      /* in this order, the other way round than drawer() */
 }
@@ -682,6 +684,7 @@ OURS hr m_picture(void *s, void *sample)
 static hr give_on(void *sample)
 {
   if (!sample) return E_PTR;
+  trace(PATH_OUT);
   I.decoded++;
   if (!I.bytes) { I.bytes = (u32)M(sample, 11)(sample); LOG("[graph] the first picture has come out of the decoder: it holds %u bytes", I.bytes); }
   if (!gate) return 0;
@@ -1026,6 +1029,7 @@ static DWORD run(void *unused)
     if (fresh && !x->key) { drop(x); need_key = 1; continue; }
     x->first = (u8)fresh; fresh = 0;
     if (!I.fed) STEP("the first picture goes into the decoder: %u bytes", x->n);
+    trace(PATH_IN);
     enter(); hr r = M(G.dmem, 6, void *)(G.dmem, x); leave();
     drop(x); I.fed++;
     if (r) bad++; else bad = 0;

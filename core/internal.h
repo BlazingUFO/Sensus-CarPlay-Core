@@ -15,6 +15,14 @@ HANDLE dll_load(const char *name);
 extern void *(*copy_fast)(void *, const void *, size_t);    /* the unit's own memcpy */
 void touch_stack(int pages);                           /* before a function with large frames runs on a thread */
 
+/* ---- trace.c: the way of each picture on an IHU 3.0, for the log ---- */
+enum { PATH_CAME, PATH_IN, PATH_OUT, PATH_SKIPPED, PATH_DRAW, PATH_SEEN, PATH_FINGER, PATH_WINDOW, PATH_DISK, PATH_DISK_DONE };      /* it has come from the iPhone; gone into the
+                                                        * decoder; come out of it; made way for a newer one; is drawn; is on the screen. A finger; Mjolnir's own window is drawn; the log is written to the disk */
+void trace(int what);                                  /* from any thread, never waits */
+void trace_stamp(const void *eight);                   /* the time that comes with a picture, before PATH_CAME */
+void trace_watch(u32 now, int last);                   /* judges and writes; carplay.c's thread */
+static inline u32 screen_steps(u32 ms) { enum { REFRESHES = 60 }; return (ms * REFRESHES + 500) / 1000; }      /* how many refreshes of the screen that is */
+
 /* ---- carplay.c ---- */
 void carplay_on(int place);                            /* PLACE_... Only in full view are touches passed on */
 int dipo_peek(u32 at, void *to, u32 n), dipo_poke(u32 at, const void *from, u32 n);      /* DiPO.exe's memory; its thread only */

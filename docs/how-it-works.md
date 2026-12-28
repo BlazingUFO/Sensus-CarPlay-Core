@@ -280,6 +280,10 @@ picture. Then the iPhone is asked for 30 from its next connection on, and the de
 
 An iPhone that was told 30 by an earlier version keeps that until it is connected again.
 
+**What to look at in a log.** [core/trace.c](../core/trace.c) keeps the way of each picture in memory: come, into the decoder, out of it, begun to be drawn, on the screen. The roughest and the smoothest four
+seconds in which something was scrolled go into the log as `[path]`, once nothing moves any more, 20 pairs at most. There are only times in it, no pictures and no places of touches. `python tests/path.py LOG` reads them, and
+those of Mjolnir too: so the two apps can be compared in the same car.
+
 ### Connecting once more without unplugging
 
 An iPhone that was connected before the app was opened has the size 748 × 480 and keeps it until it is unplugged once. `DipoClient.dll` has a function that ends a session and one that
