@@ -121,7 +121,7 @@ first try (0.3.5).
 
 **Nothing kept back.** By itself the unit's decoder sorts pictures, and so gives each one out only when the next has come: in a car 17 ms and one more
 picture's time after it came, and after a pause up to a second. The iPhone's pictures come in the order in which they are shown, so the decoder is told not to
-sort (`OMX.RENESAS.INDEX.PARAM.VIDEO.REORDER`, 7F004000, read out of its `libomxr_mc_vdcmn.dll`). Not in a car yet: compare the log's `[delay]` lines.
+sort (`OMX.RENESAS.INDEX.PARAM.VIDEO.REORDER`, 7F004000, read out of its `libomxr_mc_vdcmn.dll`). In a car (0.3.6) a picture was then decoded 11 to 15 ms after it came, not 35 to 57, and on the screen after 17 to 24.
 
 ## 6. The map on the driver display
 
