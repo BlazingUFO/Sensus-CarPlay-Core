@@ -28,7 +28,7 @@ int graph30_wants_key(void) { return ask(WANTS_KEY, 0, 0, 0, 0, 0, 0); }
 void graph30_place(int x, int y, int w, int h) { ask(PLACE, x, y, w, h, 0, 0); }
 void graph30_tidy(void) { ask(TIDY, 0, 0, 0, 0, 0, 0); }
 int graph30_covered(void) { return ask(COVERED, 0, 0, 0, 0, 0, 0); }
-void graph30_check(void) { ask(CHECK, 0, 0, 0, 0, 0, 0); }
+void graph30_check(void) { if (ask(CHECK, 0, 0, 0, 0, 0, 0)) carplay_rejoin(0); }      /* 1: a story of an app that does not ask for it */
 int graph30_end(void) { return ask(END, 0, 0, 0, 0, 0, 0); }
 void graph30_expect(int w, int h) { ask(EXPECT, w, h, 0, 0, 0, 0); }
 void graph30_anew(void) { ask(ANEW, 0, 0, 0, 0, 0, 0); }

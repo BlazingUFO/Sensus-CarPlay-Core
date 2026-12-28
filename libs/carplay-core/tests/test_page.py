@@ -122,6 +122,8 @@ tap("touch"); asked("a tap on the picture in the tile leads to full view", 1); d
 place(4); look("full"); did("CarPlay goes on in full view"); tap("touch"); did("there a finger on the picture is told", (3, 1)); asked("and is nothing else", 0)
 tell(live=0, pictureHeight=0); look("given back"); check("the iPhone gave the screen back", "Tap to open" in says()); tap("touch"); did("a tap opens it", (2, 1))
 for live in (-1, -2, -3, -4): tell(live=live); look("ended %d" % live); check("it ended", "(%d)" % live in says(), says())
+tell(car=1, live=-5); look("not back"); check("the iPhone did not come back: what to do", "Unplug" in says(), says())
+tell(live=3); look("connects once more"); check("it connects once more", "once more" in says(), says()); tell(car=2, live=-4); did("with the iPhone there again it is to be shown", (2, 1))
 tell(size=0); tap("touch"); did("a tap sets the size too, if it is not", (1, 1), (2, 1))
 for car, why in ((-1, "out of reach"), (-2, "another CarPlay program"), (-3, "Only one can")): tell(car=car); look("car %d" % car); check(why, why in says(), says())
 tell(car=-2, sum=0xD9E75D0D - (1 << 32)); check("with its number", "D9E75D0D" in says(), says())

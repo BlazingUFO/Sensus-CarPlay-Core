@@ -187,18 +187,17 @@ found in one car with an IHU 3.0, with a custom test app, in December 2026, and 
 | The screen is the phone's | owner 3 and 4 | owner 2 as well |
 | What the iPhone is told | one place, for all | an entry in a list for each connection, but the first one counts: `told_first()` |
 | Pictures asked for | 60 a second | 30 a second |
-| While the camera or a call has the screen | "CarPlay" is noted (`LENT`) | the core only waits, and asks again half a second after it |
+| The screen is lent to the camera or a call | owner 1 and 2 | owner 1 |
 | After an iPhone has connected | asked once its first word has come | asked after a second |
 
 A new iPhone is also told that the car has the screen and that it may never take it. Only when the car takes the screen back from the unit's own CarPlay does that change. So
 before the first question the car is made to take it back once: `let_go()`. That, and the rows from "Something else" to "What the iPhone is told", with the addresses, was found by kaamo5 for
 [Lysview](https://github.com/kaamo5/lysviewv2.0). The ring is the same.
 
-The last two rows are what this core did for both before. The newer way writes to `INPUT + 0x40`, and relies on what `DiPO.exe` does with a word that it has noted already. For an IHU 3.0
-neither has been read out of the program yet, so it is not done there.
+The last row is what this core did for both before. The newer way writes to `INPUT + 0x40`. What is at that place on an IHU 3.0 has not been read out of the program yet, so it is not done there.
 
 In the code, what is done differently is in files of its own, and `carplay.c` does not ask which unit it is on: [core/car30.c](../core/car30.c) has what differs in talking with
-`DiPO.exe` (`car` in [core/car.h](../core/car.h)), and [core/plane.c](../core/plane.c) with [core/graph30.c](../core/graph30.c) what differs in decoding and showing (`picture_way` in
+`DiPO.exe` (`car` in [core/car.h](../core/car.h)), [core/rejoin30.c](../core/rejoin30.c) has an iPhone connect once more, and [core/plane.c](../core/plane.c) with [core/graph30.c](../core/graph30.c) what differs in decoding and showing (`picture_way` in
 [core/internal.h](../core/internal.h)). The main loop, `run()`, is compiled once for each of the two ways from the same source, and which one runs is chosen once, when
 `DiPO.exe` has been recognised. So a 3.2 does no work for a 3.0 in it. Places and numbers are in `BUILDS`. The tile and the map on the driver display are not there: the
 video plane is used in full view only, and the place of `ui` is not known.
@@ -241,30 +240,51 @@ before it, the surface is left alone, and hidden once the display is given back 
 camera came on over a picture once in the car: the picture was off the screen 15 ms after the app had noticed, and the filters were gone after 44 ms. The display was not in the camera's mode yet then.
 **That it is already has only been tested on a PC.**
 
-**After the camera the car's own CarPlay page comes up and closes the app.** Seen that one time: 14 seconds after the camera had come on the menu said "CarPlay", the phone was given the
-screen for the unit's own page, and the app was closed. Opened again, it had the full view without unplugging. On an IHU 3.2 `LENT` is there against this. On an IHU 3.0 nothing is done against it yet:
-first it has to be read out of this `DiPO.exe` what it does with a word that it has noted already.
+**After the camera the car's own CarPlay page came up and closed the app.** 14 seconds after the camera had come on the menu said "CarPlay", the phone was given the
+screen for the unit's own page, and the app was closed. `LENT` is there against this, as on an IHU 3.2: `D9E75D0D` too passes over a word that it has noted already, and sets the mark at `input + 0x38`.
+What is different: only owner 1 is the camera or a call, 2 is the phone. And the word "CarPlay" also takes the screen from the camera, if it comes right after the camera's word, so
+who has the screen is then put back with it (`menu_was_first()`).
+
+The menu says "CarPlay" at the end even if full view was left meanwhile with the key for the home screen. So `LENT` goes on then, without a picture, until the camera is off, and `carplay_lent` is 2 for three seconds after it as ever.
+
+A test app that does the same has run in a car: the full view came back about 2 seconds after the camera, each time, and the app stayed open when the home key was pressed meanwhile.
+**The code in this core has only been tested on a PC.**
 
 **The menu's word that the camera is on can be lost.** `DiPO.exe` only notes down what it is told and comes to it some milliseconds later. If the app says something in between, that
 is what counts in the end. So `take()` looks again right before it writes, puts the menu's word back if it was first (`menu_was_first()`), and stops asking if only a trace of it is left. When the app
 gives the screen back in that same moment it can still be lost; then the display's mode is what keeps the picture away.
 
-**The radio.** The test app had `AudioPriority = 0` in its `app.conf`, as the example has, and the radio went silent as soon as the app was opened. With 1 it goes on.
+**The radio.** With `AudioPriority = 0` (media) in `app.conf` the radio goes silent as soon as the app is opened. With 1 (other), as in the example, it goes on, and
+a phone call over CarPlay works all the same. Both were seen in a car with an IHU 3.0.
 
-### Tried: connecting once more without unplugging
+### Connecting once more without unplugging
 
 An iPhone that was connected before the app was opened has the size 748 × 480 and keeps it until it is unplugged once. `DipoClient.dll` has a function that ends a session and one that
-begins the next; `DiPO.exe` has it use both when the cable goes and comes. The test app had `DiPO.exe` call the two while the cable stayed in, once in a car:
+begins the next; `DiPO.exe` has it use both when the cable goes and comes. With `carplay_rejoin(1)` the core has `DiPO.exe` call the two while the cable stays in
+([core/rejoin30.c](../core/rejoin30.c)). It takes about 10 seconds.
 
-* The session ended after 0.27 seconds, and 0.9 seconds after the next one was begun the iPhone was connected again, with 748 × 856 set for it.
-* Then it took the screen each time that it was asked, six times, **but sent no picture**, neither a large nor a small one. Once it had been unplugged and connected, it did.
+**There has to be a pause between the two.** Without one the iPhone comes back and takes the screen each time that it is asked, but sends no picture until it is unplugged. In a car,
+with a custom test app:
 
-So something is missing that the cable brings about, and this core does not do it.
+| Pause | |
+|---|---|
+| 0.04 and 2.5 seconds | no picture |
+| 3, 3.5, 4 and 6 seconds | the full view came |
+
+An iPhone that has gone silent stays so: a further try did not help, also not with 15 seconds, only the cable did. So it is done once, with 3.5 seconds.
+
+* **It is only done if the code of the two functions is known**, by its checksum. Not during a call, with the reversing camera on, or if the app ended in the middle of it the last time.
+* **An iPhone begins several sessions within some seconds then**, and `DiPO.exe` says each time that it may never take the screen. So `let_go()` looks again after half a second, and does
+  its step up to six times. If the iPhone says no all the same, it is asked again. These two are always so on
+  an IHU 3.0, also without `carplay_rejoin(1)`.
+* **If the app is closed meanwhile**, `carplay_end()` waits until the next session has begun. Otherwise the car's own CarPlay would have none until the iPhone is unplugged.
+* **An iPhone keeps the size when the app is closed.** `data\full-phone` says which one that was, so that the next start of the app does not send it away for nothing.
+
+**The code in this core has only been tested on a PC.**
 
 ### Not known
 
-* What an iPhone needs to send pictures after it was made to connect once more. See above.
-* How it does with the reversing camera more often than that once (see above), with a call, and over hours.
+* How this core does with the reversing camera, with a call, and over hours. A custom test app did well with all three.
 * Whether it keeps up with 60 pictures a second.
 * Whether another IHU 3.0 behaves the same. This was one car.
 * In which mode the camera leaves the display if the app ends while the camera is on. Should it be the picture's mode, nothing puts the old one back until the head unit restarts.
@@ -290,4 +310,4 @@ For another version, these have to be found again, and a row with its checksum a
   unit gets the same swipes and turns the pages of its home screen with them, so both move (tried in a car). A way to keep the swipes from the
   head unit is not known. Taps alone could be passed on, with a button for full view: `screen_hole` leaves a place for one.
 * **Another size while connected.** `DipoClient.dll` shows no sign of a way to do it within one connection. Having the iPhone
-  [connect once more](#tried-connecting-once-more-without-unplugging) was tried on an IHU 3.0: it came back, but sent no picture.
+  [connect once more](#connecting-once-more-without-unplugging) is a way on an IHU 3.0. For a 3.2 it has not been looked at.
