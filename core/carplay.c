@@ -701,8 +701,8 @@ static DWORD worker(void *unused)
     if (ending) {                                      /* the unit's own CarPlay page comes next, perhaps: it needs the unit's size */
       if (ready && carplay_size && look()) { if (is.told) set_told(0); set_settings(0); log_sync(); }
       map_trying(0); map_asking(0);                    /* an orderly end: the unit did not go down */
-      ending = 2;
       if (phase >= WAITING) end_live(LIVE_NO);
+      ending = 2;                                      /* not before: carplay_end() then waits for the decoder, which end_live() stops */
       return 0;
     }
     if (ready && now - listed > 2000) { listed = now; programs(); }
