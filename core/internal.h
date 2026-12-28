@@ -66,8 +66,12 @@ void video_start(int width, int height, int crop_x, int crop_y, int crop_w, int 
 void video_push(const u8 *p, u32 n, u32 ts, int config);
 int video_room(void);                                  /* how many more video_push takes now */
 void video_stop(void);
-void video_closed(void);                               /* waits until it is */
+void video_closed(void);                               /* waits until it is. A 3.0: and until the display is as it was */
 void map_closed(void);
+/* An IHU 3.0 (video_plane 1): no picture comes back to the program. video_push gives them to graph30.c, which has the unit's filters decode them and show
+ * them on the video plane; video_pictures counts those. video_take gives none. */
+extern volatile int video_plane, video_opening;        /* opening: that can take seconds, and no picture is overdue meanwhile */
+void video_beat(void);                                 /* now and then: counts them, and sees whether the filters still work */
 void copy_large(u8 *to, const u8 *from, u32 n);        /* memory that is not cached, a multiple of 4 */
 void video_drawn(void);                                /* the picture that video_take gave has been drawn: for the log */
 u32 video_waited(void);                                /* how long ago, in ms, that picture came out of the decoder and was copied */

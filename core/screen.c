@@ -585,6 +585,7 @@ int carplay_place(int place, int x, int y, int w, int h)
 {
   int cw = carplay_w, ch = carplay_h;                  /* the other thread takes carplay_w away first */
   carplay_on(place);
+  if (carplay_plane) return place == PLACE_FULL && carplay_live == LIVE_YES && cw;      /* the unit draws it, where carplay.c says; nothing here */
   if (place == PLACE_NONE || carplay_live != LIVE_YES || !cw || w <= 0 || h <= 0) { screen_place(0, 0, 0, 0, 0); return 0; }
   if (place == PLACE_FULL) { screen_place(carplay_x, carplay_y, cw, ch, 0); return 1; }
   int rows = (int)((u32)(h * cw) / (u32)w);

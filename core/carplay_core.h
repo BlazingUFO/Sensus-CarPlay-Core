@@ -1,4 +1,4 @@
-/* carplay_core.h - all that an app needs to show CarPlay by itself on a Volvo Sensus head unit (IHU 3.2).
+/* carplay_core.h - all that an app needs to show CarPlay by itself on a Volvo Sensus head unit (IHU 3.2, or 3.0).
  *
  * The unit's own programs go on doing the talking with the iPhone. This makes them ask it for a larger picture at up to 60 a second, reads the
  * H.264 stream along with them, decodes it, draws it into your window and passes touches on. docs/how-it-works.md says how.
@@ -15,7 +15,8 @@
  *   carplay_press();                     from your MouseArea's onPressed
  *   carplay_end();                       when your app ends: the unit gets its own size back
  *
- * Everything is C and may be called from the window's thread; none of it waits, except carplay_end (2 seconds at most) and log_sync. */
+ * Everything is C and may be called from the window's thread; none of it waits, except carplay_end (2 seconds at most; on a 3.0 it can take longer, as
+ * the unit's display has to be put back) and log_sync. */
 #pragma once
 #include <ihu/ihu.h>
 #ifdef __cplusplus
@@ -39,9 +40,13 @@ enum {
 extern volatile int carplay_link;
 extern volatile int carplay_size;                      /* the iPhone's picture. 0: the unit's own size; 1: large from the next connection on; 2: large; 3: the unit's own from the next connection on */
 enum { LIVE_NO_DECODER = -4, LIVE_NO_PICTURE, LIVE_NO_ANSWER, LIVE_NO_RING, LIVE_NO, LIVE_ASKED, LIVE_YES };
-extern volatile int carplay_lent;                      /* 1: the camera, a call or a dark screen has the screen; 2: for three seconds after that. The unit may bring the app back on the home screen */
+extern volatile int carplay_lent;                      /* 1: the camera, a call or a dark screen has the screen; 2: for three seconds after that. The unit may bring the app back on the home screen. An IHU 3.0: always 0 */
 extern volatile int carplay_live;                      /* LIVE_YES: there is a picture. Below 0: why it ended; carplay_show(1) tries once more */
 extern volatile int carplay_x, carplay_y, carplay_w, carplay_h;      /* the picture, and where it is in full view. carplay_w 0: there is none */
+/* 1: an IHU 3.0. The picture is on the unit's video plane, UNDER your window, and only in full view: your page has to be see-through where the picture
+ * is while carplay_live is LIVE_YES (example/qml/main.qml), and there is nothing for screen_draw to draw. video_came is not called, and there is no
+ * tile, no screen_hole and no map on the driver display. */
+extern volatile int carplay_plane;
 
 /* ---- CarPlay ---- */
 void carplay_start(void);
