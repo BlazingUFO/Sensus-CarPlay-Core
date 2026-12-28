@@ -285,9 +285,16 @@ void session_open(int wireless)
   if (wide) {                                          /* seen in a car with a 3.0 */
     c.map_beside = 1;
     c.map_dpi = g_set.live_dpi;
-    c.map_edge_x = 80; c.map_edge_top = 44; c.map_edge_y = 72;     /* the gauges lie over both sides, and the car's frame over some rows above and below, there from row 411 on: measured on photographs */
+    static const int covered[3][3] = { { 80, 44, 72 }, { 40, 22, 36 }, { 0, 0, 0 } };      /* the car's own theme: the gauges lie over both sides, and the car's frame over some rows above
+                                                                                            and below, there from row 411 on, measured on photographs. A theme with a larger opening: half
+                                                                                            of that, until one is measured. And all of the plane */
+    const int *cov = covered[g_set.live_area < 0 || g_set.live_area > 2 ? 0 : g_set.live_area];
+    c.map_edge_x = g_set.live_edge_x >= 0 ? g_set.live_edge_x : cov[0]; c.map_edge_top = g_set.live_edge_top >= 0 ? g_set.live_edge_top : cov[1]; c.map_edge_y = g_set.live_edge_y >= 0 ? g_set.live_edge_y : cov[2];
+    if (c.map_edge_x > 300) c.map_edge_x = 300;        /* something of 640x480 stays */
+    if (c.map_edge_top + c.map_edge_y > 400) { c.map_edge_top = 44; c.map_edge_y = 72; }
+    LOG("[session] the live map: the phone is told that %d points at each side, %d above and %d below are covered on the driver display (area %d)", c.map_edge_x, c.map_edge_top, c.map_edge_y, g_set.live_area);
     t_ours = !g_set.map_card && !turn_refused;
-    if (t_ours) { c.map_edge_top = STRIP_Y + STRIP_H + 6; c.protocol = 43; }      /* the lowest that leaves the card out. From 5.0 on other things change as well */
+    if (t_ours) { if (c.map_edge_top < STRIP_Y + STRIP_H + 6) c.map_edge_top = STRIP_Y + STRIP_H + 6; c.protocol = 43; }      /* the lowest that leaves the card out. From 5.0 on other things change as well */
     else if (c.protocol < 6) c.protocol = 6;           /* 1.1 knows nothing of displays; aasdk, which has their fields, asks for 1.6 */
   }
   aac_asked = c.aac = wireless && g_set.wifi_aac && !aac_refused;

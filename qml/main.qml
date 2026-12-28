@@ -72,6 +72,7 @@ Item {
     property int mapView: -1                       // what the car has the driver display show, 2 is taken for the map, -1: not known
     property int map: 0                            // a small map on the driver display, 1: when no route runs, 2: always, 3: a live one
     property int transparency: 20                  // of the card with the next turn on that live map, in percent
+    property int mapArea: 0                         // how much of the live map the driver display's theme leaves free: 0 as the car's own, 1 larger, 2 all of it
     property int picturesAhead: 4                   // how many pictures the phone sends over a cable before an answer; fewer is quicker to the touch
     property int pages: 0                          // 1: these pages although the phone's picture could be shown, from the small view's gear
 
@@ -403,6 +404,12 @@ Item {
                 Text { anchors { left: parent.left; leftMargin: 140; verticalCenter: parent.verticalCenter } text: "Advanced"; color: plane.ink; font.pixelSize: 38 }
             }
             Step { objectName: "picturesAhead"; width: parent.width; height: 116; name: "Frames ahead (cable)"; hint: "Over a cable: fewer is quicker to the touch, more is smoother. 4 as it comes; it takes hold when the phone next connects"; now: plane.picturesAhead; lo: 1; hi: 12; onPicked: plane.command(17, value) }
+            Card {
+                objectName: "mapArea"; width: parent.width; height: 190
+                Choice { width: parent.width; height: 88; name: "Live map area"; values: [0, 1, 2]; texts: ["Standard", "Larger", "Full"]; now: plane.mapArea; onPicked: plane.command(18, value) }
+                Text { x: 24; y: 88; width: parent.width - 48; wrapMode: Text.WordWrap; color: plane.soft; font.pixelSize: 21
+                       text: "How much of the live map shows on the driver display. Standard is the car's own look. Larger and Full are for a driver display theme with a bigger opening for the map: the phone then spreads its map and signs over it. It takes hold when the phone next connects" }
+            }
         }
     }
 }

@@ -107,6 +107,8 @@ tap(*find("Advanced")); check("the advanced button opens the advanced screen", r
 _step = root.findChild(QObject, "picturesAhead")
 _c = _step.mapToScene(QPointF(_step.width() - 50, _step.height() / 2)); commands.clear(); tap(int(_c.x()), int(_c.y()))
 check("frames ahead + sends command 17, one more than the default", commands == [(17, 5)], commands)
+commands.clear(); tap(*find("Full")); check("the live map area: Full sends command 18", commands == [(18, 2)], commands)
+_card = root.findChild(QObject, "mapArea"); check("the advanced screen fits", _card.mapToScene(QPointF(0, _card.height())).y() <= 56 + 856, _card.mapToScene(QPointF(0, _card.height())).y())
 tap(*find("Back")); check("back closes the advanced screen", root.property("advanced") is False)
 
 for label, want in (("1080p", (3, 1080)), ("60", (4, 60)), ("Dark", (6, 2))):
