@@ -87,7 +87,9 @@ If the car says *"a newer version is installed"*, build the file again with high
 
 * CarPlay is shown **in full view only**. The home button ends it, and the button in the tile leads back.
 * There is no map on the driver display, so the first start does not ask about it.
-* After the reversing camera the car's own CarPlay page may come up and close the app. Open it again then. Please try that while parked.
+* After the reversing camera CarPlay comes back by itself. This has only been tried with a test app, so please try it while parked first.
+* An iPhone that was connected before the app was opened is made to connect once more, which takes about 10 seconds. Not during a call. If it does not come
+  back, the app says so: unplug it and connect it again.
 
 ### The map on the driver display (experiment)
 
@@ -125,7 +127,7 @@ Good to know:
   size** sets it again.
 * The reversing camera, calls and messages of the car come first. CarPlay comes back after them, in full view if it was there before.
 * The app keeps the logs of its last three runs in its own folder on the head unit. It copies them to a USB stick only if you have
-  made a folder named `CarPlay-logs` on it, and sends them nowhere.
+  made a folder named `CarPlay-logs` on it, and sends them nowhere. The log is also in `\HDD3\homebrew\logs\CarPlayFull` on the head unit, where other apps can read it. It does not say where you touched.
 * You are responsible for driving safely and for the law where you drive.
 
 ## How it works
