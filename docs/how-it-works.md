@@ -187,15 +187,14 @@ found in one car with an IHU 3.0, with a custom test app, in December 2026, and 
 | The screen is the phone's | owner 3 and 4 | owner 2 as well |
 | What the iPhone is told | one place, for all | an entry in a list for each connection, but the first one counts: `told_first()` |
 | Pictures asked for | 60 a second | 30 a second |
-| While the camera or a call has the screen | "CarPlay" is noted (`LENT`) | the core only waits, and asks again half a second after it |
+| The screen is lent to the camera or a call | owner 1 and 2 | owner 1 |
 | After an iPhone has connected | asked once its first word has come | asked after a second |
 
 A new iPhone is also told that the car has the screen and that it may never take it. Only when the car takes the screen back from the unit's own CarPlay does that change. So
 before the first question the car is made to take it back once: `let_go()`. That, and the rows from "Something else" to "What the iPhone is told", with the addresses, was found by kaamo5 for
 [Lysview](https://github.com/kaamo5/lysviewv2.0). The ring is the same.
 
-The last two rows are what this core did for both before. The newer way writes to `INPUT + 0x40`, and relies on what `DiPO.exe` does with a word that it has noted already. For an IHU 3.0
-neither has been read out of the program yet, so it is not done there.
+The last row is what this core did for both before. The newer way writes to `INPUT + 0x40`. What is at that place on an IHU 3.0 has not been read out of the program yet, so it is not done there.
 
 In the code, what is done differently is in files of its own, and `carplay.c` does not ask which unit it is on: [core/car30.c](../core/car30.c) has what differs in talking with
 `DiPO.exe` (`car` in [core/car.h](../core/car.h)), and [core/plane.c](../core/plane.c) with [core/graph30.c](../core/graph30.c) what differs in decoding and showing (`picture_way` in
@@ -241,9 +240,15 @@ before it, the surface is left alone, and hidden once the display is given back 
 camera came on over a picture once in the car: the picture was off the screen 15 ms after the app had noticed, and the filters were gone after 44 ms. The display was not in the camera's mode yet then.
 **That it is already has only been tested on a PC.**
 
-**After the camera the car's own CarPlay page comes up and closes the app.** Seen that one time: 14 seconds after the camera had come on the menu said "CarPlay", the phone was given the
-screen for the unit's own page, and the app was closed. Opened again, it had the full view without unplugging. On an IHU 3.2 `LENT` is there against this. On an IHU 3.0 nothing is done against it yet:
-first it has to be read out of this `DiPO.exe` what it does with a word that it has noted already.
+**After the camera the car's own CarPlay page came up and closed the app.** 14 seconds after the camera had come on the menu said "CarPlay", the phone was given the
+screen for the unit's own page, and the app was closed. `LENT` is there against this, as on an IHU 3.2: `D9E75D0D` too passes over a word that it has noted already, and sets the mark at `input + 0x38`.
+What is different: only owner 1 is the camera or a call, 2 is the phone. And the word "CarPlay" also takes the screen from the camera, if it comes right after the camera's word, so
+who has the screen is then put back with it (`menu_was_first()`).
+
+The menu says "CarPlay" at the end even if full view was left meanwhile with the key for the home screen. So `LENT` goes on then, without a picture, until the camera is off, and `carplay_lent` is 2 for three seconds after it as ever.
+
+A test app that does the same has run in a car: the full view came back about 2 seconds after the camera, each time, and the app stayed open when the home key was pressed meanwhile.
+**The code in this core has only been tested on a PC.**
 
 **The menu's word that the camera is on can be lost.** `DiPO.exe` only notes down what it is told and comes to it some milliseconds later. If the app says something in between, that
 is what counts in the end. So `take()` looks again right before it writes, puts the menu's word back if it was first (`menu_was_first()`), and stops asking if only a trace of it is left. When the app

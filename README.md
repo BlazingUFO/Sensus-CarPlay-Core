@@ -88,8 +88,8 @@ Read `carplay_link`, `carplay_size` and `carplay_live` to tell the user how thin
 * **The picture lies under your window**, and only in full view. Your page has to be see-through where the picture is while `carplay_live` is
   `LIVE_YES`. With the example's window, declare `property int under: 0` in your page and use it as [the example's page](example/qml/main.qml)
   does. A page without it is left out: the app then says that the car has another CarPlay program, and changes nothing.
-* **The car's own CarPlay page can come up after the reversing camera** and close your app, which then has to be opened again.
-  [Why](docs/how-it-works.md#take-care).
+* **After the reversing camera** the full view comes back by itself. This version of it has not run in a car yet.
+  [How](docs/how-it-works.md#take-care).
 
 ## Tests
 
