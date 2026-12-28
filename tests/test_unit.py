@@ -17,7 +17,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 
 STORIES = ["show", "small", "menu", "jam", "silent", "nothing", "gone", "stale", "other", "closed", "refused", "back", "busy", "leave", "own", "faster", "clock", "swipes", "broken", "early", "again", "tile", "smalltile", "rival", "connecting", "wrongplaces", "show_new", "menu_new", "leave_new", "tile_new", "other_new", "connecting_new", "wrongplaces_new",
-           "map", "mapchip", "mapkeys", "mapslow", "mapother", "map_new", "mapdown", "maptries", "mapback", "mapwrong", "mapdeaf", "maptaken", "share", "shareknown", "shareother", "sharedown", "sharetwice", "early4"]
+           "map", "mapchip", "mapkeys", "mapslow", "mapother", "map_new", "mapdown", "maptries", "mapback", "mapwrong", "mapdeaf", "maptaken", "share", "shareknown", "shareother", "sharedown", "sharetwice", "early4", "direct", "directother", "directfew", "directstart"]
 if len(sys.argv) < 2 or sys.argv[1] not in STORIES + ["speed"]:              # speed: for test_speed.py
     with ThreadPoolExecutor(min(len(STORIES), os.cpu_count() or 1)) as pool:       # each story is a program of its own
         done = list(pool.map(lambda s: subprocess.run([sys.executable, __file__, s] + sys.argv[1:], text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT), STORIES))
@@ -82,7 +82,7 @@ def wstr(a, n=None):
 
 def alloc(n):
     global heap_at
-    n = max(8, (n + 7) & ~7)
+    n = max(16, (n + 15) & ~15)
     if spare.get(n): a = spare[n].pop(); uc.mem_write(a, b"\0" * n)
     else:
         a, heap_at = heap_at, heap_at + n + 16
@@ -196,6 +196,7 @@ MAY_WRITE = re.compile(re.escape(HOME) + r"data|^\\UH\d\\CarPlay-logs\\view-\d+\
 class Share:
     """memory that the graphics read too, and what they make of it: each dot of a texture is four bytes of it"""
     AT, STEP, SIZE = 0x94000000, 0x200000, 0x800000
+    high, uniform, two_bytes = {}, {}, False
     pieces, images, textures, order, frame, last, seen, rows, failed = {}, {}, {}, "", 0, 0, [], [], []
 
     def make():
@@ -203,18 +204,18 @@ class Share:
         i = next(i for i in range(4) if i not in Share.pieces); Share.pieces[i] = 1
         at = Share.AT + i * Share.STEP; w32(about, w, h, 0, at, at, 0x41BF7384); return 0x7B000010 + i
     def image():
-        assert (arg(1), arg(2)) == (0, 0x30B0); w, h, kind, at = struct.unpack("<4I", uc.mem_read(arg(3), 16)); assert (w, h) == (192, 1344); Share.two_bytes = kind != 2; Share.images[at + 1] = at; return at + 1
+        assert (arg(1), arg(2)) == (0, 0x30B0); w, h, kind, at = struct.unpack("<4I", uc.mem_read(arg(3), 16)); assert w == 192 and not at & 15; Share.high[at] = h; Share.two_bytes = kind != 2; Share.images[at + 1] = at; return at + 1
     def written(at):                                     # not one that is on the screen or was until just now
         if (at - Share.AT) % Share.STEP == 0 and at in Share.seen[-2:]: Share.failed.append(at)
     def read(w, h):
         """what the program for shared pictures makes of the texture, dot by dot"""
-        a = Share.textures[Share.last]; all_ = bytes(uc.mem_read(a, 768 * 1344)); m = lambda x, y: all_[y * 768 + x]
+        a = Share.textures[Share.last]; all_ = bytes(uc.mem_read(a, 768 * Share.high[a])); top, end = Share.high[a] * 2 // 3, round(Share.uniform[2][1]); up = end - round(end * Share.uniform[1][1]); assert Share.uniform[3] == (top, Share.high[a]); m = lambda x, y: all_[y * 768 + x]
         swap = STORY == "shareknown"                     # these graphics have red and blue the other way round
-        def byte(x, y): i = x & 3; i = i if (Share.order == "rgba") == swap else (2, 1, 0, 3)[i]; return m((x & ~3) + i, y) if STORY != "shareother" and not Share.two_bytes else 9
+        def byte(x, y): i = x & 3; i = i if (Share.order == "rgba") == swap else (2, 1, 0, 3)[i]; return m((x & ~3) + i, y) if STORY != "shareother" and not Share.two_bytes and not (STORY == "directother" and a < Share.AT) else 9
         limit, out = (lambda v: max(0, min(255, round(v)))), bytearray()
-        Y = [[byte(x, y) for x in range(w)] for y in range(h)]; C = [[byte(x, 896 + y) for x in range(w)] for y in range(h // 2)]
+        Y = [[byte(x, up + y) for x in range(w)] for y in range(h)]; C = {y: [byte(x, top + y) for x in range(w)] for y in range(max(0, up // 2 - 1), end // 2)}
         def colour(x, y, k):
-            px, py = x // 2, y // 2; qx, qy = max(0, min(w // 2 - 1, px + (1 if x & 1 else -1))), max(0, min(h // 2 - 1, py + (1 if y & 1 else -1)))
+            px, py = x // 2, (up + y) // 2; qx, qy = max(0, min(w // 2 - 1, px + (1 if x & 1 else -1))), max(0, min(end // 2 - 1, py + (1 if y & 1 else -1)))
             return (9 * C[py][2 * px + k] + 3 * C[py][2 * qx + k] + 3 * C[qy][2 * px + k] + C[qy][2 * qx + k]) / 16 - 128
         for y in reversed(range(h)):
             for x in range(w):
@@ -400,13 +401,16 @@ def on_call(_uc, at, _size, _):
             p = dec.ports[u32(a + 8)]
             if n == "omx.get": w32(a, *p)
             else:
-                p[:] = struct.unpack("<24I", uc.mem_read(a, 96))
+                if u32(a + 8) == 1 and u32(a + 16) > 6 and STORY in ("share", "shareknown", "directfew"): r = 0x80001005
+                else: p[:] = struct.unpack("<24I", uc.mem_read(a, 96))
                 if p[2]: p[6] = p[14] * p[15] * 3 // 2
     elif n == "omx.allocate":
         b = alloc(0x4C); w32(b, 0x4C, 0, alloc(arg(4)), arg(4)); w32(arg(1), b); dec.buffers[arg(2)].append(b)
-        if sum(len(x) for x in dec.buffers.values()) == 10: omx_state(dec, 2)
-    elif n == "omx.free": assert dec.state == 1; b = arg(2); dec.buffers[arg(1)].remove(b); [spare.setdefault(sizes.pop(x), []).append(x) for x in (u32(b + 8), b)]
-    elif n == "omx.fill": dec.free_out.append(arg(1))
+        if sum(len(x) for x in dec.buffers.values()) == dec.ports[0][4] + dec.ports[1][4]: omx_state(dec, 2)
+    elif n == "omx.free": assert dec.state == 1; b = arg(2); assert u32(b + 8) not in Share.images.values(), "a buffer goes while the graphics have it"; dec.buffers[arg(1)].remove(b); [spare.setdefault(sizes.pop(x), []).append(x) for x in (u32(b + 8), b)]
+    elif n == "omx.fill":
+        assert arg(1) not in dec.free_out; dec.free_out.append(arg(1))
+        if u32(arg(1) + 8) in Share.seen[-2:]: Share.failed.append(u32(arg(1) + 8))
     elif n == "omx.empty": b = arg(1); assert dec.state == 3; dec.inputs.append((bytes(uc.mem_read(u32(b + 8), u32(b + 0x10))), b)); assert u32(b + 0x40) == 0x10
     # Qt
     elif n == "?fromWCharArray@QString@@SA?AV1@PBGH@Z": t = wstr(arg(1), arg(2)); a = alloc(2 * len(t) + 2); wput(a, t); w32(arg(0), a); r = arg(0)
@@ -432,9 +436,10 @@ def on_call(_uc, at, _size, _):
     elif n.startswith("??0"): r = arg(0)
     # OpenGL ES, and memory shared with it
     elif n == "eglCreateImageKHR": r = Share.image()
-    elif n == "eglDestroyImageKHR": del Share.images[arg(1)]; r = 1
+    elif n == "eglDestroyImageKHR": gone = Share.images.pop(arg(1)); r = 1; Share.seen[-2:] = [0 if x == gone and gone < Share.AT else x for x in Share.seen[-2:]]      # let go: another decoder may have that memory next
     elif n == "glEGLImageTargetTexture2DOES": Share.textures[drawn["bound"]] = Share.images[arg(1)]
     elif n == "glShaderSource": t = cstr(u32(arg(2))); Share.order = t[14:18] if t.startswith("#define BYTES ") else Share.order
+    elif n == "glGetUniformLocation": r = {"part": 1, "size": 2, "rows": 3, "hole": 4, "y": 5, "c": 6}[cstr(arg(1))]
     elif n == "glGenFramebuffers": w32(arg(1), 9)
     elif n == "glBindFramebuffer": Share.frame = arg(1) if arg(1) == 9 else 0
     elif n == "glCheckFramebufferStatus": r = 0x8CD5
@@ -456,7 +461,9 @@ def on_call(_uc, at, _size, _):
         drawn.setdefault("into", []).append(drawn["bound"]); arg(6) != 0x1908 and rows.append(bytes(uc.mem_read(arg(8) + 748 * 3, 748)))
     elif n.startswith("?setSamples@"): props["samples"] = arg(1)
     elif n == "glUniform3fv": drawn["hole"] = struct.unpack("<3f", uc.mem_read(arg(2), 12))
-    elif n == "glUniform2fv": drawn["part"] = struct.unpack("<2f", uc.mem_read(arg(2), 8))
+    elif n == "glUniform2fv":
+        Share.uniform[arg(0)] = struct.unpack("<2f", uc.mem_read(arg(2), 8))
+        if arg(0) == 1 and not Share.frame: drawn["part"] = Share.uniform[1]
     elif n == "glViewport": drawn["last"] = tuple(arg(i) for i in range(4))
     elif n == "glDrawArrays" and Share.frame: Share.last = drawn["bound"]
     elif n == "glDrawArrays":
@@ -1396,6 +1403,38 @@ def sharetwice():
     check("twice: never again", not Share.seen and "share-bad" in marks() and "share-try" not in marks() and "share-try-2" not in marks(), marks())
 
 
+def direct():
+    put(HOME + "data\\share-good"); connected(); live(); advance(5000); seen = lambda: Share.seen[-1] < Share.AT
+    check("shared memory is known to be good: after it come the decoder's own buffers, once one was read as it should be", drawn["shared"] and seen() and "read as they should be, used from now on" in the_log() and "direct-good" in os.listdir(real(HOME + "data")), re.findall(r".*\[shared\].*", the_log()))
+    w, n, t = work["written"], len(Decoder.given), drawn["n"]; late.clear(); advance(4000); w, n = (work["written"] - w) / (len(Decoder.given) - n), len(Decoder.given) - n
+    check("nothing is copied any more, and every picture is drawn at once", w < 60000 and n > 230 and drawn["n"] - t > 230 and max(late) < 1, (w, n, drawn["n"] - t, max(late)))
+    check("each picture is whole; the decoder never gets a buffer that is on the screen or was until just now", good_rows() and not Share.failed, Share.failed[:5])
+    place(3); advance(1500); check("in the tile too", seen() and drawn["at"] == place_of(8, 320, 748, 576), drawn["at"])
+    place(2); advance(3000); check("off the screen: the graphics let go of the buffers before they are gone", Decoder.freed == 1 and not [a for a in Share.images.values() if a < Share.AT], Share.images)
+    check("the mark for bad ends is gone", "direct-try" not in marks(), marks())
+    place(4); check("back again: the new decoder's buffers", until(lambda: props["live"] == 2, 6000) and (advance(2500), seen())[1] and the_log().count("read as they should be") == 2, re.findall(r".*\[shared\].*", the_log()))
+    check("and no mark while it is used again: the power may go at any time", "direct-try" not in marks(), marks())
+    Car.unplug(); advance(2000); Car.connect(); check("and after the iPhone was unplugged", until(lambda: props["live"] == 2, 9000) and (advance(3500), seen())[1], props)
+    for _ in range(3): Car.menu(0); advance(1500); Car.menu(6); advance(4000)
+    check("and after the camera, three times", props["live"] == 2 and good_rows() and not Share.failed, (props, Share.failed[:5]))
+    end_it(); check("the app ends while it is so: all is given back", not Share.pieces and not Share.images and "exit 0" in the_log() and marks() == ["share-good"] and "direct-try" not in os.listdir(real(HOME + "data")), (Share.pieces, Share.images))
+
+
+def directother():
+    put(HOME + "data\\share-good"); connected(); live(); advance(6000)
+    check("graphics that cannot read the decoder's own buffers: found out unseen, and shared memory stays", drawn["shared"] and min(Share.seen) >= Share.AT and "own buffers: not used" in the_log() and all(a >= Share.AT for a in Share.images.values()) and good_rows() and not Share.failed, re.findall(r".*\[shared\].*", the_log()))
+
+
+def directfew():
+    put(HOME + "data\\share-good"); connected(); live(); advance(6000)
+    check("a decoder that gives no more buffers: shared memory stays", drawn["shared"] and min(Share.seen) >= Share.AT and "no more than 6 buffers can be had" in the_log() and drawn["n"] > 300, re.findall(r".*\[(?:shared|video)\].*", the_log())[:9])
+
+
+def directstart():
+    [put(HOME + "data\\" + f) for f in ("share-good", "direct-try")]; connected(); live(); advance(6000)
+    check("the last start ended with the decoder's own buffers: this one goes without them, but with shared memory", drawn["shared"] and min(Share.seen) >= Share.AT and "direct-try-2" in os.listdir(real(HOME + "data")) and Decoder.ports[1][4] == 6, os.listdir(real(HOME + "data")))
+
+
 def early4():
     put(HOME + "data\\dim-60"); put(HOME + "data\\dim-chip"); put(HOME + "data\\map-try"); Dim.begin(); start(); place(3); press(2, 1); advance(500); Dim.server(); advance(500)
     Car.connect(); soon_done.clear(); Car.hum(); Car.put(Car.SESSION, 3); Dim.connect(); advance(400); Car.put(Car.SESSION, 4); then = now
@@ -1433,5 +1472,5 @@ broken = [hex(a) for a, n in sizes.items() if bytes(uc.mem_read(a + n, 16)) != b
 check("no write behind a block of memory", not broken, broken)
 errors = [x for x in the_log().splitlines() if "ERROR" in x or " there is no " in x]
 if VERBOSE: print(the_log())
-check("no errors in the log but those expected", STORY in ("mapslow", "mapwrong", "mapdeaf", "mapother", "mapdown", "maptries", "sharedown", "sharetwice", "broken", "silent", "busy", "nothing", "gone", "stale", "other", "wrongplaces", "closed", "refused") or CASE == "map_new" or not errors, errors)
+check("no errors in the log but those expected", STORY in ("mapslow", "mapwrong", "mapdeaf", "mapother", "mapdown", "maptries", "sharedown", "sharetwice", "directstart", "broken", "silent", "busy", "nothing", "gone", "stale", "other", "wrongplaces", "closed", "refused") or CASE == "map_new" or not errors, errors)
 sys.exit(1 if fails else 0)

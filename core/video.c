@@ -45,11 +45,24 @@ static u32 slot_in, slot_out, slots_full;
 /* ---- the pictures ---- */
 static u8 *picture[4];
 static u32 picture_room;
-static u32 pic_ready[4];                               /* when each was copied out of the decoder */
-static u32 pic_came[4];                                /* when each came from the phone */
+enum { OWN = SHARES, MOST = MOST_LENT };                           /* pictures from OWN on are the decoder's own buffers */
+static u32 pic_ready[OWN + MOST];                      /* when each was copied out of the decoder, or came out */
+static u32 pic_came[OWN + MOST];                                /* when each came from the phone */
 static int pic_w, pic_h, newest = -1, showing = -1, looking = -1, before = -1, is_fresh, picture_mode;      /* before: shown until just now, the graphics may still read it */
 static int share_row, share_rows, made, filling;     /* of video_share's; made: counts the changes between those and our own; filling: one is being written */
 static u8 *own[4];
+/* the decoder's own buffers for the drawing thread, without any copy: see video_lend in internal.h */
+static int lend, held = -1, lendable, lend_rows, back[64];      /* held: the one that is kept to try it out; back: those that the decoder gets back */
+static u32 lend_number, back_in, back_out;
+static void let(int i) { if (i >= OWN && i != newest && i != showing && i != before) { back[back_in++ % 64] = i - OWN; SetEvent(filled_event); } }      /* with the lock */
+static void forget(void)
+{
+  int a = newest, b = showing, c = before;
+  newest = showing = before = -1;
+  let(a);
+  if (b != a) let(b);
+  if (c != a && c != b) let(c);
+}
 
 void video_push(const u8 *p, u32 n, u32 ts, int config)
 {
@@ -89,7 +102,6 @@ static volatile int broken;                            /* errors since the last 
 #define PORT_WORDS 24
 static u32 port[2][PORT_WORDS];
 static u32 first_port;
-#define MOST 32
 static omx_buffer *in_all[MOST], *out_all[MOST];
 static omx_buffer *in_free[MOST], *out_full[64];
 static volatile u32 in_put, in_got, out_put, out_got;
@@ -185,6 +197,15 @@ static int shut(void)
   if (soft.on) soft_end();
 #endif
   if (!dec) return 0;
+#ifndef SECOND
+  lock_in(&lk);                                        /* its buffers go: first nobody may look at them any more */
+  lend = lendable = 0; held = -1; back_out = back_in;
+  if (newest >= OWN) newest = -1;
+  if (showing >= OWN) showing = -1;
+  if (before >= OWN) before = -1;
+  lock_out(&lk);
+  screen_buffers_gone();
+#endif
   LOG("[video] closing the decoder, %u pictures were given to it, %u kB", fed, fed_bytes >> 10);
   if (at_state == STATE_RUN && !go_to(STATE_IDLE, "idle")) reached(STATE_IDLE, "idle");
   if (at_state == STATE_IDLE) go_to(STATE_LOADED, "loaded");
@@ -200,6 +221,58 @@ static int shut(void)
   dec = 0;
   return 0;
 }
+
+#ifndef SECOND
+int video_more;
+static int more;                                       /* this decoder was asked for more buffers */
+static int set_port(u32 *p)
+{
+  u32 had = p[4];
+  more = 0;
+  if (p[2] != first_port && video_more) {              /* the screen keeps three: the newest, the one on show, and that before it. The decoder is to have as many as ever */
+    p[4] = p[5] + 3;
+    if (!dec->set(dec, P_PORT, p)) { more = 1; return 0; }
+    LOG("[video] no more than %u buffers can be had", had);
+    p[4] = had;
+  }
+  return dec->set(dec, P_PORT, p);
+}
+static void can_lend(int x, int y)
+{
+  const u32 *p = port[1];
+  int good = more && p[4] >= p[5] + 3 && p[14] == SHARE_ROW && p[15] && !x && !y;
+  for (u32 i = 0; i < p[4] && good; i++) good = !((u32)out_all[i]->data & 15) && out_all[i]->room >= p[14] * p[15] * 3 / 2;
+  if (more && !good) LOG("[video] the buffers cannot be used by the graphics themselves");
+  lock_in(&lk); lendable = good; lend = 0; held = -1; back_out = back_in; lend_rows = (int)p[15]; lend_number++; lock_out(&lk);
+}
+int video_buffers(u8 **data, int *rows, u32 *number)
+{
+  int n = 0;
+  if (!work) return 0;
+  lock_in(&lk);
+  if (lendable) {
+    n = (int)port[1][4]; *rows = lend_rows; *number = lend_number;
+    for (int i = 0; i < n; i++) data[i] = out_all[i]->data;
+  }
+  lock_out(&lk);
+  return n;
+}
+void video_lend(int how, u32 number)
+{
+  if (!work) return;
+  lock_in(&lk);
+  if (lendable && number == lend_number) {
+    if (held >= 0) { back[back_in++ % 64] = held; held = -1; }
+    if (lend == LEND_ALL && how != LEND_ALL && newest >= OWN) forget();
+    lend = how;
+  }
+  lock_out(&lk);
+  SetEvent(filled_event);
+}
+int video_held(void) { return lend == LEND_ONE ? held : -1; }
+#else
+static int set_port(u32 *p) { return dec->set(dec, P_PORT, p); }
+#endif
 
 #define TRY(what, call) do { int e_ = (call); LOGD("[video] " what ": %x", e_); if (e_) { LOGE("[video] " what " failed: %x", e_); return 0; } } while (0)
 
@@ -230,7 +303,7 @@ static int open_decoder(int w, int h)
     show_port("as it was", p);
     p[12] = (u32)w; p[13] = (u32)h;
     if (i) { p[14] = (u32)((w + 31) & ~31); p[15] = (u32)((h + 31) & ~31); p[20] = NV12; }
-    TRY("port settings wanted", dec->set(dec, P_PORT, p));
+    TRY("port settings wanted", set_port(p));
   }
   u32 f[7] = { 0x1C, 0, first_port + 1, 0, 0, NV12, 0 };
   int e = dec->set(dec, P_FORMAT, f);
@@ -262,6 +335,9 @@ static int open_decoder(int w, int h)
     int r = dec->fill(dec, out_all[i]);
     if (r) { LOGE("[video] giving output buffer %u: %x", i, r); return 0; }
   }
+#ifndef SECOND
+  can_lend(now.x, now.y);
+#endif
   LOG("[video] the decoder runs");
   return 1;
 }
@@ -335,7 +411,7 @@ static DWORD decoder(void *unused)
 #endif
       config_n = config_all = 0; open = 0; bad = 0;
       lock_in(&lk);
-      if (!wanted) { newest = showing = before = -1; slot_out = slot_in; }
+      if (!wanted) { forget(); slot_out = slot_in; }
       lock_out(&lk);
     }
     while (wanted && seen == asked) {
@@ -349,6 +425,7 @@ static DWORD decoder(void *unused)
         open = soft_begin() || open_decoder(now.w, now.h) ? 1 : -1;
 #else
         open = open_decoder(now.w, now.h) ? 1 : -1;
+        if (open < 0 && more) { LOGE("[video] not with more buffers: once more, as ever"); shut(); video_more = 0; open = open_decoder(now.w, now.h) ? 1 : -1; }
 #endif
         if (open < 0) { LOGE("[video] there will be no picture"); video_failed = 1; shut(); }
       }
@@ -423,7 +500,7 @@ static void share(u8 *const *to, int row, int rows)    /* with the lock */
   if (!to && !share_row) return;
   for (int i = 0; i < 4; i++) { if (!share_row) own[i] = picture[i]; picture[i] = to ? to[i] : own[i]; }
   share_row = to ? row : 0; share_rows = rows;
-  newest = showing = before = -1; made++;
+  forget(); made++;
 }
 void video_share(u8 *const *to, int row, int rows) { if (!work) return; lock_in(&lk); share(to, row, rows); lock_out(&lk); }
 int video_writes(void) { return filling; }
@@ -438,7 +515,7 @@ static int to_fill(u32 need, u32 w, u32 h, int *row, int *rows, int *mark)      
   lock_in(&lk); int ours = !share_row; lock_out(&lk);
   if (ours && picture_room < need) {
     lock_in(&lk);
-    newest = showing = looking = before = -1;
+    forget(); looking = -1;
     for (int i = 0; i < 4; i++) picture[i] = ihu_alloc(need);     /* the old ones are left: one may be on its way to the screen */
     picture_room = picture[0] && picture[1] && picture[2] && picture[3] ? need : 0;
     lock_out(&lk);
@@ -494,7 +571,9 @@ static void keep(const omx_buffer *b)
   lock_in(&lk);
   filling = 0;
   if (mark != made) { lock_out(&lk); return; }         /* the pictures lie elsewhere since then: the next one */
+  int old = newest;
   pic_w = (int)w; pic_h = (int)h; newest = to; is_fresh = 1; pic_came[to] = came_at(b); pic_ready[to] = GetTickCount();
+  let(old);
   lock_out(&lk);
   video_pictures++;
   if (video_came) video_came();
@@ -506,10 +585,38 @@ static void keep(const omx_buffer *b)
   if (++count == 300) { LOGD("[video] taking a picture over: %u ms on average, %u at most, %u of 300 over 15 ms", sum / 300, most, slow); count = sum = most = slow = 0; }
 }
 
+static void refill(omx_buffer *b)
+{
+  b->filled = 0; b->offset = 0; b->flags = 0;
+  int e = dec ? dec->fill(dec, b) : -1;
+  if (e && picture_mode) LOGE("[video] giving an output buffer back: %x", e);
+}
+static int number_of(const omx_buffer *b) { for (int i = 0; i < MOST; i++) if (out_all[i] == b) return i; return -1; }
+static int kept(const omx_buffer *b)                   /* a picture that is wanted. 1: the decoder does not get its buffer back yet */
+{
+  int k = number_of(b), stays = 0;
+  if (k >= 0 && lend == LEND_ALL && !b->offset) {
+    lock_in(&lk);
+    if (lend == LEND_ALL) {
+      int old = newest;
+      pic_w = now.cw; pic_h = now.ch; newest = OWN + k; is_fresh = 1; pic_came[OWN + k] = came_at(b); pic_ready[OWN + k] = GetTickCount();
+      let(old);
+      stays = 1;
+    }
+    lock_out(&lk);
+    if (stays) { video_pictures++; if (video_came) video_came(); return 1; }
+  }
+  keep(b);
+  lock_in(&lk);
+  if (k >= 0 && lend == LEND_ONE && held < 0 && !b->offset) { held = k; stays = 1; }
+  lock_out(&lk);
+  return stays;
+}
+
 static DWORD taker(void *unused)
 {
 #ifdef SECOND
-  u32 kept = 0;
+  u32 last = 0;
 #endif
   (void)unused;
   touch_stack(8);
@@ -518,6 +625,8 @@ static DWORD taker(void *unused)
     for (;;) {
       omx_buffer *b = 0;
       int run;
+      lock_in(&lk); if (back_out != back_in) b = out_all[back[back_out++ % 64]]; run = picture_mode; lock_out(&lk);
+      if (b) { if (run) refill(b); continue; }
       lock_in(&lk); run = picture_mode; if (out_got != out_put) b = out_full[out_got++ % 64]; lock_out(&lk);
       if (!b) break;
       if (!run) continue;
@@ -527,17 +636,15 @@ static DWORD taker(void *unused)
         u32 a = GetTickCount() - came_at(b);
         if (a < 5000) { age.decoded += a; age.n++; if (a > age.most) age.most = a; }
 #ifdef SECOND                                          /* no more than are drawn. The wait comes first, so that the newest one is always taken, also when no other follows */
-        u32 gap = (u32)map_gap(), gone = GetTickCount() - kept;
+        u32 gap = (u32)map_gap(), gone = GetTickCount() - last;
         if (gone < gap) Sleep(gap - gone);
-        kept = GetTickCount();
+        last = GetTickCount();
 #endif
         int newer;
         lock_in(&lk); newer = out_got != out_put; lock_out(&lk);
-        if (newer) { skipped++; video_pictures++; } else keep(b);
+        if (newer) { skipped++; video_pictures++; } else if (kept(b)) continue;
       } else LOGD("[video] an empty buffer has come out, flags %x", b->flags);
-      b->filled = 0; b->offset = 0; b->flags = 0;
-      int e = dec ? dec->fill(dec, b) : -1;
-      if (e && picture_mode) LOGE("[video] giving an output buffer back: %x", e);
+      refill(b);
     }
   }
   return 0;
@@ -561,9 +668,10 @@ const u8 *video_take(const u8 **uv, int *w, int *h, int *fresh, int *which)
   if (!work) return 0;
   lock_in(&lk);
   if (newest >= 0) {
-    if (showing != newest) before = showing;
-    *fresh = is_fresh || showing != newest; is_fresh = 0; showing = newest; r = picture[newest]; *w = pic_w; *h = pic_h;
-    *uv = r + (share_row ? share_row * share_rows : pic_w * pic_h); *which = share_row ? newest : -1;
+    *fresh = is_fresh || showing != newest; is_fresh = 0; *w = pic_w; *h = pic_h;
+    if (showing != newest) { int old = before; before = showing; showing = newest; let(old); }
+    if (newest >= OWN) { r = out_all[newest - OWN]->data; *uv = r + SHARE_ROW * lend_rows; *which = newest; }
+    else { r = picture[newest]; *uv = r + (share_row ? share_row * share_rows : pic_w * pic_h); *which = share_row ? newest : -1; }
   }
   lock_out(&lk);
   return r;

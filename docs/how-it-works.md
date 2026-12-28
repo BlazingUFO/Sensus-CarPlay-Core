@@ -68,7 +68,7 @@ first picture. Pictures in the car's own size are left to it.
   the first 60 pictures are copied in both ways in turn, and the faster way is kept.
 * **Skipping.** If a newer picture has come out of the decoder already, the older one is not copied at all.
 * **Three textures in turn.** The graphics may still be reading the last picture when the next one is written over it. Whether turns are faster is
-  tried out with the first 480 pictures, and the faster way is kept. The `[draw]` lines of the log say how long each step takes. Not measured in a car yet.
+  tried out with the first 480 pictures, and the faster way is kept. The `[draw]` lines of the log say how long each step takes. In a car all of them took 12 to 13 ms a picture, so shared memory (below) took their place.
 * **Colours** are converted by the graphics chip, from two textures (brightness, and colour in pairs).
 * **Anti-aliasing** is off in the example, as it costs a lot of drawing. If no picture was drawn at the last start, it is on again.
 
@@ -109,8 +109,15 @@ by side, and a shader of its own takes them apart.
 
 Nobody has described this for the unit, so it has to prove itself. Test pictures are drawn unseen and every dot is compared. Then it is timed beside the
 other way, and stays only if it is faster (`data\share-good`, `share-bad`). If a start ends badly twice while it is new, it is not used again.
-With the format that `GraphicsLib.dll` says, a car found every dot wrong and went on in the other way. With 2 it has not been in
-a car yet: the log's `[shared]` lines say how it went.
+With the format that `GraphicsLib.dll` says, a car found every dot wrong and went on in the other way. With 2 (0.3.4)
+every dot was right, and a picture took 2.9 ms of the drawing thread instead of 13.3.
+
+**Without any copy.** Once shared memory is known to be good, the decoder is asked for three more output buffers than it needs, and the graphics get
+textures of these buffers themselves. One decoded picture is held back and tried out unseen: 16 rows of it, as the graphics read them, against what the
+processor reads. If they are the same, pictures are drawn straight from the decoder's memory. A buffer goes back to the decoder only when it
+is neither the newest picture, nor the one on the screen, nor the one before that; and before the decoder closes, the graphics let go of all of them.
+If anything of this fails, it stays with shared memory (`data\direct-good`, `direct-bad`, and two bad ends as above). This has not been in a car
+yet.
 
 ## 6. The map on the driver display
 

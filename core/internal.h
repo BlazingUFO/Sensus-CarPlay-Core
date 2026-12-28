@@ -76,14 +76,28 @@ int video_writes(void);                                /* one is just being writ
 /* the newest picture: planes of w x h bytes and w/2 x h/2 pairs; 0: none. Drawing thread only; it stays valid until the next call. */
 const u8 *video_take(const u8 **uv, int *w, int *h, int *fresh, int *which);      /* which: of video_share's four; -1: none of them */
 
+/* Without even that copy: the graphics read the decoder's own buffers. It is asked for three more of them (video_more, from the next stream on). The
+ * drawing thread makes textures of them; tries one out that is kept for it (LEND_ONE, video_held) while pictures go the other way still; and then
+ * has video_take give them as `which` from SHARES on (LEND_ALL). number: which decoder is meant; another one has other buffers. */
+enum { LEND_NONE, LEND_ONE, LEND_ALL, MOST_LENT = 32 };
+extern int video_more;
+int video_buffers(u8 **data, int *rows, u32 *number);  /* how many there are, 0: they cannot be had */
+void video_lend(int how, u32 number);                  /* the one that was held goes back */
+int video_held(void);                                  /* its number, -1: none yet */
+
 /* ---- shared.c ---- */
 enum { SHARES = 4, SHARE_ROW = 768, SHARE_ROWS = 896, SHARE_ALL = SHARE_ROWS * 3 / 2 };      /* the largest picture is 748 x 856; the colours come behind it */
 enum { SHARE_NO, SHARE_NEW, SHARE_GOOD };
-int shared_may(void);                                  /* SHARE_...: what earlier starts have found */
+enum { TRY_SHARED, TRY_DIRECT };                       /* what is new, and may end a start badly: noted in data */
+int try_may(int what);                                 /* once for each start. SHARE_...: what earlier starts have found */
+void try_mark(int what, int on);                       /* it begins, or it is over */
+void try_found(int what, int well);                    /* what came of it: for the next start */
 int shared_begin(void);                                /* on the drawing thread. 1: there is an image of each of the four, not tried out yet */
 void *shared_image(int which);
 u8 *shared_memory(int which);
-void shared_works(int well);                           /* what came of it: for the next start */
 void shared_end(void);                                 /* nothing may be drawn from them any more */
+void *image_make(u32 at, int rows);                    /* of memory with rows of SHARE_ROW bytes */
+void image_end(void *image);
 /* screen.c */
 void screen_end(void);
+void screen_buffers_gone(void);                        /* on the decoder's thread: returns once nothing is drawn from its buffers any more */
