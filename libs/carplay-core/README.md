@@ -57,8 +57,9 @@ Then, in the car:
 If you write your own window, this is what it has to do:
 
 ```c
-static const core_app app = { data_folder, L"MyApp-logs" };
-core_start(&app);                                   /* the log */
+static const core_app app = { data_folder, L"MyApp-logs", L"MyApp" };
+core_start(&app);                                   /* the log, also in \HDD3\homebrew\logs\MyApp */
+carplay_rejoin(1);                                  /* an IHU 3.0: an iPhone that is connected already gets the full size without being unplugged */
 carplay_start();                                    /* before Qt: the iPhone may connect meanwhile */
 screen_start();                                     /* then screen_draw on QQuickWindow::afterRendering */
 video_came = redraw;                                /* on the decoder's thread: only pass a signal on */
@@ -78,7 +79,8 @@ Read `carplay_link`, `carplay_size` and `carplay_live` to tell the user how thin
 * **One app at a time.** Only the first app on this core that runs has CarPlay. The others get `LINK_RIVAL` until it has ended. Lysview is
   recognised too.
 * **One size for each connection.** The iPhone lays CarPlay out for the size it was told when it connected. So the tile shows the lower
-  part of the full view, and an iPhone that was connected before your app was opened stays at 748 × 480 until it is connected again.
+  part of the full view, and an iPhone that was connected before your app was opened stays at 748 × 480 until it is connected again. On an IHU 3.0
+  the core can do that without the cable, in about 10 seconds: `carplay_rejoin(1)`. [How](docs/how-it-works.md#connecting-once-more-without-unplugging).
 * **Nothing is changed for good.** Everything is in memory, and a restart of the head unit brings back the car's own size. If the head unit
   goes down within a minute of a start, the next start leaves the size alone.
 * **You are responsible** for what your app shows to somebody who is driving, and for the law where it is used.
@@ -88,8 +90,8 @@ Read `carplay_link`, `carplay_size` and `carplay_live` to tell the user how thin
 * **The picture lies under your window**, and only in full view. Your page has to be see-through where the picture is while `carplay_live` is
   `LIVE_YES`. With the example's window, declare `property int under: 0` in your page and use it as [the example's page](example/qml/main.qml)
   does. A page without it is left out: the app then says that the car has another CarPlay program, and changes nothing.
-* **The car's own CarPlay page can come up after the reversing camera** and close your app, which then has to be opened again.
-  [Why](docs/how-it-works.md#take-care).
+* **After the reversing camera** the full view comes back by itself. This version of it has not run in a car yet.
+  [How](docs/how-it-works.md#take-care).
 
 ## Tests
 

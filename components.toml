@@ -120,7 +120,7 @@ jobs = 1                            # graph30 measures time
 [suite.carplay-core]
 of = ["libs/carplay-core"]
 os = "ubuntu-latest"
-steps = ["{py} libs/carplay-core/build.py", "{py} libs/carplay-core/tests/test_a9.py", "{py} libs/carplay-core/tests/test_graph30.py",
+steps = ["{py} libs/carplay-core/build.py", "{py} libs/carplay-core/tests/test_a9.py", "{py} libs/carplay-core/tests/test_h264.py", "{py} libs/carplay-core/tests/test_graph30.py",
          "{py} libs/carplay-core/tests/test_speed.py", "{py} libs/carplay-core/tests/test_page.py"]
 
 [suite.carplay-core-emulator]
@@ -130,7 +130,7 @@ steps = ["{py} libs/carplay-core/build.py", "{py} libs/carplay-core/build.py --f
 each = "{py} tools/items.py names libs/carplay-core/tests/test_unit.py STORIES"
 run = "{py} libs/carplay-core/tests/test_unit.py {0}"
 jobs = 4
-shards = 2
+shards = 6
 
 [suite.carplay-full-page]
 of = ["carplay-full"]
@@ -145,4 +145,4 @@ steps = ["{py} libs/carplay-core/build.py --app apps/carplay-full", "{py} libs/c
 each = "{py} tools/items.py names libs/carplay-core/tests/test_unit.py STORIES"
 run = "{py} libs/carplay-core/tests/test_unit.py {0}"
 jobs = 4
-shards = 2
+shards = 6

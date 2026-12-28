@@ -41,7 +41,9 @@ Item {
             width: parent.width - 72; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap
             color: "#ffffff"; font.pixelSize: 32
             text: plane.car === -3 ? "Another CarPlay app is running. Only one can." : plane.car === -2 ? "This car has another CarPlay program: " + (plane.sum >>> 0).toString(16).toUpperCase() + ". Nothing was changed."
-                : plane.car === -1 ? "The car's CarPlay program is out of reach." : plane.car === 0 ? "Looking for the car's CarPlay program." : plane.car === 1 ? "Connect the iPhone."
+                : plane.car === -1 ? "The car's CarPlay program is out of reach." : plane.car === 0 ? "Looking for the car's CarPlay program."
+                : plane.live === 3 ? "The iPhone connects once more, for the full view. This takes about 10 seconds." : plane.live === -5 ? "The iPhone did not come back. Unplug it and connect it again."      // car is 1 then
+                : plane.car === 1 ? "Connect the iPhone."
                 : plane.live < 0 ? "CarPlay did not come (" + plane.live + "). " + (plane.full ? "Tap to try again." : "Tap for full view.") : plane.live === 1 ? "Opening CarPlay." : plane.full ? "Tap to open CarPlay." : "Tap for full view."
         }
         MouseArea {
