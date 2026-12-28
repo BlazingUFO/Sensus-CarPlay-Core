@@ -1056,8 +1056,8 @@ def story_1():
     check("the microphone is heard: %d bytes" % len(p.mic), len(p.mic) >= 2048 * 15 and ("mic", 20) in Car.log and p.mic[:2048] == struct.pack("<1024h", *[(k * 9) % 2000 - 1000 for k in range(1024)]))
     p.message(7, 0x8005, pb((1, 0))); advance(300); check("and closed", not Car.mic_open)
     drive = lambda: [one(unpb(one(m, 13)), 1) for c, _, k, m in p.got if (c, k) == (3, 0x8003) and one(m, 13) is not None]
-    check("restricted until the car speaks", drive() == [27], drive())
-    tell_car(2, 0, 0, who=Car.hu); advance(100); tell_car(2, 3, 1, who=Car.hu); advance(100); check("standing, then driving", drive() == [27, 0, 27], drive())
+    check("standing until the car speaks: it says nothing as long as it stands", drive() == [0], drive())
+    tell_car(2, 3, 1, who=Car.hu); advance(100); tell_car(2, 1, 0, who=Car.hu); advance(100); check("driving, then standing", drive() == [0, 27, 0], drive())
     dark = lambda: one(unpb(one(p.last(3, 0x8003), 10)), 1)
     Car.night = 1; advance(2500); check("night, by the value the unit has stored", dark() == 1)
     Car.signal = 1; advance(2500); check("the car's signal says day: it counts for more than the stored value", dark() == 0)

@@ -9,7 +9,7 @@
 static aa *core;
 static lock lk, ui_lk;
 static ui_state ui;
-static int restricted = 1, at_night, on_screen, crop_x, crop_y, used_w, used_h, by_air;
+static int restricted, at_night, on_screen, crop_x, crop_y, used_w, used_h, by_air;
 static int part = 10000, part_h, look;                 /* session_part; the lines shown; look: tell the log whether the phone took the new layout */
 static u32 stats_at, started_at, part_at;
 static int map_ours, map_over;                         /* an IHU 3.0 with the live map: this session's map goes to cluster.c; over: not in this session any more */
