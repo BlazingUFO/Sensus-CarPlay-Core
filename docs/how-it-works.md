@@ -249,7 +249,8 @@ first it has to be read out of this `DiPO.exe` what it does with a word that it 
 is what counts in the end. So `take()` looks again right before it writes, puts the menu's word back if it was first (`menu_was_first()`), and stops asking if only a trace of it is left. When the app
 gives the screen back in that same moment it can still be lost; then the display's mode is what keeps the picture away.
 
-**The radio.** The test app had `AudioPriority = 0` in its `app.conf`, as the example has, and the radio went silent as soon as the app was opened. With 1 it goes on.
+**The radio.** With `AudioPriority = 0` (media) in `app.conf` the radio goes silent as soon as the app is opened. With 1 (other), as in the example, it goes on, and
+a phone call over CarPlay works all the same. Both were seen in a car with an IHU 3.0.
 
 ### Tried: connecting once more without unplugging
 
