@@ -552,8 +552,8 @@ static void map_remembered(void)
 {
   if (there(L"key-try")) { LOGE("[map] the last start ended while the iPhone was asked for a whole picture of the map: not asked any more"); no_mark(L"key-try"); leave_mark(L"key-bad"); }
   int rate = there(L"dim-60") ? 60 : there(L"dim-30") ? 30 : 0;
-  dim_chip = there(L"dim-chip");
-  if (there(L"soft-try")) { LOGE("[map] the last start ended while the processor's decoder began: the unit's own is used"); no_mark(L"soft-try"); dim_chip = 1; leave_mark(L"dim-chip"); }
+  dim_chip = there(L"map-chip");                       /* up to 0.3.0 the page had a choice, in dim-chip: not read any more */
+  if (there(L"soft-try")) { LOGE("[map] the last start ended while the processor's decoder began: the unit's own is used"); no_mark(L"soft-try"); dim_chip = 1; leave_mark(L"map-chip"); }
   if (!rate) return;
   if (there(L"map-try-2") && there(L"map-try")) { LOGE("[map] twice the unit went down while the iPhone connected: it is left off"); map_trying(0); map_mark(0); dim_state = DIM_GIVEN_UP; return; }
   if (there(L"map-try")) { LOG("[map] the unit went down while the iPhone connected"); leave_mark(L"map-try-2"); no_mark(L"map-try"); }
@@ -608,6 +608,7 @@ static DWORD worker(void *unused)
     if (trying && (ending || (int)(now - trying) > SETTLE_MS)) { trying = 0; no_mark(L"full-try"); }
     if (ending) {                                      /* the unit's own CarPlay page comes next, perhaps: it needs the unit's size */
       if (ready && carplay_size && look()) { if (is.told) set_told(0); set_settings(0); log_sync(); }
+      map_trying(0); map_asking(0);                    /* an orderly end: the unit did not go down */
       ending = 2;
       if (state) end_live(LIVE_NO);
       return 0;
@@ -644,14 +645,18 @@ static DWORD worker(void *unused)
     if (!state) {
       if (!go) { if (carplay_live > 0) carplay_live = LIVE_NO; continue; }
       /* An iPhone that is still connecting (3) is not asked yet: its connection then takes the screen anew, and DiPO.exe has the menu switch to its
-       * own CarPlay page, which ends this app (seen once in a car). After 5 seconds it is asked all the same. */
-      static u32 connecting;
+       * own CarPlay page, which ends this app (seen once in a car). After 5 seconds it is asked all the same. The same in the first moment after it
+       * has connected (4): three of the eight times in cars that it was asked at once; from 0.2 seconds on never. */
+      static u32 connecting, connected;
+      static int before = -1;
+      if (is.session == 4 && before != 4) connected = before >= 0 ? now | 1 : 0;      /* there already when the app started: no wait */
+      before = (int)is.session;
       if (carplay_link != LINK_PHONE) { connecting = 0; if (carplay_live > 0) carplay_live = LIVE_NO; continue; }
       if (is.session != 4) {
         if (!connecting) { connecting = now | 1; LOG("[car] the iPhone is still connecting: it is asked after that"); }
         carplay_live = LIVE_ASKED;
         if ((int)(now - connecting) < 5000) continue;
-      }
+      } else if (connected && (int)(now - connected) < 1000) { carplay_live = LIVE_ASKED; continue; }
       connecting = 0;
       LOG("[car] CarPlay is to be shown; size %d", carplay_size);
       tries = 0; changed = now - 1000; taken = 0;
@@ -772,7 +777,7 @@ static DWORD fingers(void *unused)
   return 0;
 }
 
-void carplay_start(void) { map_remembered(); first_size(); thread_start("carplay", worker, 0, 128 * 1024, 249); thread_start("fingers", fingers, 0, 0, 249); }
+void carplay_start(void) { pieces_init(); map_remembered(); first_size(); thread_start("carplay", worker, 0, 128 * 1024, 249); thread_start("fingers", fingers, 0, 0, 249); }
 void carplay_resize(void) { new_size = 1; }
 void carplay_show(int on) { if (on && carplay_live < 0) carplay_live = LIVE_NO; wanted = on; }
 void carplay_on(int place) { full = place; }
@@ -782,4 +787,5 @@ void carplay_end(void)
   display_show(0);                                     /* the driver display is the car's again */
   ending = 1;
   for (int i = 0; i < 100 && (ending != 2 || display_state > 0); i++) Sleep(20);
+  screen_end();
 }

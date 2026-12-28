@@ -359,5 +359,5 @@ void dim_map(int rate)
   on = rate != 0; map_mark(rate ? dim_rate : 0); changed = 1;
   no_asking = 0; keep_mark(L"key-bad", 0);             /* chosen anew: it may be tried again */
 }
-void dim_way(int chip) { dim_chip = chip != 0; keep_mark(L"dim-chip", dim_chip); }      /* from the next connection on: another decoder would need a whole picture */
+void dim_way(int chip) { dim_chip = chip != 0; keep_mark(L"map-chip", dim_chip); }      /* from the next connection on: another decoder would need a whole picture */
 void map_was_on(int rate) { no_asking = has_mark(L"key-bad"); dim_rate = rate; dim_state = DIM_WAITS; on = 1; changed = 1; }

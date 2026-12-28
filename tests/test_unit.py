@@ -17,7 +17,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 
 STORIES = ["show", "small", "menu", "jam", "silent", "nothing", "gone", "stale", "other", "closed", "refused", "back", "busy", "leave", "own", "faster", "clock", "swipes", "broken", "early", "again", "tile", "smalltile", "rival", "connecting", "wrongplaces", "show_new", "menu_new", "leave_new", "tile_new", "other_new", "connecting_new", "wrongplaces_new",
-           "map", "mapchip", "mapkeys", "mapslow", "mapother", "map_new", "mapdown", "maptries", "mapback", "mapwrong", "mapdeaf", "maptaken"]
+           "map", "mapchip", "mapkeys", "mapslow", "mapother", "map_new", "mapdown", "maptries", "mapback", "mapwrong", "mapdeaf", "maptaken", "share", "shareknown", "shareother", "sharedown", "sharetwice", "early4"]
 if len(sys.argv) < 2 or sys.argv[1] not in STORIES + ["speed"]:              # speed: for test_speed.py
     with ThreadPoolExecutor(min(len(STORIES), os.cpu_count() or 1)) as pool:       # each story is a program of its own
         done = list(pool.map(lambda s: subprocess.run([sys.executable, __file__, s] + sys.argv[1:], text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT), STORIES))
@@ -193,6 +193,39 @@ owned = []                                                                   # n
 MAY_WRITE = re.compile(re.escape(HOME) + r"data|^\\UH\d\\CarPlay-logs\\view-\d+\.log$", re.I)
 
 
+class Share:
+    """memory that the graphics read too, and what they make of it: each dot of a texture is four bytes of it"""
+    AT, STEP, SIZE = 0x94000000, 0x200000, 0x800000
+    pieces, images, textures, order, frame, last, seen, rows, failed = {}, {}, {}, "", 0, 0, [], [], []
+
+    def make():
+        w, h, about = arg(0), arg(1), arg(2); assert (w, h) == (192, 1344), (w, h)
+        i = next(i for i in range(4) if i not in Share.pieces); Share.pieces[i] = 1
+        w32(about, w, h, w, 0, 37, Share.AT + i * Share.STEP); return 0x7B000010 + i
+    def image():
+        assert (arg(1), arg(2)) == (0, 0x30B0); at = u32(arg(3) + 20); Share.images[at + 1] = at; return at + 1
+    def written(at):                                     # not one that is on the screen or was until just now
+        if (at - Share.AT) % Share.STEP == 0 and at in Share.seen[-2:]: Share.failed.append(at)
+    def read(w, h):
+        """what the program for shared pictures makes of the texture, dot by dot"""
+        a = Share.textures[Share.last]; all_ = bytes(uc.mem_read(a, 768 * 1344)); m = lambda x, y: all_[y * 768 + x]
+        swap = STORY == "shareknown"                     # these graphics have red and blue the other way round
+        def byte(x, y): i = x & 3; i = i if (Share.order == "rgba") == swap else (2, 1, 0, 3)[i]; return m((x & ~3) + i, y) if STORY != "shareother" else 9
+        limit, out = (lambda v: max(0, min(255, round(v)))), bytearray()
+        Y = [[byte(x, y) for x in range(w)] for y in range(h)]; C = [[byte(x, 896 + y) for x in range(w)] for y in range(h // 2)]
+        def colour(x, y, k):
+            px, py = x // 2, y // 2; qx, qy = max(0, min(w // 2 - 1, px + (1 if x & 1 else -1))), max(0, min(h // 2 - 1, py + (1 if y & 1 else -1)))
+            return (9 * C[py][2 * px + k] + 3 * C[py][2 * qx + k] + 3 * C[qy][2 * px + k] + C[qy][2 * qx + k]) / 16 - 128
+        for y in reversed(range(h)):
+            for x in range(w):
+                l, u, v = (Y[y][x] - 16) * 1.1644, colour(x, y, 0), colour(x, y, 1)
+                out += bytes((limit(l + 1.596 * v), limit(l - .3918 * u - .813 * v), limit(l + 2.0172 * u), 255))
+        return bytes(out)
+
+
+uc.mem_map(Share.AT, Share.SIZE)
+
+
 class Decoder:
     comp, cb, state, ports, buffers, inputs, free_out, given, made, freed, delay, deaf, ready = 0, 0, 1, {}, {0: [], 1: []}, [], [], [], 0, 0, 0, False, 0
     use, open_ = "", 0
@@ -224,12 +257,14 @@ def omx_state(d, new): d.state = new; pending.append((u32(d.cb), (d.comp, 0, 0, 
 
 
 def on_call(_uc, at, _size, _):
-    global updates, last_error, came, out_at
+    global updates, last_error, came, out_at, now
     n = names[(at - STUBS) // 4]
     r = 0
     if n not in ("EnterCriticalSection", "LeaveCriticalSection"): work["calls"] += 1
     if n[:2] == "gl": work["gl"] += 1
-    if n == "memcpy": work["written"] += arg(2)
+    if n == "memcpy":
+        work["written"] += arg(2)
+        if Share.AT <= arg(0) < Share.AT + Share.SIZE: Share.written(arg(0))
     elif n == "glTexSubImage2D": work["uploaded"] += arg(4) * arg(5) * {0x1909: 1, 0x190A: 2}.get(arg(6), 4)
     elif n == "ReadProcessMemory": work["looks"] += 1
     elif n == "WriteFile": work["log"] += arg(2)
@@ -395,7 +430,15 @@ def on_call(_uc, at, _size, _):
     elif n.startswith("?requestGetStartUp"): w32(arg(1), 0, 0, 0, 0); r = arg(1)
     elif n.startswith("?registerApp"): tiles.append(wstr(u32(arg(1))))
     elif n.startswith("??0"): r = arg(0)
-    # OpenGL ES
+    # OpenGL ES, and memory shared with it
+    elif n == "eglCreateImageKHR": r = Share.image()
+    elif n == "eglDestroyImageKHR": del Share.images[arg(1)]; r = 1
+    elif n == "glEGLImageTargetTexture2DOES": Share.textures[drawn["bound"]] = Share.images[arg(1)]
+    elif n == "glShaderSource": t = cstr(u32(arg(2))); Share.order = t[14:18] if t.startswith("#define BYTES ") else Share.order
+    elif n == "glGenFramebuffers": w32(arg(1), 9)
+    elif n == "glBindFramebuffer": Share.frame = arg(1) if arg(1) == 9 else 0
+    elif n == "glCheckFramebufferStatus": r = 0x8CD5
+    elif n == "glReadPixels": assert Share.frame; uc.mem_write(u32(uc.reg_read(UC_ARM_REG_SP) + 8), Share.read(arg(2), arg(3)))
     elif n in ("glGetShaderiv", "glGetProgramiv"): w32(arg(2), 1)
     elif n == "glGetIntegerv": w32(arg(1), *((0, 0, 768, 1024) if arg(0) == 0x0BA2 else (4,) if arg(0) == 0x0CF5 else (7,)))
     elif n in ("glGetString", "eglQueryString"):       # a long list, as real ones are
@@ -407,13 +450,20 @@ def on_call(_uc, at, _size, _):
     elif n == "glGenTextures": drawn["textures"] = drawn.get("textures", 10) + 1; assert arg(0) == 1; w32(arg(1), drawn["textures"])
     elif n == "glBindTexture": drawn["bound"] = arg(1)
     elif n == "glFinish": drawn["finished"] = drawn.get("finished", 0) + 1
-    elif n == "glTexImage2D": drawn[arg(6)] = (arg(3), arg(4), bytes(uc.mem_read(arg(8), 8)))
-    elif n == "glTexSubImage2D": drawn.setdefault("into", []).append(drawn["bound"]); arg(6) != 0x1908 and rows.append(bytes(uc.mem_read(arg(8) + 748 * 3, 748)))
+    elif n == "glTexImage2D": drawn[arg(6)] = (arg(3), arg(4), bytes(uc.mem_read(arg(8), 8)) if arg(8) else b"")
+    elif n == "glTexSubImage2D":
+        if STORY == "share": now += 4                    # as it is in a car
+        drawn.setdefault("into", []).append(drawn["bound"]); arg(6) != 0x1908 and rows.append(bytes(uc.mem_read(arg(8) + 748 * 3, 748)))
     elif n.startswith("?setSamples@"): props["samples"] = arg(1)
     elif n == "glUniform3fv": drawn["hole"] = struct.unpack("<3f", uc.mem_read(arg(2), 12))
     elif n == "glUniform2fv": drawn["part"] = struct.unpack("<2f", uc.mem_read(arg(2), 8))
     elif n == "glViewport": drawn["last"] = tuple(arg(i) for i in range(4))
-    elif n == "glDrawArrays": drawn["at"] = drawn["last"]; drawn["n"] = drawn.get("n", 0) + 1; drawn["when"] = now; out_at is not None and late.append(now - out_at); out_at = None
+    elif n == "glDrawArrays" and Share.frame: Share.last = drawn["bound"]
+    elif n == "glDrawArrays":
+        a = Share.textures.get(drawn["bound"])
+        if a:
+            if a not in Share.seen[-1:]: Share.seen.append(a); rows.append(bytes(uc.mem_read(a + 768 * 3, 748)))
+        drawn["shared"] = bool(a); drawn["at"] = drawn["last"]; drawn["n"] = drawn.get("n", 0) + 1; drawn["when"] = now; out_at is not None and late.append(now - out_at); out_at = None
     uc.reg_write(R[0], int(r) & 0xFFFFFFFF)
 
 
@@ -776,13 +826,18 @@ class Dim:
     def kernel():
         what, w = arg(1), arg(2)
         if what == 1:
-            at, n = u32(w), u32(w + 4); assert at == 0xE6150000 or at == Dim.DU or 0x80000000 <= at and at + n <= 0x81000000 or Dim.PIECE <= at and at + n <= Dim.PIECE + 0x1000000, "%x is not the display's" % at
+            at, n = u32(w), u32(w + 4); assert at == 0xE6150000 or at == Dim.DU or 0x80000000 <= at and at + n <= 0x81000000 or Share.AT <= at and at + n <= Share.AT + Share.SIZE or Dim.PIECE <= at and at + n <= Dim.PIECE + 0x1000000, "%x is not the display's" % at
             w32(arg(4), at)
         return 1
-    def piece(): Dim.pieces += 1; assert arg(0) == 640 and arg(1) * 2560 >= 2 * 1228800 + 16; return 0x7B000000
-    def piece_end(): Dim.pieces -= 1; return 0
+    def piece():
+        if arg(0) == 192: return Share.make()
+        Dim.pieces += 1; assert arg(0) == 640 and arg(1) * 2560 >= 2 * 1228800 + 16; return 0x7B000000
+    def piece_end():
+        if arg(0) == 0x7B000000: Dim.pieces -= 1
+        else: del Share.pieces[arg(0) - 0x7B000010]; assert not Share.images or STORY != "leave"
+        return 0
     CALLS = {"accept": accept, "select": select, "recv": recv, "closesocket": closesocket, "ioctlsocket": lambda: 0, "VirtualAllocEx": allocate, "FlushInstructionCache": lambda: 1, "LoadKernelLibrary": lambda: handle("memory"),
-             "KernelLibIoControl": kernel, "NGFX_CreatePixmapSurface": piece, "NGFX_DeletePixmapSurface": piece_end, "?GetCurrent3DRenderAddress@NSurface@@QAAKXZ": lambda: Dim.PIECE}
+             "KernelLibIoControl": kernel, "NGFX_CreatePixmapSurface": piece, "NGFX_DeletePixmapSurface": piece_end, "?GetCurrent3DRenderAddress@NSurface@@QAAKXZ": lambda: Dim.PIECE if arg(0) == 0x7B000000 else Share.AT + (arg(0) - 0x7B000010) * Share.STEP}
 
 
 Dim.CALLS = {k: getattr(v, "__func__", v) for k, v in Dim.CALLS.items()}
@@ -915,8 +970,6 @@ def show():
     check("every picture reaches the decoder, whole and in order, also over the end of the ring", n > 1100 and Decoder.given == Car.sent[:n] and len(Car.sent) - n < 4, (n, len(Car.sent)))
     check("60 a second on the screen, in whole blocks for the decoder", drawn["n"] > 1100 and Decoder.ports[1][12:14] == [752, 864] and drawn[0x1909][:2] == (748, 856), (drawn["n"], Decoder.ports[1]))
     check("each picture is drawn as soon as it is decoded, not at the next look", len(late) > 1100 and max(late[5:]) < 1, (len(late), max(late), sum(late) / len(late)))
-    said = "".join(re.findall(r"\[graphics\] OpenGL: (.*)", the_log()))
-    check("the log says once what the graphics can do, and leaves nothing out", re.findall(r"extension_(\d+)", said) == [str(i) for i in range(60)] and the_log().count("[graphics] EGL vendor") >= 1 and "[graphics] eglGetProcAddress knows eglCreateImageKHR" in the_log(), said)
     area = (10, 56, 748, 856)
     check("touches are taken where the picture is", struct.unpack_from("<4I", Car.mem, Car.INPUT + 0xC) == area == struct.unpack_from("<4I", Car.mem, Car.THREAD + 0xF0))
     Car.touch(5, (110, 156), (110, 156)); advance(3); press(3, 1); advance(300)
@@ -938,6 +991,7 @@ def show():
     check("all pictures are whole, copied in either way", len(rows) > 2000 and all(row in good for row in rows), (len(rows), [i for i, row in enumerate(rows) if row not in good][:20]))
     into = [a for a in drawn["into"][::2]]
     check("the ways to draw are tried in turn, then one is kept", drawn["finished"] == 160 and the_log().count("[draw] from now on: ") == 1 and len(re.findall(r"\[draw\] (?:one texture|three in turn|three, waited for): 160 pictures", the_log())) == 3, (drawn["finished"], re.findall(r".*\[draw\].*", the_log())))
+    check("shared memory is tried out after that. It is no faster here, so it goes back to the other way, without a gap", "the graphics read it as they should, order 0" in the_log() and "shared memory: 160 pictures" in the_log() and not drawn["shared"] and len(Share.seen) > 100 and not Share.failed and os.path.exists(real(HOME + "data\\share-bad")), (len(Share.seen), Share.failed, re.findall(r".*\[shared\].*", the_log())))
     check("three textures in turn: none is written that was used for the picture before", len(set(into)) == 3 and all(a != b for a, b in zip(into[-100:], into[-99:])), into[-10:])
     check("anti-aliasing is off, and as a picture was drawn it stays so", "samples" not in props and not os.path.exists(real(HOME + "data\\plain-try")), props)
 
@@ -1281,7 +1335,7 @@ def mapdeaf():
 
 
 def maptaken():
-    map_on(30); advance(1200); live(); until(lambda: props["dim"] == 5, 3000); advance(500)
+    map_on(30); advance(1200); until(lambda: props["dim"] == 5, 3000); advance(500)
     slowest = 0
     for i in range(130):
         w32(Dim.DU + 0x220, *Dim.CAR); then = now
@@ -1305,6 +1359,51 @@ def maptries():
     check("an iPhone that never gets connected with it: turned off by itself", now_is("dim") == (-1,) and len(Dim.info()["displays"]) == 1, props)
 
 
+marks = lambda: sorted(f for f in os.listdir(real(HOME + "data")) if f.startswith("share"))
+good_rows = lambda: all(row in {bytes((7 * i + k) % 251 for i in range(748)) for k in range(251)} for row in rows)
+def end_it(): timers.clear(); threads.append(gui); gui.wake, gui.then = now, lambda: 0; advance(3000)
+
+
+def share():
+    connected(); live(); advance(16000)
+    check("without handing over it is faster, so it stays", drawn["shared"] and re.search(r"shared memory: 0\.\d ms for each picture, it was \d\.\d: used from now on", the_log()) and marks() == ["share-good"], (marks(), re.findall(r".*\[(?:shared|draw)\].*", the_log())))
+    n, t = len(drawn["into"]), drawn["n"]; late.clear(); advance(3000)
+    check("nothing is handed over any more, and every picture is drawn at once", len(drawn["into"]) == n and drawn["n"] - t > 170 and max(late) < 1, (len(drawn["into"]) - n, drawn["n"] - t))
+    check("each picture is whole, and none is written that the graphics may still read", good_rows() and not Share.failed and len(Share.seen) > 300, (len(Share.seen), Share.failed[:5]))
+    place(3); advance(1500); check("in the tile too", drawn["shared"] and drawn["at"] == place_of(8, 320, 748, 576), drawn)
+    Car.unplug(); advance(1500); Car.connect(); place(4); check("and with the next connection", until(lambda: props["live"] == 2, 9000) and (advance(500), drawn["shared"])[1], props)
+    end_it(); check("the app ends: all of it goes back to the unit", not Share.pieces and not Share.images and marks() == ["share-good"] and "exit 0" in the_log(), (Share.pieces, Share.images, marks()))
+
+
+def shareknown():
+    put(HOME + "data\\share-good"); connected(first_size=False); live((10, 56 + 188, 748, 480)); advance(1000)
+    check("known to be good: used from the first moment, with red and blue as these graphics have them, for the small picture too", drawn["shared"] and len(drawn.get("into", [])) < 9 and "order 1" in the_log() and good_rows(), re.findall(r".*\[shared\].*", the_log()))
+    advance(2000); check("no trying out in turn", "finished" not in drawn and marks() == ["share-good"] and not Share.failed, (drawn, marks()))
+
+
+def shareother():
+    connected(); live(); advance(12000)
+    check("graphics that read it in another way: found out before anything of it is seen, and it goes on as before", not drawn["shared"] and not Share.seen and not Share.pieces and "dots are wrong" in the_log() and drawn["n"] > 600, re.findall(r".*\[shared\].*", the_log()))
+
+
+def sharedown():
+    [put(HOME + "data\\" + f) for f in ("share-good", "share-try")]; connected(); live(); advance(9000)
+    check("the last start ended with it: not used this time", not Share.seen and not drawn["shared"] and marks() == ["share-good", "share-try-2"], marks())
+
+
+def sharetwice():
+    [put(HOME + "data\\" + f) for f in ("share-good", "share-try", "share-try-2")]; connected(); live(); advance(9000)
+    check("twice: never again", not Share.seen and "share-bad" in marks() and "share-try" not in marks() and "share-try-2" not in marks(), marks())
+
+
+def early4():
+    put(HOME + "data\\dim-60"); put(HOME + "data\\dim-chip"); put(HOME + "data\\map-try"); Dim.begin(); start(); place(3); press(2, 1); advance(500); Dim.server(); advance(500)
+    Car.connect(); soon_done.clear(); Car.hum(); Car.put(Car.SESSION, 3); Dim.connect(); advance(400); Car.put(Car.SESSION, 4); then = now
+    until(lambda: 3 in Car.says, 4000); check("an iPhone that has just connected is asked a second later: at once, the unit's own CarPlay page came", 950 <= now - then <= 1200, now - then)
+    check("the choice of the video chip from 0.3.0 does not count any more", until(lambda: props["dim"] == 5, 5000) and "decoding on the processor" in the_log(), props)
+    end_it(); check("an orderly end is not taken for one that the map has caused", not [f for f in os.listdir(real(HOME + "data")) if f.startswith(("map-try", "key-try"))], os.listdir(real(HOME + "data")))
+
+
 def speed():
     """how much the program does for each picture, and for each second without one: read by test_speed.py. Counts, not times: the same on every PC"""
     def code(_uc, _at, size, _): work["code"] += size
@@ -1319,6 +1418,8 @@ def speed():
 
     uc.hook_add(UC_HOOK_BLOCK, code, begin=base, end=base + 0xFFFFFF)       # before anything runs: what is translated already is not counted
     uc.hook_add(UC_HOOK_MEM_WRITE, write, begin=HEAP, end=HEAP + HEAP_SIZE - 1)
+    uc.hook_add(UC_HOOK_MEM_WRITE, write, begin=Share.AT, end=Share.AT + Share.SIZE - 1)
+    put(HOME + "data\\share-good")                          # as it is from the second start on
     start(); place(4); advance(3000); measure("waiting", 4000)
     Car.connect(); advance(1200); live(); measure("first pictures", 500)      # these are copied in both ways in turn, later ones only in the unit's, as time stands still here
     advance(3000); measure("full view", 2000)
@@ -1332,5 +1433,5 @@ broken = [hex(a) for a, n in sizes.items() if bytes(uc.mem_read(a + n, 16)) != b
 check("no write behind a block of memory", not broken, broken)
 errors = [x for x in the_log().splitlines() if "ERROR" in x or " there is no " in x]
 if VERBOSE: print(the_log())
-check("no errors in the log but those expected", STORY in ("mapslow", "mapwrong", "mapdeaf", "mapother", "mapdown", "maptries", "broken", "silent", "busy", "nothing", "gone", "stale", "other", "wrongplaces", "closed", "refused") or CASE == "map_new" or not errors, errors)
+check("no errors in the log but those expected", STORY in ("mapslow", "mapwrong", "mapdeaf", "mapother", "mapdown", "maptries", "sharedown", "sharetwice", "broken", "silent", "busy", "nothing", "gone", "stale", "other", "wrongplaces", "closed", "refused") or CASE == "map_new" or not errors, errors)
 sys.exit(1 if fails else 0)

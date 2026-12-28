@@ -49,6 +49,10 @@ const u8 *map_look(const u8 **uv, int *w, int *h);     /* the newest picture. di
 enum { DISPLAY_NONE = -1, DISPLAY_OFF, DISPLAY_MAP };  /* NONE: no other screen that can be drawn on */
 extern volatile int display_state;
 extern unsigned display_drawn, display_ms;
+typedef struct { void *it; u8 *va; u32 at, bytes, about[8]; } piece;      /* memory that the graphics can read too: ours, not cached; where it is; what the unit's EGL wants to know of it */
+void pieces_init(void);
+int piece_make(piece *p, u32 stride, u32 rows);        /* stride: a multiple of 64 */
+void piece_end(piece *p);
 void display_crashed(void);                            /* the car's own picture back, before anything else */
 void display_show(int what);
 
@@ -65,5 +69,21 @@ void video_stop(void);
 void copy_large(u8 *to, const u8 *from, u32 n);        /* memory that is not cached, a multiple of 4 */
 void video_drawn(void);                                /* the picture that video_take gave has been drawn: for the log */
 u32 video_waited(void);                                /* how long ago, in ms, that picture came out of the decoder and was copied */
+/* The decoder's pictures go into memory of the drawing thread's from now on (shared.c), four of them with `rows` rows of `row` bytes, and the colours
+ * behind those; 0: into this file's own again. What video_take gave before stays valid, but its next picture may be a moment away. */
+void video_share(u8 *const *to, int row, int rows);
+int video_writes(void);                                /* one is just being written */
 /* the newest picture: planes of w x h bytes and w/2 x h/2 pairs; 0: none. Drawing thread only; it stays valid until the next call. */
-const u8 *video_take(const u8 **uv, int *w, int *h, int *fresh);
+const u8 *video_take(const u8 **uv, int *w, int *h, int *fresh, int *which);      /* which: of video_share's four; -1: none of them */
+
+/* ---- shared.c ---- */
+enum { SHARES = 4, SHARE_ROW = 768, SHARE_ROWS = 896, SHARE_ALL = SHARE_ROWS * 3 / 2 };      /* the largest picture is 748 x 856; the colours come behind it */
+enum { SHARE_NO, SHARE_NEW, SHARE_GOOD };
+int shared_may(void);                                  /* SHARE_...: what earlier starts have found */
+int shared_begin(void);                                /* on the drawing thread. 1: there is an image of each of the four, not tried out yet */
+void *shared_image(int which);
+u8 *shared_memory(int which);
+void shared_works(int well);                           /* what came of it: for the next start */
+void shared_end(void);                                 /* nothing may be drawn from them any more */
+/* screen.c */
+void screen_end(void);

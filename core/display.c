@@ -29,6 +29,9 @@ enum { NOT_DRAWN, RGB565, ARGB1555, ARGB8888 };
 static HANDLE memory;
 static BOOL (*library)(HANDLE, DWORD, void *, DWORD, void *, DWORD, DWORD *);
 
+static lock memory_lock;                               /* the drawing thread wants memory too (shared.c) */
+void pieces_init(void) { lock_init(&memory_lock); }
+
 static int memory_open(void)
 {
   if (memory) return 1;
@@ -132,30 +135,32 @@ static u32 *ready;
 static u32 ready_dots, ready_number;
 static int ready_plane = -1;
 
+static int top_of(const plane *p) { return p->h / 12; }      /* above that the display has a line of text of its own (seen in photos of one car) */
+static void row_of(u32 *row, const plane *p, int k, const u8 *y, const u8 *uv, int w, int h)      /* row k of the map, dot for dot, with black at both sides; k outside of it: all black */
+{
+  int left = (p->w - w) / 2, in = k >= 0 && k < h, i = 0;
+  int from = in && left > 0 ? left : 0, end = !in ? 0 : left + w < p->w ? left + w : p->w;
+  for (; i < from; i++) row[i] = 0xFF000000u;
+  if (in) {
+    const u8 *l0 = y + k * w, *c0 = uv + (k / 2) * w;
+    if (left >= 0) { row_colours(row + i, l0, c0, w); i += w & ~15; }
+    for (; i < end; i++) {
+      int x = i - left, l = (l0[x] - 16) * 298 + 128, u = c0[x & ~1] - 128, v = c0[x | 1] - 128;
+      row[i] = colour(ARGB8888, byte((l + 409 * v) >> 8), byte((l - 100 * u - 208 * v) >> 8), byte((l + 516 * u) >> 8));
+    }
+  }
+  for (; i < p->w; i++) row[i] = 0xFF000000u;
+}
+
 static int make_ready(const plane *p, const u8 *y, const u8 *uv, int w, int h)
 {
-  int top = p->h / 12, left = (p->w - w) / 2;            /* dot for dot. Above that the display has a line of text of its own (seen in photos of one car) */
   u32 dots = (u32)p->w * (u32)p->h;
   if (dots > ready_dots) {
     if (ready) ihu_free(ready);
     ready = ihu_alloc(dots * 4); ready_dots = ready ? dots : 0;
     if (!ready) return 0;
   }
-  for (int j = 0; j < p->h; j++) {
-    u32 *row = ready + j * p->w;
-    int k = j - top, in = k >= 0 && k < h, i = 0;
-    int from = in && left > 0 ? left : 0, end = !in ? 0 : left + w < p->w ? left + w : p->w;
-    for (; i < from; i++) row[i] = 0xFF000000u;
-    if (in) {
-      const u8 *l0 = y + k * w, *c0 = uv + (k / 2) * w;
-      if (left >= 0) { row_colours(row + i, l0, c0, w); i += w & ~15; }
-      for (; i < end; i++) {
-        int x = i - left, l = (l0[x] - 16) * 298 + 128, u = c0[x & ~1] - 128, v = c0[x | 1] - 128;
-        row[i] = colour(ARGB8888, byte((l + 409 * v) >> 8), byte((l - 100 * u - 208 * v) >> 8), byte((l + 516 * u) >> 8));
-      }
-    }
-    for (; i < p->w; i++) row[i] = 0xFF000000u;
-  }
+  for (int j = 0; j < p->h; j++) row_of(ready + j * p->w, p, j - top_of(p), y, uv, w, h);
   return 1;
 }
 
@@ -190,7 +195,7 @@ static int buffer_of(const plane *p, u32 at)
  * first picture of layer 7, or 6, which the unit keeps ready but has never drawn in (blank in every copy from a car).
  * Behind them is noted where the layer was led to before, for a start after this program was ended by force. The library does not take such a piece back then. */
 enum { NOTE = 0x4E4F5445 };
-static struct { int on, slot, layer, shows, tries, leads; volatile int let_go; volatile u32 *reg; void *piece; u8 *va; u32 at, room, was[2], *note, led, again; } aside;      /* layer 0: the memory is `piece`; shows: how often the layer was hidden and is shown by us */
+static struct { int on, slot, layer, shows, tries, leads, bordered; volatile int let_go; volatile u32 *reg; void *piece; u8 *va; u32 at, room, was[2], *note, led, again; } aside;      /* layer 0: the memory is `piece`; shows: how often the layer was hidden and is shown by us */
 static int aside_never;
 
 static int ours(u32 at) { return at == aside.at || at == aside.at + aside.room; }
@@ -204,12 +209,11 @@ static int in_use(int layer)
 }
 static int taken_back(void) { return aside.layer && in_use(aside.layer); }
 
-/* ---- the library: surfaces that are on no screen, w a multiple of 16, four bytes a dot, in one piece ---- */
+/* ---- the library: surfaces that are on no screen, a row a multiple of 64 bytes, four bytes a dot, in one piece ---- */
 static struct { void *(*make)(int, int, u32 *), *(*end)(void *); u32 (*where)(void *); } gfx;
-static void *piece_of(u32 stride, u32 all, u32 *at)
+static void *piece_of(u32 stride, u32 all, u32 *at, u32 *about)      /* about: six words, a "native pixmap" for the unit's EGL */
 {
   static int tried;
-  u32 about[8] = { 0 };                                /* six words are written */
   if (tried < 0 || stride & 63) return 0;
   if (!tried) {
     tried = -1;
@@ -227,11 +231,31 @@ static void *piece_of(u32 stride, u32 all, u32 *at)
   keep_mark(L"memory-try", 0);
   return piece;
 }
+int piece_make(piece *p, u32 stride, u32 rows)
+{
+  if (!dll_load("libomxr_core.dll")) return 0;         /* an IHU 3.0: another chip, as in display_show */
+  memset(p, 0, sizeof *p);
+  lock_in(&memory_lock);
+  if (memory_open() && (p->it = piece_of(stride, stride * rows, &p->at, p->about))) {
+    p->bytes = stride * rows;
+    if (!(p->va = map(p->at, p->bytes))) { gfx.end(p->it); p->it = 0; }
+  }
+  lock_out(&memory_lock);
+  return p->it != 0;
+}
+void piece_end(piece *p)
+{
+  if (!p->it) return;
+  lock_in(&memory_lock);
+  unmap(p->va); gfx.end(p->it);
+  lock_out(&memory_lock);
+  memset(p, 0, sizeof *p);
+}
 
 static int aside_from(const plane *p, u8 *va, u32 at, u32 room, int layer, void *piece)
 {
   aside.va = va; aside.at = at; aside.room = room; aside.note = (u32 *)(va + room * 2); aside.layer = layer; aside.piece = piece;
-  aside.slot = 0; aside.again = 0; aside.shows = aside.tries = aside.leads = aside.let_go = 0; aside.led = GetTickCount();
+  aside.slot = 0; aside.again = 0; aside.bordered = 0; aside.shows = aside.tries = aside.leads = aside.let_go = 0; aside.led = GetTickCount();
   aside.reg = &REG((u32)p->n * 0x100 + 0x20);
   aside.was[0] = p->at; aside.was[1] = p->also;
   aside.note[1] = p->at; aside.note[2] = p->also; aside.note[3] = p->at ^ p->also; aside.note[0] = NOTE;
@@ -266,12 +290,13 @@ static int aside_begin(const plane *p)
   if (aside_never || p->kind != ARGB8888 || GROUP[p->out]) return 0;
   u32 room = (p->bytes + 4095) & ~4095u, all = room * 2 + 16, at = 0;
   if (!p->also && led_before(p, room)) return 0;       /* with the next look, from the car's own addresses */
-  void *piece = p->also ? piece_of(p->stride, all, &at) : 0;
-  if (piece) {
-    u8 *va = map(at, all);
-    if (va) return aside_from(p, va, at, room, 0, piece);
-    gfx.end(piece);
-  }
+  u32 about[8] = { 0 };
+  lock_in(&memory_lock);
+  void *it = p->also ? piece_of(p->stride, all, &at, about) : 0;
+  u8 *its = it ? map(at, all) : 0;
+  if (it && !its) gfx.end(it);
+  lock_out(&memory_lock);
+  if (its) return aside_from(p, its, at, room, 0, it);
   for (int layer = 7; layer >= 6; layer--) {
     volatile u32 *r = &REG((u32)layer * 0x100);
     at = r[8] & ~15u;
@@ -310,11 +335,21 @@ static void aside_end(void)
   if (aside.piece) { gfx.end(aside.piece); aside.piece = 0; }
 }
 
-static void aside_show(const plane *p)                 /* what is ready goes where nothing is on show, then the layer is led there: no half picture is seen */
+/* The map goes where nothing is on show, then the layer is led there: no half picture is seen. Row by row, each from the processor's own fast memory,
+ * and the black above and below only once: the whole picture made ready first, and then copied, took 20 ms beside the middle screen. */
+static void aside_show(const plane *p, const u8 *y, const u8 *uv, int w, int h)
 {
+  static u32 row[2048] __attribute__((aligned(64)));
+  static int was_h;
   aside.slot ^= 1;
   u8 *to = aside.va + (aside.slot ? aside.room : 0);
-  go_over(p, to);
+  int top = top_of(p), all = !(aside.bordered >> aside.slot & 1);
+  if (h != was_h) { was_h = h; aside.bordered = 0; all = 1; }
+  aside.bordered |= 1 << aside.slot;
+  for (int j = all ? 0 : top; j < (all || top + h > p->h ? p->h : top + h); j++) {
+    row_of(row, p, j - top, y, uv, w, h);
+    copy_large(to + p->start + (u32)j * p->stride, (const u8 *)row, (u32)p->w * 4);
+  }
   (void)*(volatile u32 *)(to + p->bytes - 4);          /* read back: all has arrived there */
   lead(aside.reg, aside.at + (aside.slot ? aside.room : 0), aside.at + (aside.slot ? aside.room : 0));
   aside.led = GetTickCount(); aside.leads++;
@@ -369,13 +404,12 @@ static DWORD show_thread(void *unused)
           u32 at = aside.reg[j] & ~15u;
           if (!ours(at)) { again = 1; if (in_ram(at, p[i].bytes)) aside.note[1 + j] = aside.was[j] = at; }
         }
-        if (again) { aside.note[3] = aside.was[0] ^ aside.was[1]; aside.again++; aside.leads = 0;
+        if (again) { aside.note[3] = aside.was[0] ^ aside.was[1]; aside.again++; aside.leads = 0; aside.bordered = 0;
           if (++taken <= 10 || taken % 100 == 0) LOG("[screen] the car has set the layer up again: %x, %x, time %u", aside.was[0], aside.was[1], taken); }
         if (before[i] != 1u + (u32)p[i].shown) { before[i] = 1u + (u32)p[i].shown; changed++; }      /* unseen now */
         if (shown == number && !again && !(p[i].hidden && aside.tries < 20)) continue;
         u32 s = GetTickCount();
-        if (!make_ready(&p[i], y, uv, w, h)) continue;
-        aside_show(&p[i]);
+        aside_show(&p[i], y, uv, w, h);
         shown = number; drawn++; display_drawn++; cost = GetTickCount() - s; spent += cost; display_ms += cost;
         continue;
       }

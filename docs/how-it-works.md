@@ -100,10 +100,21 @@ The times of the touches are 16 bits long and begin anew every 65.5 seconds. `wh
 
 In the tile nothing is passed on, see the open questions.
 
+### Shared memory
+
+Handing a picture over to OpenGL (`glTexSubImage2D`) is a copy on Qt's drawing thread: 15 to 19 ms of each picture in a car, beside the map. So
+`shared.c` takes four pieces of memory from the unit's `GraphicsLib.dll` and has `libEGL.dll` make images of them (`eglCreateImageKHR` with a native
+pixmap). The decoder's pictures are copied there once, and the graphics read them from there. A dot of such a texture is four bytes of the picture side
+by side, and a shader of its own takes them apart.
+
+Nobody has described this for the unit, so it has to prove itself. Test pictures are drawn unseen and every dot is compared. Then it is timed beside the
+other way, and stays only if it is faster (`data\share-good`, `share-bad`). If a start ends badly twice while it is new, it is not used again.
+Not tried in a car yet: the log's `[shared]` lines say how it went.
+
 ## 6. The map on the driver display
 
-Off until an app calls `dim_map()`. From [Lysview 2.0](https://github.com/Zephyre195/lysviewv2.0) by Zephyre195, whose author has run it in a car; with
-the changes below it has not been in one yet.
+Off until an app calls `dim_map()`. From [Lysview 2.0](https://github.com/Zephyre195/lysviewv2.0) by Zephyre195, whose author has run it in a car. With
+the changes below it has run in an XC40 too.
 
 * **Asking for it** (`inside.c`, `map.c`). An iPhone draws a map of its own for a car's instrument cluster if the car names a second screen when it
   connects. The car's `DipoClient.dll` does not, so a piece of code is put into `DiPO.exe`'s memory, and two pointers in the library's server, which
@@ -117,7 +128,7 @@ the changes below it has not been in one yet.
 connected, `ask_for_key()` in `map.c` asks for another with `forceKeyFrame`. The screen's `uuid` has to be in `params`: beside the type, as
 Lysview 2.0 has it, the iPhone sends one of the middle screen, and CarPlay ended with that in a car
 ([reported here](https://github.com/Zephyre195/lysviewv2.0/issues/1)). It is asked three times at most, and never again if the middle screen's comes
-or CarPlay ends. Not tried in a car yet.
+or CarPlay ends. In a car the picture came 0.1 seconds after it was asked for.
 
 **Only one route.** `carplay_route` says who guides one: the iPhone or the car's own navigation. The one that starts ends the other's: DiPO.exe
 tells the iPhone (`notifyRouteGuideStatus`). So the driver display has to show the car's map, without a route in it. For that the car has a setting: **Settings**, **My Car**, **Displays**,

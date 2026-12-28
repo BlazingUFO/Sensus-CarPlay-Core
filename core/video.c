@@ -47,7 +47,9 @@ static u8 *picture[4];
 static u32 picture_room;
 static u32 pic_ready[4];                               /* when each was copied out of the decoder */
 static u32 pic_came[4];                                /* when each came from the phone */
-static int pic_w, pic_h, newest = -1, showing = -1, looking = -1, is_fresh, picture_mode;
+static int pic_w, pic_h, newest = -1, showing = -1, looking = -1, before = -1, is_fresh, picture_mode;      /* before: shown until just now, the graphics may still read it */
+static int share_row, share_rows, made, filling;     /* of video_share's; made: counts the changes between those and our own; filling: one is being written */
+static u8 *own[4];
 
 void video_push(const u8 *p, u32 n, u32 ts, int config)
 {
@@ -333,7 +335,7 @@ static DWORD decoder(void *unused)
 #endif
       config_n = config_all = 0; open = 0; bad = 0;
       lock_in(&lk);
-      if (!wanted) { newest = showing = -1; slot_out = slot_in; }
+      if (!wanted) { newest = showing = before = -1; slot_out = slot_in; }
       lock_out(&lk);
     }
     while (wanted && seen == asked) {
@@ -415,19 +417,36 @@ static u32 came_at(const omx_buffer *b)               /* give() has put it there
   return us >> 32 ? 0 : now - (u32)us / 1000u;         /* a division of 64 bits is not to be had here */
 }
 
-static int to_fill(u32 need)                           /* one of the four that nobody looks at; -1: no memory */
+#ifndef SECOND
+static void share(u8 *const *to, int row, int rows)    /* with the lock */
+{
+  if (!to && !share_row) return;
+  for (int i = 0; i < 4; i++) { if (!share_row) own[i] = picture[i]; picture[i] = to ? to[i] : own[i]; }
+  share_row = to ? row : 0; share_rows = rows;
+  newest = showing = before = -1; made++;
+}
+void video_share(u8 *const *to, int row, int rows) { if (!work) return; lock_in(&lk); share(to, row, rows); lock_out(&lk); }
+int video_writes(void) { return filling; }
+#endif
+
+static int to_fill(u32 need, u32 w, u32 h, int *row, int *rows, int *mark)      /* one of the four that nobody looks at; -1: no memory. row, rows: how it lies there */
 {
   int to;
-  if (picture_room < need) {
+#ifndef SECOND
+  if (share_row && (w > (u32)share_row || h > (u32)share_rows)) { lock_in(&lk); share(0, 0, 0); lock_out(&lk); LOG("[video] %ux%u is too large for the memory shared with the graphics", w, h); }
+#endif
+  lock_in(&lk); int ours = !share_row; lock_out(&lk);
+  if (ours && picture_room < need) {
     lock_in(&lk);
-    newest = showing = looking = -1;
+    newest = showing = looking = before = -1;
     for (int i = 0; i < 4; i++) picture[i] = ihu_alloc(need);     /* the old ones are left: one may be on its way to the screen */
     picture_room = picture[0] && picture[1] && picture[2] && picture[3] ? need : 0;
     lock_out(&lk);
     if (!picture_room) { LOGE("[video] no memory for pictures"); return -1; }
   }
   lock_in(&lk);
-  for (to = 0; to == newest || to == showing || to == looking; to++) ;
+  for (to = 0; to == newest || to == showing || to == looking || to == before; to++) ;
+  *row = share_row ? share_row : (int)w; *rows = share_row ? share_rows : (int)h; *mark = made; filling = 1;
   lock_out(&lk);
   return to;
 }
@@ -437,9 +456,10 @@ static void soft_keep(void)                            /* no more of them than a
 {
   u32 t = GetTickCount();
   if (t - soft.kept < (u32)map_gap()) return;
-  int w = (soft.p.w < now.cw ? soft.p.w : now.cw) & ~1, h = (soft.p.h < now.ch ? soft.p.h : now.ch) & ~1, to = to_fill((u32)(w * h * 3 / 2));
+  int w = (soft.p.w < now.cw ? soft.p.w : now.cw) & ~1, h = (soft.p.h < now.ch ? soft.p.h : now.ch) & ~1, row, rows, mark, to = to_fill((u32)(w * h * 3 / 2), (u32)w, (u32)h, &row, &rows, &mark);
   soft.wait = 0; soft.kept = t;
   if (to < 0) return;
+  (void)row; (void)rows; (void)mark;                   /* never shared */
   u8 *o = picture[to];
   for (int i = 0; i < h; i++, o += w) copy_fast(o, soft.p.y + i * soft.p.row, (u32)w);
   for (int i = 0; i < h / 2; i++, o += w) row_mixed(o, soft.p.u + i * soft.p.uv_row, soft.p.v + i * soft.p.uv_row, w / 2);
@@ -455,22 +475,25 @@ static void keep(const omx_buffer *b)
   const u32 *p = port[1];
   u32 row = p[14], rows = p[15] ? p[15] : p[13], w = (u32)now.cw, h = (u32)now.ch, t = GetTickCount(), need;
   static u32 slow, most, sum, count;
-  int to;
+  int to, to_row, to_rows, mark;
   if (!row) row = (u32)((now.w + 31) & ~31);
   if (b->room && row * rows + row * h / 2 > b->room) { LOGE("[video] a picture smaller than it should be: %u bytes, row %u, rows %u", b->room, row, rows); return; }
   need = w * h * 3 / 2;
-  if ((to = to_fill(need)) < 0) return;
+  if ((to = to_fill(need, w, h, &to_row, &to_rows, &mark)) < 0) return;
   const u8 *y = b->data + b->offset + row * (u32)now.y + (u32)now.x, *uv = b->data + b->offset + row * rows + row * (u32)(now.y / 2) + (u32)now.x;
-  u8 *o = picture[to];
-  int large = way() && !((w | row | (u32)y | (u32)uv | (u32)o) & 3);
+  u8 *o = picture[to], *colours = o + to_row * to_rows;
+  int large = way() && !((w | row | (u32)to_row | (u32)y | (u32)uv | (u32)o) & 3);
   if (large) {
-    for (u32 i = 0; i < h; i++, y += row, o += w) copy_large(o, y, w);
-    for (u32 i = 0; i < h / 2; i++, uv += row, o += w) copy_large(o, uv, w);
+    for (u32 i = 0; i < h; i++, y += row, o += to_row) copy_large(o, y, w);
+    for (u32 i = 0; i < h / 2; i++, uv += row, colours += to_row) copy_large(colours, uv, w);
   } else {
-    for (u32 i = 0; i < h; i++, y += row, o += w) copy_fast(o, y, w);
-    for (u32 i = 0; i < h / 2; i++, uv += row, o += w) copy_fast(o, uv, w);
+    for (u32 i = 0; i < h; i++, y += row, o += to_row) copy_fast(o, y, w);
+    for (u32 i = 0; i < h / 2; i++, uv += row, colours += to_row) copy_fast(colours, uv, w);
   }
+  if (to_row != (int)w) (void)*(volatile u32 *)(void *)(((u32)colours - (u32)to_row) & ~3u);      /* read back: all has arrived in the unit's memory */
   lock_in(&lk);
+  filling = 0;
+  if (mark != made) { lock_out(&lk); return; }         /* the pictures lie elsewhere since then: the next one */
   pic_w = (int)w; pic_h = (int)h; newest = to; is_fresh = 1; pic_came[to] = came_at(b); pic_ready[to] = GetTickCount();
   lock_out(&lk);
   video_pictures++;
@@ -532,12 +555,16 @@ const u8 *video_look(const u8 **uv, int *w, int *h)
 }
 #endif
 
-const u8 *video_take(const u8 **uv, int *w, int *h, int *fresh)
+const u8 *video_take(const u8 **uv, int *w, int *h, int *fresh, int *which)
 {
   const u8 *r = 0;
   if (!work) return 0;
   lock_in(&lk);
-  if (newest >= 0) { *fresh = is_fresh || showing != newest; is_fresh = 0; showing = newest; r = picture[newest]; *w = pic_w; *h = pic_h; *uv = r + pic_w * pic_h; }
+  if (newest >= 0) {
+    if (showing != newest) before = showing;
+    *fresh = is_fresh || showing != newest; is_fresh = 0; showing = newest; r = picture[newest]; *w = pic_w; *h = pic_h;
+    *uv = r + (share_row ? share_row * share_rows : pic_w * pic_h); *which = share_row ? newest : -1;
+  }
   lock_out(&lk);
   return r;
 }

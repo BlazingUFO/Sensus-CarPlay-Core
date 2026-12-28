@@ -10,7 +10,7 @@ enum {
   MAG = 0x2800, MIN = 0x2801, WRAP_S = 0x2802, WRAP_T = 0x2803, BLEND = 0x0BE2, DEPTH = 0x0B71, SCISSOR = 0x0C11, CULL = 0x0B44,
   STENCIL = 0x0B90, VIEWPORT = 0x0BA2, PROGRAM = 0x8B8D, ARRAY_BUFFER = 0x8892, ARRAY_BINDING = 0x8894, TEXTURE0 = 0x84C0,
   ACTIVE = 0x84E0, TEX_BINDING = 0x8069, ATTRIB_ENABLED = 0x8622, FRAGMENT = 0x8B30, VERTEX = 0x8B31, COMPILED = 0x8B81, LINKED = 0x8B82,
-  ALIGNMENT = 0x0CF5
+  ALIGNMENT = 0x0CF5, NEAREST = 0x2600, RGBA = 0x1908, FRAMEBUFFER = 0x8D40, FRAMEBUFFER_BINDING = 0x8CA6, COLOUR_0 = 0x8CE0, COMPLETE = 0x8CD5
 };
 
 #define GL(X) \
@@ -28,28 +28,42 @@ enum {
   X(void, GetVertexAttribiv, (unsigned, unsigned, int *)) X(void, EnableVertexAttribArray, (unsigned)) X(void, DisableVertexAttribArray, (unsigned)) \
   X(void, VertexAttribPointer, (unsigned, int, unsigned, unsigned char, int, const void *)) X(void, DrawArrays, (unsigned, int, int)) \
   X(unsigned, GetError, (void))
+#define GL_MORE(X)                                     /* for shared pictures: without these there are none */ \
+  X(void, GenFramebuffers, (int, unsigned *)) X(void, BindFramebuffer, (unsigned, unsigned)) X(void, DeleteFramebuffers, (int, const unsigned *)) \
+  X(void, FramebufferTexture2D, (unsigned, unsigned, unsigned, unsigned, int)) X(unsigned, CheckFramebufferStatus, (unsigned)) \
+  X(void, ReadPixels, (int, int, int, int, unsigned, unsigned, void *)) X(void, DeleteTextures, (int, const unsigned *)) \
+  X(void, EGLImageTargetTexture2DOES, (unsigned, void *))
 #define X(ret, name, args) static ret (*gl##name) args;
-GL(X)
+GL(X) GL_MORE(X)
 #undef X
 
 static volatile int px, py, pw, ph, prows, hx, hy, hr;
 static int state;                                      /* 0 not set up, 1 ready, -1 it cannot be done */
-static struct { unsigned id; int part, hole; } program[2];      /* without and with a hole */
+typedef struct { unsigned id; int part, hole, size; } drawer;
+static drawer program[2], sharer[2];                    /* without and with a hole; for shared pictures */
 enum { SETS = 3 };
 static struct { unsigned y, c; int w, h; } set[SETS];  /* a picture each */
 static int in_set;                                     /* where the newest picture is */
+static unsigned shared_y[SHARES];                      /* the textures of shared.c's four */
+static lock drawing;
+static int begun, closed;
 static void (*gl_finish)(void);
 volatile unsigned screen_drawn;
 
 /* ---- where the time goes, and the faster way ----
  * The graphics may still be reading the last picture when the next one is written over it, and then one waits for the other. With a few
  * textures in turn nothing has to. Whether that is so on a unit is tried out: the first pictures go each way in turn, some at a time, and the
- * faster way is kept. The third way is only for the log: it waits until the graphics are done, which says how long they take. */
-enum { ONE, TURNS, WAITED, WAYS, STRETCH = 40, TRIED = WAYS * STRETCH * 4 };
-static const char *const WAY[WAYS] = { "one texture", "three in turn", "three, waited for" };
+ * faster way is kept. The third way is only for the log: it waits until the graphics are done, which says how long they take.
+ * After that comes the way without any handing over (shared.c), and stays if it is faster. The next start begins with it at once. */
+enum { ONE, TURNS, WAITED, SHARED, WAYS, TRIALS = SHARED, STRETCH = 40, TRIED = TRIALS * STRETCH * 4 };
+static const char *const WAY[WAYS] = { "one texture", "three in turn", "three, waited for", "shared memory" };
+enum { TRYING, CHANGING, SHARE_TRIED, SHARE_KNOWN, SETTLED };
+static volatile int stage, want_share, want_own;       /* want_...: the drawing thread is to change over */
+static int may_share, old_way = TURNS;
+static u32 old_cost;
 static struct { u32 n, wait, give, give_most, draw, finish, swap, swap_most; } took[WAYS];
 static u32 pictures_shown, gaps[5], shown_at, drawn_at;
-static int way = ONE, swap_due;                      /* swap_due: what screen_draw drew last is new, and not on the screen yet */
+static int way = ONE, drawn_way, swap_due;                      /* swap_due: what screen_draw drew last is new, and not on the screen yet */
 
 static u32 mean(u32 sum, u32 n) { return n ? (sum * 10 + n / 2) / n : 0; }      /* in tenths */
 #define TENTHS(sum) mean(sum, took[w].n) / 10, mean(sum, took[w].n) % 10
@@ -58,18 +72,32 @@ static void tell(int w)
   LOG("[draw] %s: %u pictures. Each waited %u.%u ms to be drawn; handing it over %u.%u (at most %u), drawing %u.%u, the graphics %u.%u, onto the screen %u.%u (at most %u)", WAY[w], took[w].n,
       TENTHS(took[w].wait), TENTHS(took[w].give), took[w].give_most, TENTHS(took[w].draw), TENTHS(took[w].finish), TENTHS(took[w].swap), took[w].swap_most);
 }
+static u32 cost_of(int w) { return mean(took[w].give + took[w].draw + took[w].swap, took[w].n); }
 static void next_way(void)                             /* after each new picture is on the screen */
 {
-  pictures_shown++;
-  if (pictures_shown < TRIED) { way = (int)(pictures_shown / STRETCH % WAYS); return; }
-  if (pictures_shown == TRIED) {
-    u32 cost[2];
-    for (int w = 0; w < WAYS; w++) tell(w);
-    for (int w = 0; w < 2; w++) cost[w] = mean(took[w].give + took[w].draw + took[w].swap, took[w].n);
-    way = cost[ONE] < cost[TURNS] ? ONE : TURNS;
+  if (stage == CHANGING) return;
+  if (stage == TRYING) {
+    if (++pictures_shown < TRIED) { way = (int)(pictures_shown / STRETCH % TRIALS); return; }
+    for (int w = 0; w < TRIALS; w++) tell(w);
+    way = old_way = cost_of(ONE) < cost_of(TURNS) ? ONE : TURNS;
+    old_cost = cost_of(way);
     LOG("[draw] from now on: %s", WAY[way]);
-  } else if (took[way].n < 600) return;
-  else tell(way);
+    stage = may_share ? CHANGING : SETTLED;
+    want_share = may_share;
+  } else if (stage == SHARE_TRIED) {
+    if (took[SHARED].n < STRETCH * 4) return;
+    u32 cost = cost_of(SHARED);
+    int well = cost < old_cost;
+    tell(SHARED);
+    LOG("[draw] shared memory: %u.%u ms for each picture, it was %u.%u: %s", cost / 10, cost % 10, old_cost / 10, old_cost % 10, well ? "used from now on" : "not used");
+    shared_works(well);
+    if (!well) want_own = 1;
+    stage = SETTLED;
+  } else {
+    if (stage == SHARE_KNOWN && took[SHARED].n >= 100) { shared_works(1); stage = SETTLED; }
+    if (took[drawn_way].n < 600) return;
+    tell(drawn_way);
+  }
   LOG("[draw] from one picture to the next: %u times up to 20 ms, %u up to 37, %u up to 54, %u up to 100, %u longer", gaps[0], gaps[1], gaps[2], gaps[3], gaps[4]);
   memset(took, 0, sizeof took); memset(gaps, 0, sizeof gaps);
 }
@@ -81,8 +109,8 @@ void screen_swapped(void)
   swap_due = 0;
   u32 t = GetTickCount(), gap = t - shown_at, swap = t - drawn_at;
   int i = 0;
-  took[way].n++; took[way].swap += swap;
-  if (swap > took[way].swap_most) took[way].swap_most = swap;
+  took[drawn_way].n++; took[drawn_way].swap += swap;
+  if (swap > took[drawn_way].swap_most) took[drawn_way].swap_most = swap;
   while (i < 4 && gap > UP_TO[i]) i++;
   if (shown_at) gaps[i]++;
   shown_at = t;
@@ -97,6 +125,13 @@ int screen_start(void)
   GL(X)
 #undef X
   gl_finish = dll_function(dll, "glFinish");
+  may_share = shared_may();
+#define X(ret, name, args) if (!(gl##name = GetProcAddressW(dll, L"gl" L## #name))) { LOG("[screen] no gl%s: no shared memory", #name); may_share = SHARE_NO; }
+  GL_MORE(X)
+#undef X
+  if (may_share == SHARE_GOOD) { stage = CHANGING; want_share = 1; way = old_way; }      /* an earlier start has found it to be faster */
+  lock_init(&drawing);
+  begun = 1;
   return 1;
 }
 
@@ -107,16 +142,32 @@ static const char vertex_text[] =
   "attribute highp vec2 p; uniform highp vec2 part; varying highp vec2 v;"
   "void main() { v = vec2(p.x * 0.5 + 0.5, 1.0 - (p.y * 0.5 + 0.5) * part.y); gl_Position = vec4(p, 0.0, 1.0); }";
 /* BT.601, 16 to 235. The hole has a program of its own: a shader that may leave dots out costs the graphics more, for every dot */
+#define VARYING "uniform sampler2D y; uniform sampler2D c; varying highp vec2 v;"
+#define HOLE "uniform highp vec3 hole;"
+#define LEAVE_OUT "  if (distance(gl_FragCoord.xy, hole.xy) < hole.z) discard;"
 #define COLOURS \
-  "  mediump float l = (texture2D(y, v).r - 0.0627) * 1.1644; mediump vec2 d = texture2D(c, v).ra - 0.502;" \
+  "  l = (l - 0.0627) * 1.1644; d -= 0.502;" \
   "  gl_FragColor = vec4(l + 1.596 * d.y, l - 0.3918 * d.x - 0.813 * d.y, l + 2.0172 * d.x, 1.0);" \
   "}"
-static const char *const fragment_text[2] = {
-  "uniform sampler2D y; uniform sampler2D c; varying highp vec2 v;"
-  "void main() {" COLOURS,
-  "uniform sampler2D y; uniform sampler2D c; uniform highp vec3 hole; varying highp vec2 v;"
-  "void main() {"
-  "  if (distance(gl_FragCoord.xy, hole.xy) < hole.z) discard;" COLOURS };
+#define FROM_TWO "  mediump float l = texture2D(y, v).r; mediump vec2 d = texture2D(c, v).ra;"
+static const char *const fragment_text[2] = { VARYING "void main() {" FROM_TWO COLOURS, VARYING HOLE "void main() {" LEAVE_OUT FROM_TWO COLOURS };
+/* A shared picture is one texture whose dots are four bytes of the picture side by side: four brightnesses, or two pairs of colours, which lie behind the
+ * brightnesses. So the graphics cannot mix neighbours by themselves: the colours are mixed here as they would do it, and the brightness is only good
+ * dot for dot. The numbers are those of SHARE_ROW, SHARE_ROWS and SHARE_ALL. BYTES: how the four come out, in the order of the memory. */
+#define SHARE_HEAD "uniform sampler2D y; uniform highp vec2 size; varying highp vec2 v;" \
+  "mediump vec4 four(highp float at, highp float row) { return texture2D(y, vec2((at + 0.5) / 192.0, (row + 0.5) / 1344.0)).BYTES; }" \
+  "mediump vec2 pair(highp vec2 p) {" \
+  "  p = clamp(p, vec2(0.0), size * 0.5 - 1.0);" \
+  "  highp float at = floor(p.x * 0.5); mediump vec4 t = four(at, 896.0 + p.y);" \
+  "  return p.x - at * 2.0 < 0.5 ? t.xy : t.zw;" \
+  "}"
+#define FROM_ONE \
+  "  highp vec2 spot = floor(v * size); highp float at = floor(spot.x * 0.25), k = spot.x - at * 4.0;" \
+  "  mediump vec4 t = four(at, spot.y); mediump float l = k < 1.5 ? (k < 0.5 ? t.x : t.y) : (k < 2.5 ? t.z : t.w);" \
+  "  highp vec2 p = spot * 0.5 - 0.25, p0 = floor(p); mediump vec2 f = p - p0;" \
+  "  mediump vec2 d = mix(mix(pair(p0), pair(p0 + vec2(1.0, 0.0)), f.x), mix(pair(p0 + vec2(0.0, 1.0)), pair(p0 + vec2(1.0, 1.0)), f.x), f.y);"
+#define SHARE_TEXTS(bytes) { "#define BYTES " bytes "\n" SHARE_HEAD "void main() {" FROM_ONE COLOURS, "#define BYTES " bytes "\n" SHARE_HEAD HOLE "void main() {" LEAVE_OUT FROM_ONE COLOURS }
+static const char *const share_text[2][2] = { SHARE_TEXTS("bgra"), SHARE_TEXTS("rgba") };
 
 static unsigned shader(unsigned kind, const char *text)
 {
@@ -130,10 +181,10 @@ static unsigned shader(unsigned kind, const char *text)
   return ok ? s : 0;
 }
 
-static int make(int hole)
+static int make(drawer *d, const char *text)
 {
   int ok = 0;
-  unsigned v = shader(VERTEX, vertex_text), f = shader(FRAGMENT, fragment_text[hole]);
+  unsigned v = shader(VERTEX, vertex_text), f = shader(FRAGMENT, text);
   if (!v || !f) { LOGE("[screen] a shader does not compile"); return 0; }
   unsigned p = glCreateProgram();
   glAttachShader(p, v);
@@ -144,54 +195,127 @@ static int make(int hole)
   if (!ok) { LOGE("[screen] the shaders do not link"); return 0; }
   glUseProgram(p);
   glUniform1i(glGetUniformLocation(p, "y"), 0);
-  glUniform1i(glGetUniformLocation(p, "c"), 1);
-  program[hole].id = p; program[hole].part = glGetUniformLocation(p, "part");
-  if (hole) program[hole].hole = glGetUniformLocation(p, "hole");
+  int c = glGetUniformLocation(p, "c");
+  if (c >= 0) glUniform1i(c, 1);
+  d->id = p; d->part = glGetUniformLocation(p, "part"); d->hole = glGetUniformLocation(p, "hole"); d->size = glGetUniformLocation(p, "size");
   return 1;
 }
 
-/* ---- for the log, once: what the unit's graphics could do. Handing a picture over is a copy, and takes the most time of all; some libraries can
- * read the decoder's memory instead. Nothing is tried out here: only names are asked for ---- */
-static void words(const char *what, const char *s)     /* a long list, in lines that the log can take */
+static const float corners[] = { -1, -1, 1, -1, -1, 1, 1, 1 };
+static void whole_viewport(void)
 {
-  if (!s) { LOG("[graphics] %s: none", what); return; }
-  for (int lines = 0; *s && lines < 40; lines++) {
-    char t[201];
-    int n = 0, cut = 0;
-    while (n < 200 && s[n]) { t[n] = s[n]; if (s[n] == ' ') cut = n + 1; n++; }
-    if (s[n] && cut) n = cut;
-    t[n] = 0; s += n;
-    LOG("[graphics] %s: %s", what, t);
+  glBindBuffer(ARRAY_BUFFER, 0);
+  glEnableVertexAttribArray(0);
+  glVertexAttribPointer(0, 2, FLOAT, 0, 0, corners);
+  glDrawArrays(TRIANGLE_STRIP, 0, 4);
+}
+
+/* ---- shared pictures, tried out before they are used: test pictures drawn where nobody sees them, by the very program, and every dot compared ---- */
+enum { TEST_W = 748, TEST_H = 16 };
+static int test_y(int x, int y, int n) { return 16 + (x * 13 + y * 29 + n * 57) % 220; }
+static int test_c(int x, int y, int n) { return 64 + (x * 37 + y * 11 + n * 23) % 128; }      /* x: bytes, the first and the second of a pair in turn */
+static int limited(int v) { return v < 0 ? 0 : v > 255 ? 255 : v; }
+static int far(int a, int b) { return a > b ? a - b : b - a; }
+
+static void test_write(int which, int n)
+{
+  static u8 row[SHARE_ROW] __attribute__((aligned(16)));
+  u8 *to = shared_memory(which);
+  for (int y = 0; y < TEST_H; y++) { for (int x = 0; x < TEST_W; x++) row[x] = (u8)test_y(x, y, n); copy_large(to + y * SHARE_ROW, row, TEST_W); }
+  for (int y = 0; y < TEST_H / 2; y++) { for (int x = 0; x < TEST_W; x++) row[x] = (u8)test_c(x, y, n); copy_large(to + (SHARE_ROWS + y) * SHARE_ROW, row, TEST_W); }
+  (void)*(volatile u8 *)(to + (SHARE_ROWS + TEST_H / 2 - 1) * SHARE_ROW);
+}
+static int test_colour(int x, int y, int n, int second)      /* mixed of four pairs, 9 : 3 : 3 : 1, in 1/16 */
+{
+  int px = x / 2, py = y / 2, qx = x & 1 ? px + 1 : px - 1, qy = y & 1 ? py + 1 : py - 1;
+  if (qx < 0 || qx >= TEST_W / 2) qx = px;
+  if (qy < 0 || qy >= TEST_H / 2) qy = py;
+  return 9 * test_c(px * 2 + second, py, n) + 3 * test_c(qx * 2 + second, py, n) + 3 * test_c(px * 2 + second, qy, n) + test_c(qx * 2 + second, qy, n) - 128 * 16;
+}
+static int test_right(int which, int n, u8 *got)       /* draws it, and says whether it came out as it should */
+{
+  static const float all[2] = { 1.0f, 1.0f }, size[2] = { TEST_W, TEST_H };
+  int wrong = 0, most = 0;
+  glUseProgram(sharer[0].id);
+  glUniform2fv(sharer[0].part, 1, all);
+  glUniform2fv(sharer[0].size, 1, size);
+  glBindTexture(TEXTURE_2D, shared_y[which]);
+  glViewport(0, 0, TEST_W, TEST_H);
+  whole_viewport();
+  memset(got, 0, TEST_W * TEST_H * 4);
+  glReadPixels(0, 0, TEST_W, TEST_H, RGBA, UNSIGNED_BYTE, got);
+  for (int y = 0; y < TEST_H; y++) for (int x = 0; x < TEST_W; x++) {
+    const u8 *g = got + ((TEST_H - 1 - y) * TEST_W + x) * 4;      /* OpenGL counts from the bottom */
+    int l = (test_y(x, y, n) - 16) * 298, u = test_colour(x, y, n, 0), v = test_colour(x, y, n, 1);
+    int a = far(g[0], limited((l + 409 * v / 16) / 256)), b = far(g[1], limited((l - (100 * u + 208 * v) / 16) / 256)), c = far(g[2], limited((l + 516 * u / 16) / 256));
+    if (b > a) a = b;
+    if (c > a) a = c;
+    if (a > 8) wrong++;
+    if (a > most) most = a;
   }
+  if (wrong) LOG("[shared] test picture %d in memory %d: %u of %u dots are wrong, by %d at most; the first is %u %u %u", n, which, wrong, TEST_W * TEST_H, most, got[(TEST_H - 1) * TEST_W * 4], got[(TEST_H - 1) * TEST_W * 4 + 1], got[(TEST_H - 1) * TEST_W * 4 + 2]);
+  return !wrong;
 }
-static void names(HANDLE dll, const char *what, const wchar_t *const *name)
+
+static int share_set_up(void)                          /* 1: from now on the decoder's pictures can go there */
 {
-  for (; dll && *name; name++) if (GetProcAddressW(dll, *name)) LOG("[graphics] %s has %S", what, *name);
-}
-static void graphics_say(void)
-{
-  static const wchar_t *const GLES[] = { L"glEGLImageTargetTexture2DOES", L"glTexBindStreamIMG", L"glGetTexStreamDeviceAttributeivIMG", L"glTexBindStream2IMG", L"glMapTexSubImage2D", L"glTexDirectVIV", L"glTexDirectVIVMap", L"glMapBufferOES", 0 };
-  static const wchar_t *const EGL[] = { L"eglCreateImageKHR", L"eglDestroyImageKHR", L"eglCreateImage", L"eglCreatePixmapSurface", L"eglBindTexImage", L"eglLockSurfaceKHR", L"eglCreateSyncKHR", L"eglSwapInterval", 0 };
-  static const wchar_t *const NGFX[] = { L"NGFX_CreatePixmapSurface", L"NGFX_DeletePixmapSurface", L"NGFX_CreateWindowSurface", L"NGFX_GetSurfaceInfo", L"NGFX_CreateLayer", L"NGFX_SetLayer", L"NGFX_Show", L"NGFX_Hide", L"NGFX_Flip", L"NGFX_WaitVSync", L"NGFX_SetPriority", L"NGFX_SetAlpha", 0 };
-  static const char *const TRY[] = { "eglCreateImageKHR", "eglDestroyImageKHR", "glEGLImageTargetTexture2DOES", "glTexBindStreamIMG", "glGetTexStreamDeviceAttributeivIMG", "eglCreateSyncKHR", "eglClientWaitSyncKHR", "eglLockSurfaceKHR", "glMapTexSubImage2DCHROMIUM" };
-  HANDLE gl = LoadLibraryW(L"libGLESv2.dll"), egl = LoadLibraryW(L"libEGL.dll");
-  const char *(*gl_text)(unsigned) = gl ? GetProcAddressW(gl, L"glGetString") : 0;
-  if (gl_text) { words("vendor", gl_text(0x1F00)); words("renderer", gl_text(0x1F01)); words("version", gl_text(0x1F02)); words("shaders", gl_text(0x8B8C)); words("OpenGL", gl_text(0x1F03)); }
-  if (egl) {
-    void *(*display)(void) = GetProcAddressW(egl, L"eglGetCurrentDisplay"), *(*find)(const char *) = GetProcAddressW(egl, L"eglGetProcAddress");
-    const char *(*egl_text)(void *, int) = GetProcAddressW(egl, L"eglQueryString");
-    void *d = display ? display() : 0;
-    if (d && egl_text) { words("EGL vendor", egl_text(d, 0x3053)); words("EGL version", egl_text(d, 0x3054)); words("EGL", egl_text(d, 0x3055)); }
-    for (int i = 0; find && i < (int)(sizeof TRY / sizeof *TRY); i++) if (find(TRY[i])) LOG("[graphics] eglGetProcAddress knows %s", TRY[i]);
-  } else LOG("[graphics] no libEGL.dll");
-  names(gl, "libGLESv2.dll", GLES);
-  names(egl, "libEGL.dll", EGL);
-  names(LoadLibraryW(L"GraphicsLib.dll"), "GraphicsLib.dll", NGFX);
+  unsigned into = 0, frame = 0;
+  int was = 0, good = 0;
+  if (!shared_begin()) return 0;
+  for (int i = 0; i < 10 && glGetError(); i++) ;       /* old ones */
+  glActiveTexture(TEXTURE0);
+  for (int i = 0; i < SHARES; i++) {
+    glGenTextures(1, &shared_y[i]);
+    glBindTexture(TEXTURE_2D, shared_y[i]);
+    glTexParameteri(TEXTURE_2D, MIN, NEAREST);
+    glTexParameteri(TEXTURE_2D, MAG, NEAREST);
+    glTexParameteri(TEXTURE_2D, WRAP_S, CLAMP);
+    glTexParameteri(TEXTURE_2D, WRAP_T, CLAMP);
+    glEGLImageTargetTexture2DOES(TEXTURE_2D, shared_image(i));
+  }
+  unsigned e = glGetError();
+  u8 *got = e ? 0 : ihu_alloc(TEST_W * TEST_H * 4);
+  if (e) LOG("[shared] OpenGL does not take the images: error %x", e);
+  if (got) {
+    glGetIntegerv(FRAMEBUFFER_BINDING, &was);
+    glGenTextures(1, &into);
+    glBindTexture(TEXTURE_2D, into);
+    glTexParameteri(TEXTURE_2D, MIN, NEAREST);
+    glTexParameteri(TEXTURE_2D, MAG, NEAREST);
+    glTexParameteri(TEXTURE_2D, WRAP_S, CLAMP);
+    glTexParameteri(TEXTURE_2D, WRAP_T, CLAMP);
+    glTexImage2D(TEXTURE_2D, 0, RGBA, TEST_W, TEST_H, 0, RGBA, UNSIGNED_BYTE, 0);
+    glGenFramebuffers(1, &frame);
+    glBindFramebuffer(FRAMEBUFFER, frame);
+    glFramebufferTexture2D(FRAMEBUFFER, COLOUR_0, TEXTURE_2D, into, 0);
+    if (glCheckFramebufferStatus(FRAMEBUFFER) == COMPLETE) for (int order = 0; order < 2 && !good; order++) {
+      if (!make(&sharer[0], share_text[order][0])) break;
+      test_write(0, 0);
+      if (!test_right(0, 0, got)) continue;
+      good = 1;                                        /* the others, and the first with something else in it: is it read anew each time? */
+      for (int i = 1; i <= SHARES && good; i++) { test_write(i % SHARES, i); good = test_right(i % SHARES, i, got); }
+      if (good) good = make(&sharer[1], share_text[order][1]);
+      if (good) LOG("[shared] the graphics read it as they should, order %d", order);
+      break;
+    } else LOG("[shared] cannot be tried out");
+    glBindFramebuffer(FRAMEBUFFER, (unsigned)was);
+    glDeleteFramebuffers(1, &frame);
+    glDeleteTextures(1, &into);
+    ihu_free(got);
+  }
+  e = glGetError();
+  if (e) { LOG("[shared] OpenGL error %x", e); good = 0; }
+  if (!good) {
+    glDeleteTextures(SHARES, shared_y);
+    if (gl_finish) gl_finish();
+    shared_end();
+  }
+  return good;
 }
 
 static int set_up(void)
 {
-  if (!make(0) || !make(1)) return -1;
+  if (!make(&program[0], fragment_text[0]) || !make(&program[1], fragment_text[1])) return -1;
   for (int i = 0; i < SETS * 2; i++) {
     unsigned t;
     glGenTextures(1, &t);
@@ -203,23 +327,47 @@ static int set_up(void)
     glTexParameteri(TEXTURE_2D, WRAP_T, CLAMP);
   }
   LOG("[screen] set up, OpenGL error %u", glGetError());
-  graphics_say();
   return 1;
 }
 
-void screen_draw(void)
+static int hold;                                       /* see draw() */
+static void change_over(int rect_ok)                   /* between two pictures, on the drawing thread */
 {
-  static const float corners[] = { -1, -1, 1, -1, -1, 1, 1, 1 };
+  if (want_share) {
+    u32 t = GetTickCount();
+    int ok = rect_ok && share_set_up();
+    LOG("[shared] %s, after %u ms", ok ? "begins" : "not used", GetTickCount() - t);
+    want_share = 0;
+    if (ok) {
+      u8 *to[SHARES];
+      for (int i = 0; i < SHARES; i++) to[i] = shared_memory(i);
+      hold = 1;
+      video_share(to, SHARE_ROW, SHARE_ROWS);
+      memset(took, 0, sizeof took); memset(gaps, 0, sizeof gaps);
+      way = SHARED;
+      stage = may_share == SHARE_GOOD ? SHARE_KNOWN : SHARE_TRIED;
+    } else { stage = pictures_shown ? SETTLED : TRYING; way = pictures_shown ? old_way : ONE; }
+  }
+  if (want_own) { want_own = 0; hold = 1; stage = SETTLED; way = old_way; video_share(0, 0, 0); }
+}
+
+static void draw(void)
+{
   static const unsigned switches[] = { BLEND, DEPTH, SCISSOR, CULL, STENCIL };
   static u32 told, slow;
-  int fresh = 0, w = pw, h = ph, rows = prows, cw = 0, ch = 0, view[4], prog, buffer, unit, bound, bound1, attrib, align;
+  static int last_w, last_h, last_which;
+  int fresh = 0, w = pw, h = ph, rows = prows, cw = 0, ch = 0, which = -1, view[4], prog, buffer, unit, bound, bound1, attrib, align;
   unsigned char on[5];
   const u8 *uv = 0;
   if (state < 0 || w <= 0 || h <= 0) return;
-  const u8 *luma = video_take(&uv, &cw, &ch, &fresh);
-  if (!luma) return;
+  const u8 *luma = video_take(&uv, &cw, &ch, &fresh, &which);
+  if (luma) hold = 0;
+  else if (hold && last_w) { cw = last_w; ch = last_h; which = last_which; }      /* just changed over: the last picture until the next one comes */
+  else return;
+  last_w = cw; last_h = ch; last_which = which;
+  const int way_now = which >= 0 ? SHARED : way == SHARED ? old_way : way;
   u32 t = GetTickCount(), given = t, waited = 0;
-  if (fresh) { took[way].wait += video_waited(); swap_due = 0; }
+  if (fresh) { drawn_way = way_now; took[way_now].wait += video_waited(); swap_due = 0; }
 
   glGetIntegerv(VIEWPORT, view);
   glGetIntegerv(PROGRAM, &prog);
@@ -237,34 +385,42 @@ void screen_draw(void)
   if (first) state = set_up();
   if (state > 0) {
     int holed = hr > 0;
-    glUseProgram(program[holed].id);
+    const drawer *d = which >= 0 ? &sharer[holed] : &program[holed];
+    glUseProgram(d->id);
     glPixelStorei(ALIGNMENT, 4);
-    if (fresh && way != ONE) in_set = (in_set + 1) % SETS;
-    int s = in_set, news = cw != set[s].w || ch != set[s].h;
-    glActiveTexture(TEXTURE0 + 1);
-    glBindTexture(TEXTURE_2D, set[s].c);
-    if (news) glTexImage2D(TEXTURE_2D, 0, LUMINANCE_ALPHA, cw / 2, ch / 2, 0, LUMINANCE_ALPHA, UNSIGNED_BYTE, uv);
-    else if (fresh) glTexSubImage2D(TEXTURE_2D, 0, 0, 0, cw / 2, ch / 2, LUMINANCE_ALPHA, UNSIGNED_BYTE, uv);
-    glActiveTexture(TEXTURE0);
-    glBindTexture(TEXTURE_2D, set[s].y);
-    if (news) glTexImage2D(TEXTURE_2D, 0, LUMINANCE, cw, ch, 0, LUMINANCE, UNSIGNED_BYTE, luma);
-    else if (fresh) glTexSubImage2D(TEXTURE_2D, 0, 0, 0, cw, ch, LUMINANCE, UNSIGNED_BYTE, luma);
-    if (news) { set[s].w = cw; set[s].h = ch; LOG("[screen] textures of %dx%d, OpenGL error %u", cw, ch, glGetError()); }
+    if (which >= 0) {
+      const float size[2] = { (float)cw, (float)ch };
+      glUniform2fv(d->size, 1, size);
+      glActiveTexture(TEXTURE0);
+      glBindTexture(TEXTURE_2D, shared_y[which]);
+    } else {
+      if (fresh && way_now != ONE) in_set = (in_set + 1) % SETS;
+      int s = in_set, news = luma && (cw != set[s].w || ch != set[s].h);
+      glActiveTexture(TEXTURE0 + 1);
+      glBindTexture(TEXTURE_2D, set[s].c);
+      if (news) glTexImage2D(TEXTURE_2D, 0, LUMINANCE_ALPHA, cw / 2, ch / 2, 0, LUMINANCE_ALPHA, UNSIGNED_BYTE, uv);
+      else if (fresh) glTexSubImage2D(TEXTURE_2D, 0, 0, 0, cw / 2, ch / 2, LUMINANCE_ALPHA, UNSIGNED_BYTE, uv);
+      glActiveTexture(TEXTURE0);
+      glBindTexture(TEXTURE_2D, set[s].y);
+      if (news) glTexImage2D(TEXTURE_2D, 0, LUMINANCE, cw, ch, 0, LUMINANCE, UNSIGNED_BYTE, luma);
+      else if (fresh) glTexSubImage2D(TEXTURE_2D, 0, 0, 0, cw, ch, LUMINANCE, UNSIGNED_BYTE, luma);
+      if (news) { set[s].w = cw; set[s].h = ch; LOG("[screen] textures of %dx%d, OpenGL error %u", cw, ch, glGetError()); }
+    }
     given = GetTickCount();
     const float part[2] = { 1.0f, rows > 0 && rows < ch ? (float)rows / (float)ch : 1.0f };
-    glUniform2fv(program[holed].part, 1, part);
+    glUniform2fv(d->part, 1, part);
     if (holed) {
       const float hole[3] = { (float)hx, (float)(view[3] - hy), (float)hr };
-      glUniform3fv(program[holed].hole, 1, hole);
+      glUniform3fv(d->hole, 1, hole);
     }
     glViewport(px, view[3] - py - h, w, h);            /* OpenGL counts from the bottom */
-    glBindBuffer(ARRAY_BUFFER, 0);
-    glEnableVertexAttribArray(0);
-    glVertexAttribPointer(0, 2, FLOAT, 0, 0, corners);
-    glDrawArrays(TRIANGLE_STRIP, 0, 4);
-    if (fresh && way == WAITED && gl_finish) { waited = GetTickCount(); gl_finish(); waited = GetTickCount() - waited; took[way].finish += waited; }
+    whole_viewport();
+    if (fresh && way_now == WAITED && gl_finish) { waited = GetTickCount(); gl_finish(); waited = GetTickCount() - waited; took[way_now].finish += waited; }
     if (fresh) { screen_drawn++; video_drawn(); }
     if (first) LOG("[screen] first picture drawn at %d,%d %dx%d, window %dx%d, OpenGL error %u", px, py, w, h, view[2], view[3], glGetError());
+    int exact = w == cw && h == (rows > 0 && rows < ch ? rows : ch);      /* dot for dot */
+    if (which >= 0 && !exact && !want_own) { LOG("[shared] the picture is shown %dx%d instead of %dx%d: the other way", w, h, cw, ch); want_own = 1; }
+    if (want_share || want_own) change_over(exact);
   }
 
   if (!attrib) glDisableVertexAttribArray(0);
@@ -281,13 +437,30 @@ void screen_draw(void)
   u32 end = GetTickCount();
   if (fresh && state > 0) {
     u32 give = given - t;
-    took[way].give += give; took[way].draw += end - given - waited;
-    if (give > took[way].give_most) took[way].give_most = give;
+    took[way_now].give += give; took[way_now].draw += end - given - waited;
+    if (give > took[way_now].give_most) took[way_now].give_most = give;
     drawn_at = end; swap_due = 1;
   }
   t = end - t;
   if (t > 25) slow++;
   if (++told == 600) { LOGD("[screen] of 600 pictures %u took more than 25 ms to hand to OpenGL", slow); told = slow = 0; }
+}
+
+void screen_draw(void)
+{
+  if (!begun) return;
+  lock_in(&drawing);
+  if (!closed) draw();
+  lock_out(&drawing);
+}
+void screen_end(void)                                  /* the app ends: the shared memory goes back to the unit, once nobody uses it */
+{
+  if (!begun) return;
+  lock_in(&drawing); closed = 1; video_share(0, 0, 0); lock_out(&drawing);
+  for (int i = 0; i < 50 && video_writes(); i++) Sleep(4);
+  if (way != SHARED && !shared_image(0)) return;
+  Sleep(50);                                           /* the graphics may be reading the last one still */
+  shared_end();
 }
 
 int carplay_place(int place, int x, int y, int w, int h)
