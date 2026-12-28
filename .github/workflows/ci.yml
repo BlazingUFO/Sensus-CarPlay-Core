@@ -1,0 +1,154 @@
+# Runs for every pull request, and before every release (release.yml). What there is to build and to test is in components.toml, and
+# tools/core.py does it: anything that fails here can be run on a PC with the same command.
+name: CI
+
+on:
+  push:
+    branches: [community-main]     # the trial before the organisation exists: tests only, never a release. Take it out then
+  pull_request:
+  merge_group:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 4 * * 1"           # everything once a week: the runners change also when the code does not
+  workflow_call:
+    inputs:
+      force:
+        description: apps to test whatever changed, separated by commas
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  rules:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      apps: ${{ steps.plan.outputs.apps }}
+      suites: ${{ steps.plan.outputs.suites }}
+      any: ${{ steps.plan.outputs.any }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: ./.github/actions/setup
+      - name: The tools do what they should
+        run: python -m unittest discover -s tools/tests
+      - name: The workflows are sound
+        run: actionlint
+      - name: What changed
+        id: base
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.merge_group.base_sha || github.event.before }}
+        run: |
+          # a pull request is checked out merged into its target, which is the first parent
+          if [ "$EVENT" = pull_request ]; then BEFORE=$(git rev-parse HEAD^1); fi
+          echo "sha=$BEFORE" >> "$GITHUB_OUTPUT"
+      - name: The rules of this repository
+        env:
+          BASE: ${{ steps.base.outputs.sha }}
+        run: python tools/core.py check --base "$BASE"
+      - id: plan
+        env:
+          BASE: ${{ steps.base.outputs.sha }}
+          FORCE: ${{ inputs.force }}
+        run: python tools/core.py plan --base "$BASE" --force "$FORCE"
+
+  build:
+    needs: rules
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        app: ${{ fromJSON(needs.rules.outputs.apps) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: Build
+        env:
+          APP: ${{ matrix.app }}
+          COMMUNITY_REPO: ${{ vars.COMMUNITY_REPO }}
+        run: python tools/core.py build "$APP"
+      # to try a pull request in a car: its files are at the bottom of the run's page
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: app-${{ matrix.app }}
+          path: dist/${{ matrix.app }}/
+          if-no-files-found: error
+          retention-days: 14
+
+  conflicts:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: app-*
+          path: artifacts
+      - run: mkdir dist && for d in artifacts/app-*; do mv "$d" "dist/${d#artifacts/app-}"; done
+      - name: The apps do not get in each other's way, and their icons fit
+        run: python tools/core.py conflicts
+
+  test:
+    needs: rules
+    if: needs.rules.outputs.any == 'true'
+    name: ${{ matrix.suite.name }} ${{ matrix.suite.shard }}
+    runs-on: ${{ matrix.suite.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: ${{ fromJSON(needs.rules.outputs.suites) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: Test
+        env:
+          SUITE: ${{ matrix.suite.name }}
+          SHARD: ${{ matrix.suite.shard }}
+        run: python tools/core.py test "$SUITE" --shard "$SHARD"
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pictures-${{ matrix.suite.name }}-${{ strategy.job-index }}
+          path: dist/pictures/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # the one check that main requires: the others come and go with what a change touches
+  ok:
+    if: always()
+    needs: [rules, build, conflicts, test]
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+          TESTS: ${{ needs.test.result }}
+          ANY: ${{ needs.rules.outputs.any }}
+        run: |
+          echo "$RESULTS"
+          for r in $RESULTS; do case "$r" in success) ;; skipped) [ "$TESTS" = skipped ] && [ "$ANY" = false ] || exit 1 ;; *) exit 1 ;; esac; done

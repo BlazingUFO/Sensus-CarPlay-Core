@@ -90,7 +90,7 @@ those instructions. The A15 runs the same programs.
 
 ## A unit that keeps restarting
 
-**Not tried in a car yet.** [`Homebrew_rescue.vbf`](https://github.com/aaayd/SPAppstore/releases/latest/download/Homebrew_rescue.vbf)
+**Not tried in a car yet.** [`Homebrew_rescue.vbf`](../../../../../releases/latest/download/Homebrew_rescue.vbf)
 (`build.py rescue <XX>`, 2.5 kB) goes in the same way Homebrew did. It is
 one file, a manifest that names no service, so the unit has nothing of Homebrew to start by itself. It deletes nothing, and the
 programs stay as they are: opening Homebrew can still make the unit restart once.

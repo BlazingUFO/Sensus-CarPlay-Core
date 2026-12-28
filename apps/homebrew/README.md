@@ -22,7 +22,7 @@ repositories, then install, update and remove apps from the centre display.
 
 You need a USB stick formatted as **FAT32**.
 
-1. Download `Homebrew_v<version>.vbf` from the [latest release](../../releases/latest). The one that ends in `_update.vbf` is
+1. Download `Homebrew_v<version>.vbf` from the [latest release](../../../../releases/latest). The one that ends in `_update.vbf` is
    for cars that have Homebrew already.
 2. Copy it to the **root** of the USB stick, not into a folder. Remove any other `.vbf` files from the stick.
 3. Plug the stick into the car.

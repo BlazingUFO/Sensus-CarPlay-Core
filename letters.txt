@@ -1,0 +1,9 @@
+# The version letters of the VBFs for a USB stick. A car refuses letters that are not higher than those it was given last, whichever app
+# they came with, so all apps here share one row and no letters come twice. `python tools/core.py bump` adds the line; never change or
+# remove one. When two pull requests both add one, the later has to take the next: undo its bump, update the branch and bump again.
+#
+# It starts at HA to stay clear of what is out already: up to DF from aaayd/SPAppstore (part 31667039), and up to FU from nis057489
+# (part 32218469). BT is Homebrew_rescue.vbf, for ever. The letters last until ZZ.
+HA homebrew 1.6.1
+HB android-auto 3.6.0
+HC carplay-full 0.6.4-beta

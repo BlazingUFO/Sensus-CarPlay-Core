@@ -1,0 +1,114 @@
+# Every push to main is tested. If the version of an app went up in it, that app is released as soon as the tests have passed, from the
+# very files that were built for them. Nothing is released until the repository's variable RELEASES is "on". See docs/releasing.md.
+name: Main
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# one after the other: each release goes on from the one before
+concurrency:
+  group: main
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  due:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      apps: ${{ steps.due.outputs.apps }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - id: due
+        run: python tools/core.py due
+
+  ci:
+    needs: due
+    uses: ./.github/workflows/ci.yml
+    with:
+      force: ${{ needs.due.outputs.apps }}
+
+  release:
+    needs: [due, ci]
+    if: vars.RELEASES == 'on' && needs.due.outputs.apps != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: release           # its settings can ask for somebody's approval
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: app-*
+          path: artifacts
+      - run: mkdir dist && for d in artifacts/app-*; do mv "$d" "dist/${d#artifacts/app-}"; done
+      - name: Put the releases together
+        id: files
+        env:
+          APPS: ${{ needs.due.outputs.apps }}
+        run: python tools/core.py release release --run "$GITHUB_RUN_NUMBER" --apps "$APPS"
+      - name: Note where they were built
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            dist/*/*.zip
+            dist/*/*.vbf
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          STABLE: ${{ steps.files.outputs.stable }}
+          TESTING: ${{ steps.files.outputs.testing }}
+        run: |
+          publish() {      # tag, folder, title, --latest or --prerelease. One that is there already is from a run that broke off: it is completed
+            if gh release view "$1" > /dev/null 2>&1; then
+              gh release upload "$1" "release/$2"/* --clobber
+              gh release edit "$1" --draft=false "$4"
+            else
+              gh release create "$1" "release/$2"/* --target "$GITHUB_SHA" --title "$3" --notes-file "release/$2.md" "$4"
+            fi
+          }
+          # the packages first, then the index that sends the cars on the testing channel to them
+          if [ -n "$TESTING" ]; then publish "$TESTING" testing "Testing $GITHUB_RUN_NUMBER" --prerelease; fi
+          if [ -n "$STABLE" ]; then publish "$STABLE" stable "Sensus core $GITHUB_RUN_NUMBER" --latest; fi
+          # Homebrew finds its channels by their tags, beta-<name>: always the same one, which holds only the indexes
+          if gh release view beta-testing > /dev/null 2>&1; then
+            gh release upload beta-testing release/channel/* --clobber
+          else
+            gh release create beta-testing release/channel/* --prerelease --target "$GITHUB_SHA" --title "The testing channel" \
+              --notes "Read by cars that take their updates from \`testing\`. To install from a USB stick, take a numbered release."
+          fi
+          # last, the list of apps, on the branches that Homebrew reads as owner/name@feed and @testing: each holds nothing else
+          url="https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY.git"
+          list() {      # branch, index
+            [ -f "$2" ] || return 0
+            rm -rf index && git init -q index
+            if git -C index fetch -q --depth 1 "$url" "$1" 2> /dev/null; then git -C index checkout -q -b "$1" FETCH_HEAD; else git -C index checkout -q -b "$1"; fi
+            cp "$2" index/spappstore.json
+            git -C index add spappstore.json
+            if git -C index diff --cached --quiet; then echo "$1 is as it was"; return 0; fi
+            git -C index -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -q -m "Index of $GITHUB_SHA"
+            git -C index push -q "$url" "$1"
+          }
+          list feed release/stable/apps.json
+          list testing release/channel/apps.json

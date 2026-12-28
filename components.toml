@@ -1,0 +1,146 @@
+# What this repository is made of. CI, the releases and tools/core.py all read this file, so a new app or test needs an entry here and
+# no change to a workflow.
+
+[project]
+# The units' own part numbers that a VBF for a USB stick can ride on: each release has a VBF for each. The first is the usual one.
+parts = ["31667039", "32218469"]
+# Tracked files that may be over 1 MB or of a kind that is refused otherwise.
+allowed = ["apps/android-auto/assets/letters-ja.bin", "apps/android-auto/src/letters.h"]
+
+# ---- the apps ----
+# path     the app's folder, with its app.conf
+# from     other folders that it is built from: a change there tests it too
+# build    makes the package folder; {py} is this Python, {letters} the version letters from letters.txt
+# pkg      the package folder that the build makes
+# packer   packs a VBF from it
+
+[app.homebrew]
+path = "apps/homebrew"
+from = []
+build = ["{py} apps/homebrew/build.py car {letters}"]
+pkg = "apps/homebrew/build/pkg"
+packer = "apps/homebrew/tools/deploy-vbf.py"
+summary = "The app installer itself."
+author = "aaayd and contributors"
+ihu = "all"
+installer = true                    # Homebrew: updates itself from the releases here, and gets a VBF for a car that has it already
+
+[app.android-auto]
+path = "apps/android-auto"
+from = []
+build = ["{py} apps/android-auto/build.py package"]
+pkg = "apps/android-auto/build/pkg"
+packer = "apps/android-auto/tools/deploy-vbf.py"
+lzss = "apps/android-auto/tools/lzss.c"
+summary = "Android Auto on the full screen, by cable or Wi-Fi, with a live map on the driver display. First turn off auto-launch of the car's own Android Auto."
+author = "aaayd and contributors"
+ihu = "3.0,3.1,3.2"
+
+[app.carplay-full]
+path = "apps/carplay-full"
+from = ["libs/carplay-core"]
+build = ["{py} libs/carplay-core/build.py --app apps/carplay-full"]
+pkg = "apps/carplay-full/build/pkg"
+packer = "libs/carplay-core/ihu/vbf.py"
+summary = "The iPhone's CarPlay in full view, and nothing else. For units with CarPlay enabled."
+author = "nis057489 and contributors"
+ihu = "3.0,3.2"
+
+# ---- the tests ----
+# of       runs when one of these changed: an app, or a folder
+# os       the runner. Windows only for what runs Windows programs or needs its fonts
+# steps    one after the other
+# each     prints a list, one item a line; "run" is done for every item, "jobs" at a time. {0} {1} are the words of the item
+# shards   splits that list over so many runners
+# To run one here: python tools/core.py test <name>
+
+[suite.homebrew-programs]
+of = ["homebrew"]
+os = "ubuntu-latest"
+steps = ["{py} apps/homebrew/build.py package", "{py} apps/homebrew/tests/emulate.py", "{py} apps/homebrew/tests/names.py"]
+
+[suite.homebrew-service]
+of = ["homebrew"]
+os = "windows-latest"
+steps = ["{py} apps/homebrew/build.py host"]
+each = "{py} tools/items.py names apps/homebrew/tests/harness.py PARTS"
+run = "{py} apps/homebrew/tests/selftest.py {0}"
+jobs = 3
+shards = 2
+
+[suite.homebrew-on-ihu-30]
+of = ["homebrew"]
+os = "windows-latest"
+env = { UNIT = "3.0" }
+steps = ["{py} apps/homebrew/build.py all", "{py} apps/homebrew/tests/arm_view.py 3.0 faults"]
+each = "{py} tools/items.py names apps/homebrew/tests/harness.py UNIT_PARTS"
+run = "{py} apps/homebrew/tests/selftest.py {0}"
+jobs = 3
+
+[suite.homebrew-on-ihu-32]
+of = ["homebrew"]
+os = "windows-latest"
+env = { UNIT = "3.2" }
+steps = ["{py} apps/homebrew/build.py all", "{py} apps/homebrew/tests/arm_view.py 3.2"]
+each = "{py} tools/items.py names apps/homebrew/tests/harness.py UNIT_PARTS"
+run = "{py} apps/homebrew/tests/selftest.py {0}"
+jobs = 3
+
+[suite.homebrew-screen]
+of = ["homebrew"]
+os = "windows-latest"
+each = "{py} tools/items.py names apps/homebrew/tests/screen.py PARTS"
+run = "{py} apps/homebrew/tests/screen.py dist/pictures {0}"
+jobs = 3
+
+[suite.android-auto-core]
+of = ["android-auto"]
+os = "ubuntu-latest"
+steps = ["{py} apps/android-auto/build.py package 3.0", "{py} apps/android-auto/build.py package", "{py} apps/android-auto/tests/core_test.py",
+         "{py} apps/android-auto/tests/aac.py", "{py} apps/android-auto/tests/convert.py"]
+
+[suite.android-auto-emulator]
+of = ["android-auto"]
+os = "ubuntu-latest"
+steps = ["{py} apps/android-auto/build.py package", "{py} apps/android-auto/build.py test", "{py} apps/android-auto/tests/core_test.py"]
+each = "{py} tools/items.py stories apps/android-auto/tests/run.py"
+run = "{py} apps/android-auto/tests/emulate.py {1}"
+run_env = { CPU = "{0}" }
+jobs = 4
+shards = 8
+
+[suite.android-auto-windows]
+of = ["android-auto"]
+os = "windows-latest"
+steps = ["{py} apps/android-auto/build.py package", "{py} apps/android-auto/tests/page.py", "{py} apps/android-auto/tests/clusterout.py",
+         "{py} apps/android-auto/tests/graph30.py", "{py} apps/android-auto/tests/cluster_test.py"]
+
+[suite.carplay-core]
+of = ["libs/carplay-core"]
+os = "ubuntu-latest"
+steps = ["{py} libs/carplay-core/build.py", "{py} libs/carplay-core/tests/test_a9.py", "{py} libs/carplay-core/tests/test_graph30.py",
+         "{py} libs/carplay-core/tests/test_speed.py", "{py} libs/carplay-core/tests/test_page.py"]
+
+[suite.carplay-core-emulator]
+of = ["libs/carplay-core"]
+os = "ubuntu-latest"
+steps = ["{py} libs/carplay-core/build.py", "{py} libs/carplay-core/build.py --fake30"]
+each = "{py} tools/items.py names libs/carplay-core/tests/test_unit.py STORIES"
+run = "{py} libs/carplay-core/tests/test_unit.py {0}"
+jobs = 4
+shards = 2
+
+[suite.carplay-full-page]
+of = ["carplay-full"]
+os = "ubuntu-latest"
+steps = ["{py} libs/carplay-core/build.py --app apps/carplay-full", "{py} apps/carplay-full/tests/test_page.py"]
+
+[suite.carplay-full-emulator]
+of = ["carplay-full"]
+os = "ubuntu-latest"
+env = { APP_PKG = "apps/carplay-full/build/pkg" }
+steps = ["{py} libs/carplay-core/build.py --app apps/carplay-full", "{py} libs/carplay-core/build.py --app apps/carplay-full --fake30"]
+each = "{py} tools/items.py names libs/carplay-core/tests/test_unit.py STORIES"
+run = "{py} libs/carplay-core/tests/test_unit.py {0}"
+jobs = 4
+shards = 2

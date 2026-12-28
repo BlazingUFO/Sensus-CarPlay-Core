@@ -1,0 +1,11 @@
+# Everything the builds and tests need, in the versions CI uses. Another ziglang makes other code: note libs/carplay-core/tests/speed.json
+# again when you change it (test_speed.py --accept).
+ziglang==0.17.1
+pillow==13.0.0
+certifi==2026.2.25
+unicorn==2.1.4
+capstone==5.0.9
+numpy==2.6.0
+av==19.1.0
+PySide6_Essentials==6.12.1
+actionlint-py==1.7.12.25

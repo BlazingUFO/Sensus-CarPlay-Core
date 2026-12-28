@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Drives the packaged page on a PC the way carplay-core/example/shell.cpp does on the unit.
 
-  python carplay-core/build.py --app . && python tests/test_page.py [folder for screenshots]
+  python libs/carplay-core/build.py --app apps/carplay-full && python apps/carplay-full/tests/test_page.py [folder for screenshots]
 
 Needs PySide6. A PC has Qt 6, the unit Qt 5.1. carplay-core/tests/test_unit.py runs the program itself."""
 import os
