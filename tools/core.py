@@ -337,7 +337,8 @@ def test(name, shard="1/1", only=None):
     bad = [(item, text) for item, code, text in done if code]
     for item, text in bad:
         print("\n---- %s ----\n%s" % (" ".join(item), text))
-        say("error", "%s: %s failed" % (name, " ".join(item)))
+        why = [ln.strip() for ln in text.splitlines() if re.match(r"\s*(FAIL|\w*Error\b|stopped)", ln)] or text.splitlines()[-3:]
+        say("error", "%s: %s failed: %s" % (name, " ".join(item), " | ".join(why)[:900]))      # also seen without logging in, unlike the log
     print("\n%d of %d passed" % (len(done) - len(bad), len(done)))
     return bool(bad)
 

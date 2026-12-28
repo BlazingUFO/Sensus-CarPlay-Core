@@ -112,8 +112,10 @@ shards = 8
 [suite.android-auto-windows]
 of = ["android-auto"]
 os = "windows-latest"
-steps = ["{py} apps/android-auto/build.py package", "{py} apps/android-auto/tests/page.py", "{py} apps/android-auto/tests/clusterout.py",
-         "{py} apps/android-auto/tests/graph30.py", "{py} apps/android-auto/tests/cluster_test.py"]
+steps = ["{py} apps/android-auto/build.py package"]
+each = "{py} tools/items.py these page clusterout graph30 cluster_test"
+run = "{py} apps/android-auto/tests/{0}.py"
+jobs = 1                            # graph30 measures time
 
 [suite.carplay-core]
 of = ["libs/carplay-core"]

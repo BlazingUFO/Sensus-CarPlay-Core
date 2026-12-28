@@ -2,6 +2,7 @@
 """Lists what a test program can run, one a line, read from its source without starting it: new tests are picked up by themselves.
 
   python tools/items.py names <file.py> <NAME>      the texts in that list or tuple, and those added to it with +=
+  python tools/items.py these <word> ...            just those
   python tools/items.py stories <run.py>            Android Auto's stories, for both processors: "A9 1" """
 import ast
 import sys
@@ -43,5 +44,6 @@ def names(path, name):
 if __name__ == "__main__":
     a = sys.argv[1:]
     if len(a) == 3 and a[0] == "names": print(*names(a[1], a[2]), sep="\n")
+    elif len(a) > 1 and a[0] == "these": print(*a[1:], sep="\n")
     elif len(a) == 2 and a[0] == "stories": print(*("%s %s" % (cpu, i) for i in names(a[1], "STORIES") for cpu in ("A9", "A15")), sep="\n")
     else: sys.exit(__doc__)

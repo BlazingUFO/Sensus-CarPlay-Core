@@ -52,6 +52,7 @@ ALLOWED = {
     ("object", "ui_funcdb_sharedinfo_memory"): "the unit's own shared memory, which apps only read",
     ("object", "dipoqueueevent"): "of the unit's CarPlay (DipoClient.dll): who shows the picture has to open it",
     ("object", "dipoqueuelock"): "the same",
+    ("object", "avcdecresevent"): "of the unit's video decoder, which answers to it: apps open it to see whether another program has the decoder",
 }
 OBJECT_CALLS = (b"CreateMutexW", b"CreateFileMappingW", b"CreateEventW", b"CreateSemaphoreW")
 OBJECT_NAME = re.compile(r"(?=.{6,80}$)(?!(?-i:gl|egl|Co)(?-i:[A-Z]))[A-Za-z][A-Za-z0-9]*(?:[_.\-][A-Za-z0-9]+)*(?:Permit|Link|Mutex|Event|Map|Mapping|Memory|Shared|Block|Board|Service|Lock|Semaphore|Instance)[A-Za-z0-9_]{0,8}$", re.I)
