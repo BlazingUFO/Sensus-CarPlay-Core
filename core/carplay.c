@@ -360,7 +360,11 @@ static u32 said;                                       /* what the menu itself s
 static int wait_status(u32 v)                          /* a call is only noted down; its one thread for all of this comes to it later */
 {
   u32 t = GetTickCount();
-  for (; GetTickCount() - t < 3000 && (v != SAID_CARPLAY || word(is.screen + 0x1C) >= OWNER_PHONE); Sleep(5)) if (word(build->status) == v) { LOG("[car] %u taken in after %u ms", v, GetTickCount() - t); return 1; }
+  for (; GetTickCount() - t < 3000; Sleep(5)) {
+    u32 owner = v == SAID_CARPLAY ? word(is.screen + 0x1C) : OWNER_CAR;
+    if (owner == 1 || owner == 2) break;               /* the camera or a call was quicker: take() goes on from there */
+    if (word(build->status) == v) { LOG("[car] %u taken in after %u ms", v, GetTickCount() - t); return 1; }
+  }
   LOGE("[car] %u is not taken in", v);
   return 0;
 }
