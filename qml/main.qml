@@ -76,7 +76,7 @@ Item {
     property int mapHeight: 0
     property int turnCard: 0                        // the next turn on the live map: 0 our card, 1 the one the phone draws itself
     property int turnPictures: 0                    // 1: a roundabout is shown with the navigation app's own picture
-    property int voiceVolume: 100                   // how loud directions and the assistant are beside the music, in percent of how the phone sends them
+    property int voiceVolume: 175                   // how loud directions and the assistant are beside the music, in percent of how the phone sends them
     property int voiceSource: 0                     // 1: directions and the assistant on the car's own source for them, with its own volume
     property int oldUnit30: 0                       // an IHU 3.0, which has none of that
     property int mapArea: 0                         // how much of the live map the driver display's theme leaves free: 0 as the car's own, 1 larger, 2 all of it

@@ -1,7 +1,7 @@
 /* settings.c - data\settings.txt: lines "name = value". The same file on a USB stick, in the folder AAProdigy, is taken over. */
 #include "unit.h"
 
-settings g_set = { 720, 30, 100, 1, 0, 0, 4, 0, 1, 1, 0, 748, 856, 1, 2, 0, 240, 1, "", "", 0, 1, 1, 0, 0, 0, 0, 1, 20, 140, 0, 0, 0, 1, -1, -1, -1, 0, 0, 100, 0, 0 };
+settings g_set = { 720, 30, 100, 1, 0, 0, 4, 0, 1, 1, 0, 748, 856, 1, 2, 0, 240, 1, "", "", 0, 1, 1, 0, 0, 0, 0, 1, 20, 140, 0, 0, 0, 1, -1, -1, -1, 0, 0, 175, 0, 0 };
 static const struct { const char *name; int *at, from, to; } all[] = {
   { "resolution", &g_set.resolution, 480, 1080 }, { "fps", &g_set.fps, 30, 60 }, { "size", &g_set.size, 60, 180 }, { "microphone", &g_set.mic, 0, 1 },
   { "night", &g_set.night, 0, 2 }, { "hide_clock", &g_set.hide_clock, 0, 1 }, { "pictures_ahead", &g_set.unacked, 1, 12 }, { "right_hand_drive", &g_set.right_hand_drive, 0, 1 },

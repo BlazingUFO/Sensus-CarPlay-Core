@@ -1056,6 +1056,7 @@ def story_1():
         n0 = len(Car.played[5])
         for k in range(10): p.data(5, (at + k) * 20000, struct.pack("<320h", *[3000] * 320))
         advance(600); return max(struct.unpack("<%dh" % ((len(Car.played[5]) - n0) // 2), Car.played[5][n0:]), default=0)
+    check("the voice volume as it comes: 175%", props["voiceVolume"] == 175, props["voiceVolume"]); emit("command(int,int)", 23, 100); advance(1700)
     plain = said(40); emit("command(int,int)", 23, 200); advance(1700); loud = said(140); emit("command(int,int)", 23, 100); advance(1700)
     check("the voice volume at 200%%: a direction is twice as loud in the mix (%d, then %d)" % (plain, loud), 2000 < loud - plain < 4000 and "voice_volume = 100" in open(os.path.join(DATA, "settings.txt")).read(), (plain, loud))
     # fingers
@@ -1185,7 +1186,7 @@ def story_4():
     t = struct.pack("<320h", *[5000] * 320)
     for k in range(50): p.data(5, k * 20000, t)
     advance(1500); p.message(5, 0x8002); p.message(0, 18, pb((1, 4))); advance(2500)
-    s = struct.unpack("<%dh" % (len(Car.played.get(23, b"")) // 2), Car.played.get(23, b"")); n = sum(v == 5000 for v in s) / 2 / 48000
+    s = struct.unpack("<%dh" % (len(Car.played.get(23, b"")) // 2), Car.played.get(23, b"")); n = sum(v == 8750 for v in s) / 2 / 48000      # 5000 at the voice volume as it comes, 175%
     check("on the second output, %.2f of 1.00 s" % n, .93 < n < 1.03 and not Car.played.get(5))
     check("which is given back", Car.log[-1] == ("gives", "OutputInfota"), Car.log[-3:])
     t = the_log(); check("mistakes in the settings are named", "nonsense is not known" in t and "microphone = 7 is not possible" in t)
