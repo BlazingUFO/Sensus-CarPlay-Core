@@ -73,7 +73,7 @@ typedef struct {
   int map_theme;                                       /* an override of how the driver display's map is drawn. 0: follow the app's Theme (day and night as the car, like the big picture); 1 light; 2 dark. Was settings.txt onlyas the car, 1: light, 2: dark. A Pixel 10 does it; not seen in a car */
   int ui_theme;                                        /* the Theme for the phone's own bars and menus too, not for its map alone. 0: not told; 1: as it connects; 2: also when it
                                                           changes, which goes back to 1 by itself with a phone that ends over it. settings.txt only, as bars_theme */
-  int map_song;                                        /* 1: what plays is told on the live map too, below it, and the phone keeps to what is above. This and what follows is 0 as it comes, so settings.c does not name it at the start */
+  int map_song;                                        /* 1: what plays is told on the live map too, below it, and the phone keeps to what is above. */
 } settings;
 extern settings g_set;
 void settings_load(void);
@@ -210,6 +210,7 @@ void *qvi(const char *name);                           /* a function of QtVictor
 void dim_start(void);
 void dim_turn_picture(const u8 *p, u32 n);             /* the navigation app's own picture of the next turn, a file; n 0: none */
 void dim_cover(const u8 *p, u32 n);                    /* the song's picture, a file; n 0: none */
+u32  dim_art(u32 *to, u32 have);                       /* the song's cover for the live map, SONG_ART x SONG_ART points (strip.h): its number, 0 without one. Copied only if it is not the one there */
 void dim_cover_file(char *to, u32 cap);                /* where it is now, "": there is none */
 void dim_again(void);                                  /* tell the car once more */
 
