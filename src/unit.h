@@ -74,7 +74,7 @@ typedef struct {
   int ui_theme;                                        /* the Theme for the phone's own bars and menus too, not for its map alone. 0: not told; 1: as it connects; 2: also when it
                                                           changes, which goes back to 1 by itself with a phone that ends over it - as the one phone it was tried with did, each time, so 1 as it comes. 3: the phone is told "automatic" and left to follow
                                                           the night sensor. settings.txt only, as phone_bars */
-  int car_identity;                                    /* 1: the phone hears the make and the head unit as the car's own Android Auto names them. settings.txt only */
+  int defaults;                                        /* which round of new values "as they come" this unit has had, see settings_load */
 } settings;
 extern settings g_set;
 void settings_load(void);

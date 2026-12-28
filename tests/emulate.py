@@ -989,8 +989,11 @@ def expected(n, w, h, row, rows, x, cw):
     return b"".join(y[i * row + x:i * row + x + cw] for i in range(h)), b"".join(uv[i * row + x:i * row + x + cw] for i in range(h // 2))
 
 
-def start(state=3):
+def start(state=3, new=False):
     global layout, gui
+    if not new:                                          # the stories are told with turn by turn and roundabouts ours, as before 3.4.11: a unit that has had its new values
+        os.makedirs(DATA, exist_ok=True); f = os.path.join(DATA, "settings.txt"); t = open(f, newline="").read() if os.path.exists(f) else ""
+        if "defaults" not in t: open(f, "w", newline="").write(t + "defaults = 1\r\n")
     layout = (8, 320, 748, 576, 8, 499, 3) if state == 3 else (0, 0, 0, 0, 0, 0, state)
     cmd = alloc(256); wput(cmd, '0x00000004 0x000000da "" "" 0:3:1:0:0x0a:2')
     gui = Thread(base + entry, (1, 0, cmd), "GUI"); all_threads.append(gui)
@@ -2282,6 +2285,23 @@ def story_38():
 def story_39():
     """the live map: the app is closed while the map is on the display"""
     live_map(6)
+
+
+def story_145():
+    """turn by turn and roundabouts are the navigation app's own as it comes: on a new unit, and once on one that has its settings from before"""
+    start(new=True); place(4); advance(2500)
+    check("a new unit: the app's card, the app's picture of a roundabout, the live map standard", (props["turnCard"], props["turnPictures"], props["mapArea"]) == (1, 1, 0), (props["turnCard"], props["turnPictures"], props["mapArea"]))
+    p = new_phone(); plug(p); check("up", session(p)); asked = dict(p.services[9][1])
+    check("the phone is asked for 1.6, where it draws its own card, and for pictures of the turns", p.asked == 6 and asked[2] == 1, (p.asked, asked)); unplug(); advance(2500)
+
+
+def story_146():
+    """a unit with settings from before 3.4.11: they are set once, said in the log and saved; after that they are the user's"""
+    os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "settings.txt"), "w", newline="").write("map_card = 0\r\nturn_pictures = 0\r\nlive_map_area = 2\r\nvoice_volume = 120\r\n")
+    start(new=True); place(4); advance(2500); t = open(os.path.join(DATA, "settings.txt")).read()
+    check("set once", (props["turnCard"], props["turnPictures"], props["mapArea"]) == (1, 1, 0) and "the navigation app's own from now on" in the_log(), (props["turnCard"], props["turnPictures"], props["mapArea"]))
+    check("saved, with the mark that it is done, and nothing else touched", all(x in t for x in ("map_card = 1", "turn_pictures = 1", "live_map_area = 0", "defaults = 1", "voice_volume = 120")), t)
+    emit("command(int,int)", 25, 0); advance(1700); t = open(os.path.join(DATA, "settings.txt")).read(); check("ours again, if the user wants it: kept with the mark", "map_card = 0" in t and "defaults = 1" in t, t)
 
 
 def story_144():

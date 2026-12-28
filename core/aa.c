@@ -366,10 +366,9 @@ static void send_services(aa *s)
   pb_init(&w, b, sizeof b);
   add_service(&all, CH_PLAYBACK, 9, &w);
 
-  int own = c->car_identity;                           /* the car and the unit named as the car's own Android Auto names them (read in its program): a phone may go by that */
-  pb_str(&all, 2, own ? "Volvo Cars" : "Volvo"); pb_str(&all, 3, "Sensus"); pb_str(&all, 4, "2017"); pb_str(&all, 5, "aaprodigy");
+  pb_str(&all, 2, "Volvo"); pb_str(&all, 3, "Sensus"); pb_str(&all, 4, "2017"); pb_str(&all, 5, "aaprodigy");
   pb_int(&all, 6, c->right_hand_drive ? 1 : 0);
-  pb_str(&all, 7, own ? "Mitsubishi Electric Corp." : "Volvo"); pb_str(&all, 8, own ? "SPA Plus" : c->name); pb_str(&all, 9, own ? "519A" : c->version); pb_str(&all, 10, c->version);
+  pb_str(&all, 7, "Volvo"); pb_str(&all, 8, c->name); pb_str(&all, 9, c->version); pb_str(&all, 10, c->version);
   pb_int(&all, 11, 0);
   if (c->hide_clock) pb_int(&all, 13, 1);
   pb_str(&all, 14, c->name);
