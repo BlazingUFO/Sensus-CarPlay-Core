@@ -10,7 +10,7 @@ python build.py --fake30
 |---|---|
 | `python tests/test_unit.py` | the very file for the car, in an ARM emulator |
 | `python tests/test_page.py` | the example's page |
-| `python tests/test_graph30.py` | [core/graph30.c](../core/graph30.c), which drives the filters of an IHU 3.0, on the PC |
+| `python tests/test_graph30.py` | [core/graph30.c](../core/graph30.c), which drives the filters of an IHU 3.0, on the PC; and with [core/plane.c](../core/plane.c) the first picture after the start |
 | `python tests/test_h264.py` | whether a picture is understood the same by its lengths and by its start codes, on the PC |
 | `python tests/test_a9.py` | whether the build notices an instruction that the processor of an IHU 3.0 lacks |
 | `python tests/test_speed.py` | how much the program does for each picture |

@@ -232,9 +232,65 @@ static DWORD WINAPI hold_renderer_lock(void *unused)
   return 0;
 }
 
-int main(void)
+/* core/plane.c on the real graph30.c, from the program's start on, in the order in which carplay.c's read_ring() uses the two: a picture is only taken
+ * out of the ring if there is room for it, and only then is it known that a stream comes. */
+#define shown plane_shown
+#define let_go plane_let_go
+#define show plane_show_
+#define stop plane_stop_
+#define start plane_start_
+#define join plane_join
+#undef lock_init
+#undef lock_in
+#undef lock_out
+#define lock_init(l) ((l)->cs[0] = (int)CreateMutexW(0, 0, 0))
+#define lock_in(l) WaitForSingleObject((HANDLE)(l)->cs[0], INFINITE)
+#define lock_out(l) ReleaseMutex((HANDLE)(l)->cs[0])
+#include "../core/plane.c"
+#undef shown
+#undef let_go
+#undef show
+#undef stop
+#undef start
+#undef join
+volatile unsigned video_pictures;
+volatile int video_failed;
+void touch_stack(int pages) { (void)pages; }
+static int from_ring(const u8 *p, u32 n, int begins)   /* 1: it could be taken */
 {
+  if (plane_way.room() <= 1) return 0;
+  if (begins) { plane_way.start(748, 856, 0, 0, 748, 856); plane_way.place(10, 56, 748, 856); }
+  plane_way.push(p, n, 0, begins);
+  return 1;
+}
+static int first_picture(void)
+{
+  u8 p[300] = { 0, 0, 0, 1, 0x65, 0x88 };
+  memset(p + 6, 0x5A, sizeof p - 6);
+  fresh();
+  plane_way.found(); plane_way.round(1); plane_way.anew();
+  for (int again = 0; again < 2; again++) {
+    unsigned before = video_pictures;
+    p[4] = 0x65;
+    check(again ? "a second stream: there is room" : "the very first picture: there is room for it, though nothing has been made yet", from_ring(stream, (u32)settings_of(748, 856), 1) && from_ring(p, sizeof p, 0));
+    p[4] = 0x41;
+    for (int i = 0; i < 200 && video_pictures < before + 5; i++) { Sleep(20); if (i < 10) from_ring(p, sizeof p, 0); plane_way.round(1); }
+    check("and it is shown", video_pictures >= before + 5 && !video_failed && the_mode == 12);
+    plane_way.stop(); plane_way.place(0, 0, 0, 0);
+    for (int i = 0; i < 100 && shut_for != asked; i++) Sleep(20);
+    check("then the display is as it was", the_mode == 2 && !refs());
+  }
+  plane_way.closed(); check("the end", the_mode == 2 && !blocks && !file_there);
+  printf("%d checks, %d failed\n", checks, fails);
+  if (fails) printf("%s\n%s\n", calls, said);
+  return fails != 0;
+}
+
+int main(int argc, char **argv)
+{
+  (void)argv;
   setvbuf(stdout, 0, _IONBF, 0);                       /* what was checked is seen even if the rest hangs */
+  if (argc > 1) return first_picture();                /* a run of its own: nothing may have been made before */
   int n;
 
   /* 0: the run before died with its picture up */

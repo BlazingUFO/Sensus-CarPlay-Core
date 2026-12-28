@@ -365,7 +365,7 @@ int graph30_alone(void) { return player_gone; }
 int graph30_waiting(void) { return (int)whole; }
 int graph30_room(void)
 {
-  if (!qm || !take(qm, 10)) return 0;
+  if (!ready() || !take(qm, 10)) return 0;             /* before the first stream too: it is only seen that one comes if there is room for it */
   int room = Q_MOST - (int)count;
   if (bytes >= Q_BYTES) room = 0;
   ReleaseMutex(qm);
