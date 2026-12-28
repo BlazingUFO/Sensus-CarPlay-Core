@@ -28,7 +28,7 @@ import second  # noqa: E402
 STORY = sys.argv[1] if len(sys.argv) > 1 else "1"
 VERBOSE = "-v" in sys.argv
 PKG = os.path.join(HERE, "build", "pkg")
-TEST = os.path.join(HERE, "build", "ihu", "test.exe") if STORY in ("106", "107", "113", "119", "135", "139", "140", "141") else None      # python build.py test: with stand-ins for the map's decoder and surface
+TEST = os.path.join(HERE, "build", "ihu", "test.exe") if STORY in ("106", "107", "113", "119", "135", "139", "140", "141", "147") else None      # python build.py test: with stand-ins for the map's decoder and surface
 CPU = os.environ.get("CPU", "A9")                        # A9: the processor of an IHU 3.0; A15: of a 3.2
 OUT = os.path.join(HERE, "build", "emulate", CPU + "-" + STORY)
 CERTS = os.path.join(HERE, "build", "host", "certs")
@@ -693,6 +693,22 @@ def on_call(_uc, at, _size, _):
         for i in range(1, 6): t = arg(i); assert u32(t), "the unit refuses an address of 0"; n = u32(t + 4); b = bytes(uc.mem_read(u32(t), n or 1)); assert b.find(0) == len(b) - 1, "the car copies %d bytes and reads on to a 0: %r" % (n, b); s.append(b[:-1].decode())
         r = int(Dim.takes); Dim.asked.append(now)
         if r: Dim.shown.append((now, s[:4], s[4], open(real(s[4]), "rb").read() if s[4] else b""))
+    # writing drawn by the unit's Qt, src/words.c. Only by the page's thread
+    elif n == "?fromUtf8@QString@@SA?AV1@PBDH@Z": t = bytes(uc.mem_read(arg(1), 200)).split(b"\0")[0].decode("utf-8"); a = alloc(2 * len(t) + 2); wput(a, t); w32(arg(0), a); r = arg(0)
+    elif n == "??0QImage@@QAA@HHW4Format@0@@Z": assert current is gui and arg(3) == 6; Ink.size = arg(1), arg(2); Ink.at = Ink.at or alloc(arg(1) * arg(2) * 4); Ink.alive += 1; r = arg(0)
+    elif n == "?fill@QImage@@QAAXI@Z": assert arg(1) == 0; uc.mem_write(Ink.at, bytes(Ink.size[0] * Ink.size[1] * 4))
+    elif n == "?constBits@QImage@@QBAPBEXZ": r = Ink.at
+    elif n == "?bytesPerLine@QImage@@QBAHXZ": r = Ink.size[0] * 4
+    elif n == "??0QFont@@QAA@ABVQString@@HH_N@Z": Ink.font = wstr(u32(arg(1))); Ink.alive += 1; r = arg(0)
+    elif n == "?setPixelSize@QFont@@QAAXH@Z": Ink.high = arg(1)
+    elif n in ("??0QFontMetrics@@QAA@ABVQFont@@@Z", "??0QPainter@@QAA@PAVQPaintDevice@@@Z"): Ink.alive += 1; r = arg(0)
+    elif n in ("??1QFont@@QAA@XZ", "??1QFontMetrics@@QAA@XZ", "??1QPainter@@QAA@XZ"): Ink.alive -= 1
+    elif n == "??0QColor@@QAA@W4GlobalColor@Qt@@@Z": assert arg(1) in (3, 19); r = arg(0)
+    elif n.startswith("?elidedText@QFontMetrics@@"): w32(arg(1), u32(arg(2))); assert arg(3) == 1; r = arg(1)
+    elif n in ("?setFont@QPainter@@QAAXABVQFont@@@Z", "?setPen@QPainter@@QAAXABVQColor@@@Z"): pass
+    elif n == "?drawText@QPainter@@QAAXHHABVQString@@@Z":
+        Ink.drawn.append((wstr(u32(arg(3))), Ink.high)); assert arg(1) == 0 and Ink.font == "VolvoSansGlobal Medium"
+        for y in range(arg(2) - 45, arg(2)): uc.mem_write(Ink.at + y * Ink.size[0] * 4, b"\xff" * 600)
     elif n == "??0QImage@@QAA@XZ": Dim.image = None; w32(arg(0), 0x51, 0x52, 0x53); r = arg(0)
     elif n.startswith("?loadFromData@QImage"):
         try: Dim.image = Image.open(io.BytesIO(bytes(uc.mem_read(arg(1), arg(2))))).convert("RGB"); Dim.points = Dim.image.load(); r = 1
@@ -736,6 +752,7 @@ def on_call(_uc, at, _size, _):
 
 class Map: dec, out, can_open, can_draw, takes, draws, got, drawn, last, answers, log, by = 0, 0, True, True, 5, 0, [], [], [], [], [], None
 class Dim: ready, takes, asked, shown, image, points, freed = False, True, [], [], None, None, 0
+class Ink: at, size, alive, drawn, font, high = 0, (0, 0), 0, [], "", 0
 
 
 born, asked, wave_done, pending, called = [], set(), [], [], set()
@@ -1890,7 +1907,8 @@ def live_map(part):
         emit("command(int,int)", 12, 3); advance(200)
         if part == 13:
             p = connect(); p = ask((18, 3), (19, 2400), (20, 700)); r = room(); check("a picture of 1200x350 over all of the plane: its rows count", (r[1], r[2]) == (120 * 350 // 480, 212 * 350 // 480) and shown() == (10000, 291, 390), r)
-            p = ask((21, 0)); r = room(); top = (480 - 640 * 350 // 1200) // 2; check("in its own shape, black above and below: what the song covers of it", not r.get(1) and abs(r[2] - (480 - 268 - top) * 1200 // 640) <= 2 and shown() == (10000, 291, 390), (r, top)); return
+            p = ask((21, 0)); r = room(); top = (480 - 640 * 350 // 1200) // 2; check("in its own shape, black above and below: what the song covers of it", not r.get(1) and abs(r[2] - (480 - 268 - top) * 1200 // 640) <= 2 and shown() == (10000, 291, 390), (r, top))
+            p.message(10, 0x8003, pb((1, "\u5357\u4eac"), (2, "Band"))); draw(1200); a = seen(Plane.frames[-1][1]); check("a title in Chinese is drawn by the unit, once", [t for t, h in Ink.drawn] == ["\u5357\u4eac"] and sum(min(a(x, y)) > 235 for x in range(100, 150) for y in range(290, 340)) > 400, Ink.drawn); return
         p = connect(); r = room()
         check("numbers from the file that leave no room for a song: they stay, and the map is whole", r == {1: 300, 2: 72, 3: 80, 4: 80} and shown()[0] == 0 and "no room for the song" in the_log(), r)
         p = ask((18, 0)); r = room(); check("the car's own theme", r == {1: 120, 2: 212, 3: 80, 4: 80} and shown() == (10000, 291, 390), r)
@@ -2343,6 +2361,22 @@ def story_145():
     """the song below the live map, with every size the map can have"""
     os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "settings.txt"), "w", newline="").write("map_song = 1\r\nlive_map_edge_top = 300\r\n")
     live_map(12)
+
+
+def story_147():
+    """a street and a song in writing that our own letters lack: drawn by the unit's Qt, on the page's thread"""
+    want_map(); s = make_30(); start(); place(4); advance(4000)
+    def route(road, m=100): p.message(9, 0x8003, pb((1, 1))); p.message(9, 0x8006, pb((1, pb((1, pb((1, 7))), (2, pb((1, road))))))); p.message(9, 0x8007, pb((1, pb((1, pb((1, m), (2, "100"), (3, 1))), (2, 9)))))
+    names = lambda: [t for t, h in Ink.drawn]
+    p = new_phone(); plug(p); check("up", session(p)); with_map(p); advance(300); route("Storgatan"); map_part(p, 1); advance(300); check("our own letters: Qt is not asked", not Ink.drawn, Ink.drawn)
+    street = "\u0634\u0627\u0631\u0639 \u0627\u0644\u0645\u0644\u0643"; route(street); map_part(p, 2); advance(300)
+    check("Arabic: drawn once, the street alone, at three times the size", names() == [street] and Ink.drawn[0][1] == 75, Ink.drawn); check("and all is given back", Ink.alive == Dim.freed == 1, (Ink.alive, Dim.freed))
+    for i in range(3, 9): map_part(p, i); advance(100)
+    check("not again for every picture", len(Ink.drawn) == 1, Ink.drawn)
+    p.message(10, 0x8003, pb((1, "\u5317\u4eac"), (2, "Somebody"))); map_part(p, 9); advance(400); check("music is off: its title is not drawn", len(Ink.drawn) == 1, Ink.drawn)
+    emit("command(int,int)", 26, 1); unplug(); advance(3000); p = new_phone(); plug(p); check("with music on the map", session(p)); with_map(p); advance(300); n = len(Ink.drawn)
+    p.message(10, 0x8003, pb((1, "\u5357\u4eac"), (2, "Somebody"))); map_part(p, 1); advance(400); check("a song in Chinese: the title is drawn, the name beside it is ours", names()[n:] == ["\u5357\u4eac"], names()[n:])
+    advance(1500); check("no name in the log", not any(x in the_log() for x in ("Storgatan", "Somebody", street, "\u5357\u4eac"))); unplug(); advance(3000)
 
 
 def story_146():

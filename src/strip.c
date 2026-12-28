@@ -1,17 +1,19 @@
-/* strip.c - see strip.h. The letters are pictures made beforehand (letters.h), so nothing of the unit is asked for them. */
+/* strip.c - see strip.h. The letters are pictures made beforehand (letters.h), so nothing of the unit is asked for them.
+ * A line with writing they lack is drawn by the unit, see words.h. */
 #include "strip.h"
 #include "cluster.h"
 #include "letters.h"
 #include "lanes.h"
 #include "signs.h"
 #include "round.h"
+#include "words.h"
 
 enum { BACK = 0x1A2444, INK = 0xFFFFFF, SOFT = 0xB8C0D0, DARK = 0x06080E, EDGE = 18, ROUND = 16 };
 static u32 turn_dot[STRIP_H][STRIP_W], song_dot[SONG_H][STRIP_W];      /* colour, and in the top byte how much of it covers the map */
 static u32 (*dot)[STRIP_W] = turn_dot;                 /* the one that is written on */
-static int high = STRIP_H, there, plays;
-typedef struct { const letter *l; int n, high; const u8 *shade; } font;
-static const font far_font = { large, LARGE_N, LARGE_H, large_shade }, road_font = { small, SMALL_N, SMALL_H, small_shade };
+static int high = STRIP_H, there, plays, turn_waits, song_waits;      /* waits: the unit has yet to draw a line of it */
+typedef struct { const letter *l; int n, high; const u8 *shade; int size, stands; } font;      /* the last two as in tools/make-letters.py */
+static const font far_font = { large, LARGE_N, LARGE_H, large_shade, 36, 32 }, road_font = { small, SMALL_N, SMALL_H, small_shade, 25, 24 };
 
 static u32 mix(u32 a, u32 b, u32 k)                    /* k of 256 of b */
 {
@@ -65,6 +67,23 @@ static void print(const font *f, const char *t, int x, int y, int end, u32 ink) 
   }
 }
 
+static int ours(const font *f, const char *t) { while (*t) { u32 c = next_code(&t); if (c >= 0xA0 && find(f, c)->code != c) return 0; } return 1; }
+static int room_for(const font *f, const char *t)      /* for writing of the unit's that is not drawn yet, rather too much: a sign of Chinese is as wide as it is high */
+{
+  int w = 0;
+  while (*t) { u32 c = next_code(&t); const letter *l = find(f, c); w += l->code != c && c >= 0x1100 ? f->size : l->step; }
+  return w;
+}
+static int write_line(int line, const font *f, const char *t, int x, int y, int end, u32 ink)     /* 1: the unit has yet to draw it */
+{
+  int state = ours(f, t) ? WORDS_NEVER : words_ask(line, t, f->size, f->stands, end - x);
+  if (state == WORDS_SOON) return 1;
+  if (state == WORDS_NEVER) { print(f, t, x, y, end, ink); return 0; }
+  const u8 *from = words_shade(line);
+  for (int r = 0; r < WORDS_H; r++, from += WORDS_W) for (int c = 0; c < end - x && c < WORDS_W; c++) lay(x + c, y + r, from[c] + (from[c] >> 7), ink);
+  return 0;
+}
+
 /* the lanes, right-aligned between `from` and `end`; where they begin */
 static int lanes_set(const char *t, int from, int end)
 {
@@ -97,11 +116,12 @@ int strip_set(int sign, const u8 *picture, int angle, const char *distance, cons
   if (sign < 0 || sign >= AA_SIGNS) sign = 0;
   if (clear < 0 || clear > 100) clear = 0;
   if (!roundy) angle = 0;                                /* only a roundabout turns on the angle */
-  if (sign == was && clear == was_clear && picture == was_picture && angle == was_angle && str_eq(d, distance) && str_eq(r, road) && str_eq(l, lanes)) return there;
+  if (!turn_waits && sign == was && clear == was_clear && picture == was_picture && angle == was_angle && str_eq(d, distance) && str_eq(r, road) && str_eq(l, lanes)) return there;
   was = sign; was_clear = clear; was_picture = picture; was_angle = angle;
   fmt(l, sizeof l, "%s", lanes);
   fmt(d, sizeof d, "%s", distance); fmt(r, sizeof r, "%s", road);
   there = sign || d[0] || r[0] || l[0];
+  turn_waits = 0;
   if (!there) return 0;
   dot = turn_dot; high = STRIP_H;
   for (int j = 0; j < STRIP_H; j++) for (int i = 0; i < STRIP_W; i++) {
@@ -118,9 +138,9 @@ int strip_set(int sign, const u8 *picture, int angle, const char *distance, cons
   else if (sign && picture) for (int j = 0; j < CAR_SIGN; j++) for (int i = 0; i < CAR_SIGN; i++) lay(x + i, (STRIP_H - CAR_SIGN) / 2 + j, picture[j * CAR_SIGN + i] + (picture[j * CAR_SIGN + i] >> 7), INK);
   else if (sign) blot(sign_shade + (sign - 1) * SIGN_SIDE * SIGN_SIDE / 2, SIGN_SIDE, SIGN_SIDE, x, (STRIP_H - SIGN_SIDE) / 2, INK);
   if (sign) x += SIGN_SIDE + 16;
-  int upto = lanes_set(l, x + (d[0] ? length(&far_font, d) + 14 : 0), end), upper = d[0] || upto < end;      /* beside how far it is; both or one of them make the upper line */
-  if (d[0]) print(&far_font, d, x, r[0] || upto < end ? 6 : (STRIP_H - LARGE_H) / 2, end, INK);
-  if (r[0]) print(&road_font, r, x, upper ? 46 : (STRIP_H - SMALL_H) / 2, end, INK);
+  int upto = lanes_set(l, x + (d[0] ? room_for(&far_font, d) + 14 : 0), end), upper = d[0] || upto < end;      /* beside how far it is; both or one of them make the upper line */
+  if (d[0]) turn_waits |= write_line(0, &far_font, d, x, r[0] || upto < end ? 6 : (STRIP_H - LARGE_H) / 2, upto < end ? upto - 6 : end, INK);
+  if (r[0]) turn_waits |= write_line(1, &road_font, r, x, upper ? 46 : (STRIP_H - SMALL_H) / 2, end, INK);
   return 1;
 }
 
@@ -129,10 +149,11 @@ int strip_song(const char *title, const char *artist, const u32 *art, u32 number
   static char t[170], a[170];
   static u32 was;
   if (!art) number = 0;
-  if (number == was && str_eq(t, title) && str_eq(a, artist)) return plays;
+  if (!song_waits && number == was && str_eq(t, title) && str_eq(a, artist)) return plays;
   was = number;
   fmt(t, sizeof t, "%s", title); fmt(a, sizeof a, "%s", artist);
   plays = t[0] || a[0];
+  song_waits = 0;
   if (!plays) return 0;
   dot = song_dot; high = SONG_H;
   for (int j = 0; j < SONG_H; j++) for (int i = 0; i < STRIP_W; i++) dot[j][i] = 0xFF000000u | DARK;
@@ -141,8 +162,8 @@ int strip_song(const char *title, const char *artist, const u32 *art, u32 number
     for (int j = 0; j < SONG_ART; j++) for (int i = 0; i < SONG_ART; i++) dot[(SONG_H - SONG_ART) / 2 + j][i] = 0xFF000000u | (art[j * SONG_ART + i] & 0xFFFFFF);
     x = SONG_ART + 14;
   }
-  if (t[0]) { print(&road_font, t, x, y, STRIP_W - 2, INK); y += 38; }
-  if (a[0]) print(&road_font, a, x, y, STRIP_W - 2, SOFT);
+  if (t[0]) { song_waits |= write_line(2, &road_font, t, x, y, STRIP_W - 2, INK); y += 38; }
+  if (a[0]) song_waits |= write_line(3, &road_font, a, x, y, STRIP_W - 2, SOFT);
   return 1;
 }
 

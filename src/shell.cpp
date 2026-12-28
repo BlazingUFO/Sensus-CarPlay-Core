@@ -8,6 +8,7 @@
 #include "view.h"
 #include "graph30.h"
 extern "C" int clusterout_held(void);
+extern "C" void words_beat(void);                       /* words.c */
 extern "C" void clusterout_dare(void);                  /* clusterout.c */
 
 /* ---- meta-object of AutoShell ------------------------------------------------ */
@@ -348,6 +349,7 @@ private:
   {
     if (allowed && shown == 1 && seen != video_pictures) { seen = video_pictures; view->quickWindow()->update(); }
     session_touch_tick();
+    words_beat();
     if (beats % 10 == 0) news();
     if (beats % 5 == 0) permit_beat();
     if (beats % 50 == 0) slept();

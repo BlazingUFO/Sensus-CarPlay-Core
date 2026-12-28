@@ -17,12 +17,12 @@ def ok(what, good, more=""):
 
 
 def build():
-    src = [os.path.join(HERE, "tests", "clusterout_host.c"), os.path.join(HERE, "core", "util.c"), os.path.join(HERE, "src", "strip.c"), os.path.join(HERE, "src", "lanes.c"), os.path.join(HERE, "src", "round.c"), os.path.join(HERE, "src", "clusterout.c"), os.path.join(HERE, "src", "strip.h"), os.path.join(HERE, "src", "lanes.h"), os.path.join(HERE, "src", "round.h"), os.path.join(HERE, "src", "signs.h"), os.path.join(HERE, "src", "letters.h"), os.path.join(HERE, "src", "cluster.h"),
+    src = [os.path.join(HERE, "tests", "clusterout_host.c"), os.path.join(HERE, "core", "util.c"), os.path.join(HERE, "src", "strip.c"), os.path.join(HERE, "src", "words.c"), os.path.join(HERE, "src", "lanes.c"), os.path.join(HERE, "src", "round.c"), os.path.join(HERE, "src", "clusterout.c"), os.path.join(HERE, "src", "strip.h"), os.path.join(HERE, "src", "lanes.h"), os.path.join(HERE, "src", "round.h"), os.path.join(HERE, "src", "signs.h"), os.path.join(HERE, "src", "letters.h"), os.path.join(HERE, "src", "cluster.h"),
            os.path.join(HERE, "src", "unit.h"), os.path.join(HERE, "tests", "host", "ihu", "ihu.h")]
     if os.path.exists(EXE) and os.path.getmtime(EXE) > max(os.path.getmtime(f) for f in src): return
     # the first time zig builds its 32-bit C library, which takes minutes; after that seconds
     cmd = [sys.executable, "-m", "ziglang", "cc", "-target", "x86-windows-gnu", "-O2", "-Wall", "-Wextra", "-Wno-unused-parameter", "-fno-sanitize=undefined",
-           "-I", os.path.join(HERE, "tests", "host"), "-I", os.path.join(HERE, "core"), "-I", os.path.join(HERE, "src"), "-o", EXE] + src[:5]
+           "-I", os.path.join(HERE, "tests", "host"), "-I", os.path.join(HERE, "core"), "-I", os.path.join(HERE, "src"), "-o", EXE] + src[:6]
     p = subprocess.run(cmd, capture_output=True, text=True, errors="replace")
     if p.returncode: sys.exit("the stand-in does not build:\n" + p.stdout + p.stderr)
     ok("builds without a warning", "warning" not in p.stderr, p.stderr)

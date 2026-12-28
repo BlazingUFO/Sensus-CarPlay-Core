@@ -107,6 +107,8 @@ phone is told which part the gauges cover. The app asks it for protocol version 
 of the map when it is told so; sign, distance and street are drawn by the app instead, small, over the upper edge (`src/strip.c`). If the phone refuses 4.3, or with
 `map_card = 1`, 1.6 is asked for and the phone draws its card. **A 3.1 and a 3.2 have the same look**: the same is asked of the phone, and `src/plane.c` lays our card, with the car's own arrows from the unit's file `DIMTbT.symb` where they can be read, into the
 picture as it paints it. That was tried on a PC only. If the map cannot be shown, the log says why in lines with `[cluster]` and `[surface]`, and the rest goes on without it.
+**Writing that our own letters lack** (Arabic, Hebrew, Thai, Chinese ...), in a street, a distance or a song on the live map, is drawn by the unit's own Qt in Volvo's font (`src/words.c`), on the page's thread, and laid in as soon as it is
+there. A unit that cannot do that shows question marks, and the log has a line with `[words]`. It was tried on a PC only, with a real Qt 5.1.
 
 ## The small view
 Above the phone's picture, where the car itself takes the touches, stands the next turn while the phone guides (sign, distance, road), otherwise the song with its cover, otherwise the name of the app.
