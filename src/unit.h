@@ -72,7 +72,7 @@ typedef struct {
   int guidance_source;                                 /* 1: directions and the assistant are played on the car's own source for them, which has its own volume (guide.c). Not on an IHU 3.0 */
   int map_theme;                                       /* an override of how the driver display's map is drawn. 0: follow the app's Theme (day and night as the car, like the big picture); 1 light; 2 dark. Was settings.txt onlyas the car, 1: light, 2: dark. A Pixel 10 does it; not seen in a car */
   int ui_theme;                                        /* the Theme for the phone's own bars and menus too, not for its map alone. 0: not told; 1: as it connects; 2: also when it
-                                                          changes, which goes back to 1 by itself with a phone that ends over it. settings.txt only, as bars_theme */
+                                                          changes, which goes back to 1 by itself with a phone that ends over it - as the one phone it was tried with did, each time, so 1 as it comes. settings.txt only, as bars_theme */
 } settings;
 extern settings g_set;
 void settings_load(void);
