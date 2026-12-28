@@ -471,6 +471,9 @@ int main(int argc, char **argv)
   check("a decoder that is fed and stays silent: given up, and said", until_state(G30_FAILED, SILENT_MS + 2000) && strstr(graph30_error(), "none comes out"));
   graph30_close(); fresh();
   check("the next try tells the true width", CARPLAY() == 1 && W.in_w == 748 && graph30_close());
+  filters = RUNNING; state = G30_READY; I.fed = up_fed + SILENT_FED; I.decoded = 1; gate = 0; watch(up_at + SILENT_MS + 1);
+  check("a picture that is just being taken away on another thread is no silent decoder", state == G30_READY);
+  gate = 1; watch(up_at + SILENT_MS + 1); check("and one that stays is", state == G30_FAILED); filters = JOINED; state = G30_NONE; gate = 0;
 
   /* a slow opening leaves seconds of pictures waiting */
   fresh(); W.slow = 35;
