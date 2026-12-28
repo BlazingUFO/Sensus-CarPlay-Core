@@ -1,7 +1,7 @@
 # How it works
 
 All of this was read out of the programs of one IHU 3.2, and the numbers were measured in one car. The addresses are for the `DiPO.exe`
-with the checksum `4971FD1F`; those of `0F5D5C05` are in `BUILDS`. The code is the reference: [core/carplay.c](../core/carplay.c), [core/video.c](../core/video.c).
+with the checksum `4971FD1F`; those of `0F5D5C05` are in `BUILDS`. What is different on an IHU 3.0 is [further down](#an-ihu-30). The code is the reference: [core/carplay.c](../core/carplay.c), [core/video.c](../core/video.c).
 
 ## Who does what in the car
 
@@ -16,8 +16,8 @@ The core replaces none of them. It works on the memory of `DiPO.exe` with `ReadP
 
 ## Before anything is written
 
-`known()` reads the code from `0x1E000` to `0x38000` and makes a checksum of it (FNV-1a over 32-bit words). Two builds are known: `4971FD1F`, and
-`0F5D5C05`, whose places are all `0x10` lower (found by zengchao0215 for Lysview). The code also has to use each of our places. If it is another one, nothing is
+`known()` reads the code from `0x1E000` to `0x38000` and makes a checksum of it (FNV-1a over 32-bit words). Three builds are known: `4971FD1F`,
+`0F5D5C05`, whose places are all `0x10` lower (found by zengchao0215 for Lysview), and `D9E75D0D` of an IHU 3.0 (found by kaamo5 for Lysview). The code also has to use each of our places. If it is another one, nothing is
 written, and `carplay_link` is `LINK_OTHER`. Then `alone()` takes the name `CarPlayCoreOwner`, so that only one app does all this.
 
 ## 1. The larger picture, and 60 a second
@@ -166,12 +166,106 @@ The log says every five seconds how many pictures of the map came and were drawn
 
 With the `DiPO.exe` `0F5D5C05` there is no map: where it has the library's address is not known (`places.ui`).
 
+## An IHU 3.0
+
+The unit's own decoder does the full view there too, 748 × 856, without the processor decoding anything. **This code has not run on an IHU 3.0 in this form.** What follows was
+found in one car with an IHU 3.0, with a custom test app, in December 2026, and this code was made from that app's. "Seen" is what that car's logs say; the rest is marked.
+
+### What is different
+
+| | IHU 3.2 | IHU 3.0 |
+|---|---|---|
+| Decoder | `libomxr_core.dll` (OpenMAX) | There is no such file: loading it fails with error 126. The way in is DirectShow: `DecoderFilterH264.dll` |
+| Drawing | OpenGL, in the window | `DTDVideoRenderer.dll`, on the unit's video plane, which lies under the window. The window has to be see-through there |
+| Processor | Cortex-A15 | Cortex-A9. It has no `sdiv` and `udiv`, so the program is built without them for both, and `ihu/toolchain.py` looks that none is in it |
+| `DiPO.exe` | `4971FD1F`, `0F5D5C05` | `D9E75D0D`, with other addresses and offsets |
+| "Something else is on the screen" | 6 | 4. It drops larger numbers |
+| The screen is the phone's | owner 3 and 4 | owner 2 as well |
+| What the iPhone is told | one place, for all | an entry in a list for each connection, but the first one counts: `told_first()` |
+| Pictures asked for | 60 a second | 30 a second |
+| While the camera or a call has the screen | "CarPlay" is noted (`LENT`) | the core only waits, and asks again half a second after it |
+| After an iPhone has connected | asked once its first word has come | asked after a second |
+
+A new iPhone is also told that the car has the screen and that it may never take it. Only when the car takes the screen back from the unit's own CarPlay does that change. So
+before the first question the car is made to take it back once: `let_go()`. That, and the rows from "Something else" to "What the iPhone is told", with the addresses, was found by kaamo5 for
+[Lysview](https://github.com/kaamo5/lysviewv2.0). The ring is the same.
+
+The last two rows are what this core did for both before. The newer way writes to `INPUT + 0x40`, and relies on what `DiPO.exe` does with a word that it has noted already. For an IHU 3.0
+neither has been read out of the program yet, so it is not done there.
+
+The rest is [core/graph30.c](../core/graph30.c). `video.c` gives it the pictures in place of the OpenMAX decoder. The tile and the map on the driver display are not there: the
+video plane is used in full view only, and the place of `ui` is not known.
+
+### The order that worked
+
+1. **End the car's own player.** `DiPO.exe` has it load the same two filters before the first picture of each stream (read out of the programs). So
+   `NVideoPlayerSystem::Stop` of `NDeviceLib.dll` is called first, as `DiPO.exe` does it itself. The event `AVCDECResEvent`, which is there while a program has
+   the decoder, was gone within 60 ms, eight times of eight. The stream goes on without that player, but nobody empties the ring any more, so `read_ring()` does.
+2. **Give the decoder the stream's type**, H.264 of 748 × 856, but 960 wide. That a stream 748 wide stays black without this is sls13n's finding, in [OpenIHU](https://github.com/x119/OpenIHU).
+   It then offers 960 × 856, `NV2X`, 1,232,640 bytes.
+3. **Join it to the renderer** through a pin of our own, which tells the renderer 748 × 856. The renderer said 0.
+4. **Put the video plane up** (`NVideoSurface::Show`, then the display's mode 12), and only then start the filters, each by itself: `Pause`, then `Run`.
+5. Each picture that comes out is 4 bytes: the address of the picture, in rows of 2048. It goes on to the renderer as it is, so no decoded picture is ever copied.
+
+An earlier build of the test app did neither 1 nor 2, and the renderer refused to be joined (`80040207` without a type, `80004005` with one). Both came in the same build, so **which of the
+two it takes, or whether it takes both, is not known**.
+
+### Measured
+
+| Stream | Pictures in | Out of the decoder | Taken by the renderer |
+|---|---|---|---|
+| 748 × 856, 56 seconds, with touches | 1380 | 1380 | 1373 |
+| 748 × 856, two minutes, with touches | 2490 | 2490 | 2488 |
+| 748 × 856, five minutes, with touches, until the reversing camera came on | 6112 | 6112 | 6106 |
+| 748 × 480, four streams of 7 to 10 seconds | 1211 | 1211 | 1135 |
+
+The iPhone was asked for 30 pictures a second, and sent that many while something moved. The renderer refused none. Those it did not get were left out by the app, which draws only
+some while it catches up with what came before the filters ran, 215 to 360 ms after the first picture. The first picture of the large stream was with the renderer 14 ms after it went into the decoder.
+
+### Take care
+
+**The reversing camera uses the same video surface.** An app that hides its picture when the camera has taken the display hides the camera's: seen in a car by the authors of
+[Android Auto+](https://github.com/aaayd/SensusAndroidAutoPlus), with a black picture behind the camera's buttons. While the display is in a mode that is neither ours nor the one
+before it, the surface is left alone, and hidden once the display is given back (`graph30_tidy()`). The filters are let go meanwhile, and made anew afterwards. With CarPlay the
+camera came on over a picture once in the car: the picture was off the screen 15 ms after the app had noticed, and the filters were gone after 44 ms. The display was not in the camera's mode yet then.
+**That it is already has only been tested on a PC.**
+
+**After the camera the car's own CarPlay page comes up and closes the app.** Seen that one time: 14 seconds after the camera had come on the menu said "CarPlay", the phone was given the
+screen for the unit's own page, and the app was closed. Opened again, it had the full view without unplugging. On an IHU 3.2 `LENT` is there against this. On an IHU 3.0 nothing is done against it yet:
+first it has to be read out of this `DiPO.exe` what it does with a word that it has noted already.
+
+**The menu's word that the camera is on can be lost.** `DiPO.exe` only notes down what it is told and comes to it some milliseconds later. If the app says something in between, that
+is what counts in the end. So `take()` looks again right before it writes, puts the menu's word back if it was first (`menu_was_first()`), and stops asking if only a trace of it is left. When the app
+gives the screen back in that same moment it can still be lost; then the display's mode is what keeps the picture away.
+
+**The radio.** The test app had `AudioPriority = 0` in its `app.conf`, as the example has, and the radio went silent as soon as the app was opened. With 1 it goes on.
+
+### Tried: connecting once more without unplugging
+
+An iPhone that was connected before the app was opened has the size 748 × 480 and keeps it until it is unplugged once. `DipoClient.dll` has a function that ends a session and one that
+begins the next; `DiPO.exe` has it use both when the cable goes and comes. The test app had `DiPO.exe` call the two while the cable stayed in, once in a car:
+
+* The session ended after 0.27 seconds, and 0.9 seconds after the next one was begun the iPhone was connected again, with 748 × 856 set for it.
+* Then it took the screen each time that it was asked, six times, **but sent no picture**, neither a large nor a small one. Once it had been unplugged and connected, it did.
+
+So something is missing that the cable brings about, and this core does not do it.
+
+### Not known
+
+* What an iPhone needs to send pictures after it was made to connect once more. See above.
+* How it does with the reversing camera more often than that once (see above), with a call, and over hours.
+* Whether it keeps up with 60 pictures a second.
+* Whether another IHU 3.0 behaves the same. This was one car.
+* In which mode the camera leaves the display if the app ends while the camera is on. Should it be the picture's mode, nothing puts the old one back until the head unit restarts.
+
+The filters, how they are joined and the video plane were worked out by Salru13 for Android Auto+; the credits are in [NOTICE.txt](../NOTICE.txt).
+
 ## Another DiPO.exe
 
 For another version, these have to be found again, and a row with its checksum added to `BUILDS`:
 
 * the addresses in `places` of `carplay.c`, and the offsets behind them,
-* the numbers of what the menu says (`SAID_...`) and of the screen's owner (`OWNER_...`),
+* the numbers of what the menu says (`SAID_...`, `places.other`) and of the screen's owner (`OWNER_...`, `places.phone`),
 * the form of the ring (`magic`) and of the call's queue (`QUEUE_ROOM`).
 
 **Do not just change the checksum.** With wrong addresses this writes into the memory of a running program of the car.
@@ -184,4 +278,5 @@ For another version, these have to be found again, and a row with its checksum a
 * **Touches in the tile.** Passing them on works: the picture's place is then the tile's, moved up by the rows that are not shown. But the head
   unit gets the same swipes and turns the pages of its home screen with them, so both move (tried in a car). A way to keep the swipes from the
   head unit is not known. Taps alone could be passed on, with a button for full view: `screen_hole` leaves a place for one.
-* **Another size while connected.** `DipoClient.dll` shows no sign of a way to do it.
+* **Another size while connected.** `DipoClient.dll` shows no sign of a way to do it within one connection. Having the iPhone
+  [connect once more](#tried-connecting-once-more-without-unplugging) was tried on an IHU 3.0: it came back, but sent no picture.
