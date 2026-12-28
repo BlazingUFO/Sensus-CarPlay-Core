@@ -81,6 +81,7 @@ const u8 *video_take(const u8 **uv, int *w, int *h, int *fresh, int *which);    
  * has video_take give them as `which` from SHARES on (LEND_ALL). number: which decoder is meant; another one has other buffers. */
 enum { LEND_NONE, LEND_ONE, LEND_ALL, MOST_LENT = 32 };
 extern int video_more;
+extern int video_sorted;                               /* 1: the decoder may keep pictures back to sort them, as it does by itself */
 int video_buffers(u8 **data, int *rows, u32 *number);  /* how many there are, 0: they cannot be had */
 void video_lend(int how, u32 number);                  /* the one that was held goes back */
 int video_held(void);                                  /* its number, -1: none yet */

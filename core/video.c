@@ -10,7 +10,7 @@
 #include "internal.h"
 
 enum { STATE_LOADED = 1, STATE_IDLE = 2, STATE_RUN = 3, CMD_STATE = 0 };
-enum { P_VIDEO_INIT = 0x01000004, P_PORT = 0x02000001, P_FORMAT = 0x06000001, P_STORE_UNIT = 0x7F005000 };
+enum { P_VIDEO_INIT = 0x01000004, P_PORT = 0x02000001, P_FORMAT = 0x06000001, P_STORE_UNIT = 0x7F005000, P_REORDER = 0x7F004000 };
 enum { FLAG_EOS = 1, FLAG_END_OF_FRAME = 0x10, NV12 = 0x15, TRY_LATER = (int)0x80001011 };
 
 typedef struct {                                       /* OMX_BUFFERHEADERTYPE */
@@ -223,7 +223,8 @@ static int shut(void)
 }
 
 #ifndef SECOND
-int video_more;
+int video_more, video_sorted;
+static int unsorted;                                   /* this decoder was told not to sort */
 static int more;                                       /* this decoder was asked for more buffers */
 static int set_port(u32 *p)
 {
@@ -312,6 +313,18 @@ static int open_decoder(int w, int h)
   e = dec->get(dec, P_STORE_UNIT, unit);
   if (!e) { unit[3] = 0; e = dec->set(dec, P_STORE_UNIT, unit); }
   LOGD("[video] whole pictures at a time: %x", e);
+#ifndef SECOND
+  /* It sorts the pictures, for streams whose order to be shown is another one than that in which they come. For that it keeps each until the next has
+   * come: a whole picture later, or a second, if the phone sends none (runs 29 to 34 in a car). The iPhone's come in the right order. */
+  unsorted = 0;
+  if (!video_sorted) {
+    u32 order[4] = { 0x10, 0, first_port + 1, 0 }, was = 9;
+    e = dec->get(dec, P_REORDER, order);
+    if (!e) { was = order[3]; order[3] = 0; e = dec->set(dec, P_REORDER, order); }
+    unsorted = !e;
+    LOG("[video] pictures come out as they are decoded: %x, it was %u", e, was);
+  }
+#endif
   for (u32 i = 0; i < 2; i++) { port[i][0] = 0x60; port[i][2] = first_port + i; TRY("port settings read back", dec->get(dec, P_PORT, port[i])); show_port("now", port[i]); }
   if (port[0][4] > MOST || port[1][4] > MOST || !port[0][4] || !port[1][4]) { LOGE("[video] a number of buffers that cannot be"); return 0; }
 
@@ -425,7 +438,7 @@ static DWORD decoder(void *unused)
         open = soft_begin() || open_decoder(now.w, now.h) ? 1 : -1;
 #else
         open = open_decoder(now.w, now.h) ? 1 : -1;
-        if (open < 0 && more) { LOGE("[video] not with more buffers: once more, as ever"); shut(); video_more = 0; open = open_decoder(now.w, now.h) ? 1 : -1; }
+        if (open < 0 && (more || unsorted)) { LOGE("[video] not with more buffers and unsorted: once more, as ever"); shut(); video_more = 0; video_sorted = 1; open = open_decoder(now.w, now.h) ? 1 : -1; }
 #endif
         if (open < 0) { LOGE("[video] there will be no picture"); video_failed = 1; shut(); }
       }

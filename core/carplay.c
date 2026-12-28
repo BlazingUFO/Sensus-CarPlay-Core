@@ -696,6 +696,7 @@ static DWORD worker(void *unused)
     const char *why = lost ? "a piece is missing" : decoded_at != since && !is.stream && is.owner == OWNER_PHONE ? "the stream has ended, though nobody else wants the screen" : decoded_at == since && now - since > 12000 ? "no picture came" : count.pictures - given > 20 && now - decoded_at > 3000 ? "pictures come, but none can be decoded" : 0;
     if (why) {
       LOGE("[car] once more: %s; the last picture came %u ms ago, %u MB free", why, now - came, free_memory());
+      if (count.pictures - given > 20 && now - decoded_at > 3000) video_sorted = 1;      /* perhaps it is that */
       give_back(); changed = now; carplay_w = 0; carplay_live = LIVE_ASKED;
     }
   }

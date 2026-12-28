@@ -116,8 +116,12 @@ every dot was right, and a picture took 2.9 ms of the drawing thread instead of 
 textures of these buffers themselves. One decoded picture is held back and tried out unseen: 16 rows of it, as the graphics read them, against what the
 processor reads. If they are the same, pictures are drawn straight from the decoder's memory. A buffer goes back to the decoder only when it
 is neither the newest picture, nor the one on the screen, nor the one before that; and before the decoder closes, the graphics let go of all of them.
-If anything of this fails, it stays with shared memory (`data\direct-good`, `direct-bad`, and two bad ends as above). This has not been in a car
-yet.
+If anything of this fails, it stays with shared memory (`data\direct-good`, `direct-bad`, and two bad ends as above). In a car it was right at the
+first try (0.3.5).
+
+**Nothing kept back.** By itself the unit's decoder sorts pictures, and so gives each one out only when the next has come: in a car 17 ms and one more
+picture's time after it came, and after a pause up to a second. The iPhone's pictures come in the order in which they are shown, so the decoder is told not to
+sort (`OMX.RENESAS.INDEX.PARAM.VIDEO.REORDER`, 7F004000, read out of its `libomxr_mc_vdcmn.dll`). Not in a car yet: compare the log's `[delay]` lines.
 
 ## 6. The map on the driver display
 
