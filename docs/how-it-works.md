@@ -50,6 +50,12 @@ the car's own CarPlay page, which would end the app.
 
 When the menu says something else (camera, call, message), the screen is the car's. The core waits, and asks again afterwards.
 
+At the end of the camera or a call the menu sometimes says "CarPlay", though another app was there before. `DiPO.exe` then notes the screen as
+the car's, asks the iPhone, and has the menu switch to the car's own CarPlay page as soon as the iPhone answers. This ended the app in 2 of 5
+times in a car. It cannot be put right after that word without a race against the iPhone's answer. So it is done before: `DiPO.exe` passes over
+a word that equals the one at `STATUS`, and the core notes "CarPlay" there while the camera still has the screen. The menu's "CarPlay" then
+does nothing but set the mark at `INPUT + 0x38`. The core sees the mark, says "other", which gives the screen to the car, and asks as ever.
+
 ## 3. The ring
 
 A record is its length, its data, and zeros up to a multiple of 4. Each picture is two records: 8 bytes of time, then H.264 in which each

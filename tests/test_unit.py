@@ -17,7 +17,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 
 STORIES = ["show", "small", "menu", "jam", "silent", "nothing", "gone", "stale", "other", "closed", "refused", "back", "busy", "leave", "own", "faster", "clock", "swipes", "broken", "early", "again", "tile", "smalltile", "rival", "connecting", "wrongplaces", "show_new", "menu_new", "leave_new", "tile_new", "other_new", "connecting_new", "wrongplaces_new",
-           "map", "mapchip", "mapkeys", "mapslow", "mapother", "map_new", "mapdown", "maptries", "mapback", "mapwrong", "mapdeaf", "maptaken", "share", "shareknown", "shareother", "sharedown", "sharetwice", "early4", "direct", "directother", "directfew", "directstart", "sorting"]
+           "map", "mapchip", "mapkeys", "mapslow", "mapother", "map_new", "mapdown", "maptries", "mapback", "mapwrong", "mapdeaf", "maptaken", "share", "shareknown", "shareother", "sharedown", "sharetwice", "early4", "direct", "directother", "directfew", "directstart", "sorting", "reverse", "reverse_call", "reverse_dark", "reverse_short", "reverse_end", "reverse_new"]
 if len(sys.argv) < 2 or sys.argv[1] not in STORIES + ["speed"]:              # speed: for test_speed.py
     with ThreadPoolExecutor(min(len(STORIES), os.cpu_count() or 1)) as pool:       # each story is a program of its own
         done = list(pool.map(lambda s: subprocess.run([sys.executable, __file__, s] + sys.argv[1:], text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT), STORIES))
@@ -561,8 +561,10 @@ class Car:
         if v != before:
             owner, popup = c.get(c.SCREEN + 0x1C), c.get(c.SCREEN + 0x58) == 3 and v == 5
             if popup: pass
-            elif v in (2, 4, 6): c.car_takes(0)
+            elif v in (2, 6): c.car_takes(0)
+            elif v in (4, 5): c.car_takes(1)
             elif v in (0, 1): c.car_takes(2)
+            elif v == 3 and owner in (1, 2): c.put(c.SCREEN + 0x1C, 0); c.phone_takes()      # lent before: given back. The phone answers at once here, so that nobody can be quicker
             elif v == 3 and owner != 3: c.mem[Car.ASK] = 1
             if not popup: c.put(c.SCREEN + 0x58, v)
             c.put(Car.STATUS, v)
@@ -1030,7 +1032,7 @@ def menu():
     live(); advance(1000)
     for name, first, wait in (("the reversing camera", 0, 5000), ("a call", 1, 3000), ("a message over the picture", 5, 2000)):
         n = len(Car.says); Car.menu(first); advance(wait)
-        check(name + ": left alone", len(Car.says) == n and Car.get(Car.STATUS) == first, Car.says)
+        check(name + ": nothing is said, only \"CarPlay\" is noted", len(Car.says) == n and Car.get(Car.STATUS) == (5 if first == 5 else 3), (Car.says, Car.get(Car.STATUS)))
         Car.menu(6); given = len(Decoder.given); advance(4000)
         check("and after it the picture comes back", Car.says[n:] == [3] and len(Decoder.given) > given + 60 and Decoder.given[-1] in Car.sent[-3:], (Car.says[n:], len(Decoder.given) - given))
     Car.car_takes(0); advance(1500)
@@ -1449,6 +1451,29 @@ def directstart():
 def sorting():
     connected(); live(); advance(5000); ages = [int(x) for x in re.findall(r"a picture is decoded (\d+) ms after it came", the_log())]
     check("a decoder that insists on sorting: pictures all the same, each a picture later", drawn["n"] > 200 and "as they are decoded: 80001019" in the_log() and ages and min(ages) >= 10, (drawn["n"], ages))
+
+
+def reversing(name, first, wait):
+    connected(); live(); advance(2000)
+    ours = lambda: not Car.asked_menu and Car.stream and Car.get(Car.SCREEN + 0x1C) == 3 and props["live"] == 2 and tap()
+    for after in (3, 6, 2):
+        Car.menu(first); advance(wait); check(name + ": the picture stops, and the page knows why", not Car.stream and props["lent"] == 1, props); n = len(Decoder.given)
+        Car.menu(after); advance(300); check("it ends with %d: the page knows" % after, props["lent"] == 2, props)
+        advance(2700); check("ours again, and the unit's own page was not asked for", ours() and len(Decoder.given) > n + 60, (props, Car.asked_menu, Car.says, len(Decoder.given) - n))
+        advance(2000); check("and that is over", props["lent"] == 0, props); Car.menu(6); advance(3000); check("the menu says 6: still ours", ours(), props)
+
+
+def reverse(): reversing("the reversing camera", 0, 6000)
+def reverse_call(): reversing("a call", 1, 3000)
+def reverse_dark(): reversing("a dark screen", 4, 3000)
+def reverse_short(): reversing("a short look back", 0, 250)
+
+
+def reverse_end():
+    connected(); live(); advance(2000)
+    ours = lambda: not Car.asked_menu and Car.stream and Car.get(Car.SCREEN + 0x1C) == 3 and props["live"] == 2 and tap()
+    Car.menu(0); advance(2000); Car.menu(1); advance(2000); Car.menu(3); advance(3000); check("a call during the camera", ours(), (props, Car.asked_menu))
+    Car.menu(0); advance(2000); press(2, 0); advance(1000); check("ended meanwhile: the note is as it was", Car.get(Car.STATUS) == 0 and props["lent"] == 0, (Car.get(Car.STATUS), props))
 
 
 def early4():

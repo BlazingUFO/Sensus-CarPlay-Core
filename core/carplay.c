@@ -14,7 +14,7 @@
 #include "internal.h"
 #include "h264.h"
 
-volatile int carplay_route, carplay_link, carplay_size, carplay_live, carplay_x, carplay_y, carplay_w, carplay_h;
+volatile int carplay_lent, carplay_route, carplay_link, carplay_size, carplay_live, carplay_x, carplay_y, carplay_w, carplay_h;
 static volatile int wanted, full, new_size, presses, ending;      /* from the page. ending 1: the app is being closed, 2: all is put back */
 
 /* ---- DiPO.exe's memory. It is always loaded at 0x10000 ---- */
@@ -366,6 +366,44 @@ static void give_back(void)
   }
 }
 
+/* While the camera, a call or a dark screen has the screen that was ours, it is lent to the car. If the menu says "CarPlay" at the end, DiPO.exe asks
+ * the phone, and when that answers, has the menu switch to its own CarPlay page, which ends this app. Nothing done after that word would be sure to
+ * come before the answer. But DiPO.exe passes over a word that it has noted already. So "CarPlay" is noted while the screen is still lent: then only
+ * another word gives the screen back, and of "CarPlay" there remains the mark at input + 0x38, which stays. Both can be read at any later time. */
+static u32 lent, lent_word, lent_over;                 /* the screen is lent; what the menu said; since when it is over */
+static int is_lent(void) { return is.owner == 1 || is.owner == 2; }
+static void lend(void)
+{
+  lent = 1; lent_word = is.status; carplay_lent = 1;
+  if (is.input) poke_word(is.input + 0x38, 0);         /* DiPO.exe does the same, but only after it has noted the word: until then the mark is an old one */
+  LOG("[car] the screen is lent; \"CarPlay\" is noted meanwhile: %d", poke_word(build->status, SAID_CARPLAY));
+}
+
+/* after each look(). 1: it is over, and the screen is the car's */
+static int lent_look(u32 now)
+{
+  int marked = is.input && word(is.input + 0x38) == 1;
+  if (is_lent() && is.status != SAID_CARPLAY) { lend(); return 0; }      /* a call during the camera, or the like */
+  if (is_lent() && !marked) { is.status = lent_word; return 0; }
+  lent = 0; carplay_lent = 2; lent_over = now;
+  LOG("[car] no longer lent; the menu says %u, owner %u, \"CarPlay\" %d", is.status, is.owner, marked);
+  if (is_lent()) { if (say(SAID_OTHER)) wait_status(SAID_OTHER); }       /* it said "CarPlay", which was passed over: the car takes the screen, then the phone is asked as ever */
+  else if (is.status == SAID_CARPLAY && !marked) poke_word(build->status, SAID_OTHER);      /* our note came just after the menu's word */
+  is.status = word(build->status); is.owner = word(is.screen + 0x1C);
+  return 1;
+}
+
+/* the app ends meanwhile: DiPO.exe is to take in the menu's next word, or the one that it passed over */
+static void lent_end(void)
+{
+  if (lent && word(build->status) == SAID_CARPLAY) {
+    int marked = is.input && word(is.input + 0x38) == 1;
+    poke_word(build->status, lent_word);
+    if (marked) say(SAID_CARPLAY);
+  }
+  lent = 0; carplay_lent = 0;
+}
+
 /* ---- the ring. A record is its length, the data, and zeros up to a multiple of 4; it goes on at the start of the data where it does not
  * fit. Each picture is two records: 8 bytes of time, then H.264. The writer moves `put` on after the length and after the data. */
 #define RING 0x70800u
@@ -575,7 +613,7 @@ static void end_live(int how)
   LOG("[car] end (%d): %u pictures, %u key pictures, %u kB, the largest %u bytes, emptied %u times; decoded %u, drawn %u", how, count.pictures, count.keys, count.bytes >> 10, count.most, count.freed, video_pictures, screen_drawn);
   if (gate.hidden) LOG("[ring] the unit's player: %u pictures kept from it, %u times it was faster", gate.hidden, gate.slipped);
   gate.hidden = gate.slipped = 0;
-  give_back();
+  lent_end(); give_back();
   if (area_was[2]) place_touches(area_was);
   video_stop();
   carplay_w = 0; memset(&stream_is, 0, sizeof stream_is); memset(&count, 0, sizeof count);
@@ -632,6 +670,7 @@ static DWORD worker(void *unused)
       }
       if (!look()) {
         LOGE("[car] DiPO.exe has ended");
+        lent = 0; carplay_lent = 0;
         map_gone();
         calls = 0; taken = 0; ready = 0; area_was[2] = 0; player_gets = ALL; carplay_link = LINK_NONE; carplay_size = 0;      /* its handle stays open: the other thread may be using it */
         if (state) { state = 0; end_live(LIVE_NO); }
@@ -669,7 +708,9 @@ static DWORD worker(void *unused)
     if (taken && is.status != said) {                  /* the menu shows something else: a call, the camera, a message. It has taken the screen back itself */
       LOG("[car] the menu now says %u, it said %u", is.status, said);
       taken = 0; tries = 0; changed = now;
-    }
+      if (is_lent()) lend();
+    } else if (lent && looked == now && lent_look(now)) { tries = 0; changed = now; }
+    if (carplay_lent == 2 && now - lent_over > 3000) carplay_lent = 0;
     /* if the menu said "CarPlay" last and this page is there all the same for three seconds, that is out of date */
     if (!taken && (is.status == SAID_MEDIA || is.status == SAID_OTHER ? now - changed > 500 : is.status == SAID_CARPLAY && full == PLACE_FULL && now - changed > 3000)) {
       if (tries++ >= 3 || !take()) { LOGE("[car] given up after %u tries", tries); int how = tries > 3 ? LIVE_NO_PICTURE : LIVE_NO_ANSWER; wanted = 0; state = 0; end_live(how); continue; }
