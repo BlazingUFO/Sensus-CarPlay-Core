@@ -282,7 +282,7 @@ void session_open(int wireless)
   c.dpi = g_set.dpi ? g_set.dpi : 160 * uw * g_set.size / (g_set.full_w * 100);
   c.touch_w = uw; c.touch_h = uh;
   c.unacked = wireless && g_set.unacked < 8 ? 8 : g_set.unacked;      /* an answer takes longer through the air */
-  c.touch_micros = g_set.touch_micros;
+  c.touch_micros = g_set.touch_micros; c.ui_theme = g_set.ui_theme;
   c.turn_pictures = g_set.turn_pictures;
   c.right_hand_drive = g_set.right_hand_drive; c.mic = 1 /* switched off it is silent, see mic.c */; c.hide_clock = g_set.hide_clock;
   c.protocol = g_set.protocol;
