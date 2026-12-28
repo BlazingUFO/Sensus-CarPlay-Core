@@ -1,0 +1,250 @@
+# Every push is built, and published with a version of its own:
+#   main          a full release, the latest one: what the README links to and what all cars are offered. Only if all tests pass
+#   beta/<name>   a pre-release, which only cars that take their updates from this beta are offered. As soon as it is built: the
+#                 test jobs are left out, so that it can be tried in a car at once
+# Pull requests are built and tested only. See docs/releasing.md.
+name: Build
+
+on:
+  push:
+    branches: [main, "beta/**"]
+  pull_request:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  BEARSSL: 7bea48e5e850ab4cafbe68d3765cdaba13a86d6f
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    outputs:
+      name: ${{ steps.version.outputs.name }}
+      letters: ${{ steps.version.outputs.letters }}
+      beta: ${{ steps.version.outputs.beta }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+      - run: python -m pip install --disable-pip-version-check ziglang==0.17.1 certifi==2026.2.25 unicorn==2.1.4
+      - id: bearssl
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: third_party/bearssl
+          key: bearssl-${{ env.BEARSSL }}
+      - name: Get BearSSL
+        if: steps.bearssl.outputs.cache-hit != 'true'
+        run: |
+          git clone -q https://www.bearssl.org/git/BearSSL third_party/bearssl
+          git -C third_party/bearssl checkout -q "$BEARSSL"
+      - id: version
+        run: python tools/ci-version.py "$GITHUB_RUN_NUMBER" "$GITHUB_REF_NAME"
+      - name: Build
+        env:
+          LETTERS: ${{ steps.version.outputs.letters }}
+          BETA: ${{ steps.version.outputs.beta }}
+          # where the hardware report goes (docs/telemetry.md). Not a secret once it is in a release, but forks do not have it. A beta
+          # without it asks and shows the report, and sends nothing; a release without it has no telemetry at all
+          TELEMETRY_URL: ${{ secrets.TELEMETRY_URL || (steps.version.outputs.beta != '' && 'preview') || '' }}
+        run: |
+          python build.py host
+          # two VBFs: for a car without Homebrew, and for one whose Homebrew is running
+          python build.py car "$LETTERS" update
+          mv build/car/*_update.vbf build/
+          python build.py car "$LETTERS"
+          mv build/*_update.vbf build/car/
+          for f in build/car/*.vbf; do python tools/deploy-vbf.py info "$f"; done
+          python build.py rescue BT && cp build/rescue/Homebrew_rescue.vbf build/car/     # always the same letters: see tools/ci-version.py
+          # the unit's programs, on the processors of the IHU 3.0 and 3.2: what both units have, and that the emulator finds faults
+          python tests/emulate.py
+          python tests/names.py
+          python tests/arm_view.py faults
+          # The update for cars: the package and the index, which goes on from the last one of the same kind and so lists
+          # the earlier builds as older versions.
+          mkdir -p build/feed
+          from=latest/download; [ -z "$BETA" ] || from="download/beta-$BETA"
+          status=$(curl -sSL --retry 3 -o previous.json -w '%{http_code}' "https://github.com/$GITHUB_REPOSITORY/releases/$from/spappstore.json")
+          case "$status" in
+            200) mv previous.json build/feed/spappstore.json ;;
+            404) echo "$from has no index yet" ;;
+            *) echo "$from could not be read: $status"; exit 1 ;;
+          esac
+          python build.py release "$LETTERS" build/feed
+          python tools/repo-tool.py check build/feed --offline
+          cp build/feed/spappstore.json build/feed/*.zip build/car/
+          cd build/car
+          for f in *.vbf *.zip; do sha256sum --text "$f" > "$f.sha256"; done
+          sha256sum --text * > ../SHA256.txt && mv ../SHA256.txt . && cat SHA256.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: build/car/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pc-service
+          path: |
+            build/host/*.exe
+            build/host-next/*.exe
+          if-no-files-found: error
+          retention-days: 3
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unit-programs
+          path: build/pkg/
+          if-no-files-found: error
+          retention-days: 3
+
+  service-tests:
+    if: ${{ !startsWith(github.ref, 'refs/heads/beta/') }}
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pc-service
+          path: build
+      - run: python tools/ci-version.py "$GITHUB_RUN_NUMBER" "$GITHUB_REF_NAME"
+      - name: Test the service
+        run: |
+          mkdir -p out
+          failed=0
+          python -c "import sys; sys.path.insert(0, 'tests'); import harness; print(*harness.PARTS, sep='\n')" | tr -d '\r' |
+            xargs -P 3 -I{} sh -c 'python tests/selftest.py {} > out/{}.txt 2>&1' || failed=1
+          for f in out/*.txt; do echo "---- $f"; cat "$f"; done
+          exit $failed
+
+  # the very programs that go into the car, on an emulated unit of each kind
+  unit-tests:
+    if: ${{ !startsWith(github.ref, 'refs/heads/beta/') }}
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        ihu: ["3.0", "3.2"]
+    env:
+      UNIT: ${{ matrix.ihu }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+      - run: python -m pip install --disable-pip-version-check unicorn==2.1.4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pc-service
+          path: build
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unit-programs
+          path: build/pkg
+      - run: python tools/ci-version.py "$GITHUB_RUN_NUMBER" "$GITHUB_REF_NAME"
+      - run: python tests/arm_view.py "$UNIT"
+      - name: Test the service on the emulated unit
+        run: |
+          mkdir -p out
+          failed=0
+          python -c "import sys; sys.path.insert(0, 'tests'); import harness; print(*harness.UNIT_PARTS, sep='\n')" | tr -d '\r' |
+            xargs -P 3 -I{} sh -c 'python tests/selftest.py {} > out/{}.txt 2>&1' || failed=1
+          for f in out/*.txt; do echo "---- $f"; cat "$f"; done
+          exit $failed
+
+  screen-tests:
+    if: ${{ !startsWith(github.ref, 'refs/heads/beta/') }}
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+      - run: python -m pip install --disable-pip-version-check PySide6_Essentials==6.12.1
+      - name: Test the screen
+        run: |
+          mkdir pictures
+          python tests/screen.py pictures
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pictures
+          path: pictures/
+          retention-days: 7
+
+  publish:
+    # a beta has no test jobs, and a job that was left out would leave this one out too. For main each one has to pass
+    if: ${{ !cancelled() && github.event_name == 'push' && needs.build.result == 'success' && (startsWith(github.ref, 'refs/heads/beta/') || (needs.service-tests.result == 'success' && needs.unit-tests.result == 'success' && needs.screen-tests.result == 'success')) }}
+    needs: [build, service-tests, unit-tests, screen-tests]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency: publish-${{ github.ref }}
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: files
+      - name: Publish it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          NAME: ${{ needs.build.outputs.name }}
+          LETTERS: ${{ needs.build.outputs.letters }}
+          BETA: ${{ needs.build.outputs.beta }}
+          MESSAGE: ${{ github.event.head_commit.message }}
+        run: |
+          (cd files && sha256sum -c SHA256.txt)
+          number() { jq '.apps[0].versionCode' "$1"; }
+          mkdir now
+          {
+            printf '%s\n\n---\n\n' "$MESSAGE"
+            [ -z "$BETA" ] || printf 'A beta: it may not work. Published without the automatic tests.\n\n'
+            printf '**In a car without Homebrew:** `Homebrew_v%s.vbf` on a USB stick, see the [README](https://github.com/%s#install).\n' "$NAME" "$GITHUB_REPOSITORY"
+            printf '**In a car with Homebrew:** update inside the app. `Homebrew_v%s_update.vbf` does it from a USB stick.\n\n' "$NAME"
+            printf '**A unit that keeps restarting:** `Homebrew_rescue.vbf`, see [the steps](https://github.com/%s/blob/main/docs/car-install.md#a-unit-that-keeps-restarting). Not for any other car.\n\n' "$GITHUB_REPOSITORY"
+            printf 'The `.zip` and `spappstore.json` are for cars that update themselves, the `.sha256` files are the checksums. Built from %s, USB version letters %s%s.\n' "$GITHUB_SHA" "$LETTERS" "$([ -n "$BETA" ] || echo ', tested on a PC')"
+          } > notes.md
+          publish() { gh release create "$NAME" files/*.vbf files/*.zip files/*.sha256 "$@" --target "$GITHUB_SHA" --title "Homebrew $NAME" --notes-file notes.md; }
+          if gh release view "$NAME" > /dev/null 2>&1; then
+            echo "$NAME is there already (this build was run again): it is left as it is"
+          elif [ -n "$BETA" ]; then
+            publish --prerelease
+          else
+            # a build that took longer than a later one must not become the latest
+            latest=true
+            if gh release download -p spappstore.json -D now 2> /dev/null && [ "$(number now/spappstore.json)" -ge "$(number files/spappstore.json)" ]; then latest=false; fi
+            publish files/spappstore.json "--latest=$latest"
+          fi
+          [ -n "$BETA" ] || exit 0
+
+          # what cars that take their updates from this beta read: always at the same address
+          if ! gh release view "beta-$BETA" > /dev/null 2>&1; then
+            gh release create "beta-$BETA" files/spappstore.json --prerelease --target "$GITHUB_SHA" --title "Beta: $BETA" \
+              --notes "Read by cars that take their updates from the beta \`$BETA\`. To install by USB, take the VBF of a numbered release."
+          elif gh release download "beta-$BETA" -p spappstore.json -D now && [ "$(number now/spappstore.json)" -ge "$(number files/spappstore.json)" ]; then
+            echo "the beta $BETA has this build or a later one already"
+          else
+            gh release upload "beta-$BETA" files/spappstore.json --clobber
+          fi
