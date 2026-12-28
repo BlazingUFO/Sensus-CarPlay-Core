@@ -1075,8 +1075,11 @@ def story_1():
     dark = lambda: one(unpb(one(p.last(3, 0x8003), 10)), 1)
     Car.night = 1; advance(2500); check("night, by the value the unit has stored", dark() == 1)
     Car.signal = 1; advance(2500); check("the car's signal says day: it counts for more than the stored value", dark() == 0)
+    bars = lambda: [one(unpb(one(m, 1)), 4) for c, _, k, m in p.got if (c, k) == (1, 0x8009)]      # the theme for the phone's own bars and menus: 1 light, 2 dark
     Car.night = 0; Car.signal = 2; advance(2500); check("evening: the signal says night, the stored value never does", dark() == 1)
-    Car.signal = 1; advance(2500); check("morning", dark() == 0)
+    check("and the phone is asked to draw its bars dark, which the night sensor alone does not do", bars()[-1:] == [2] and "[aa] the phone is asked to draw its bars dark" in the_log(), bars())
+    Car.signal = 1; advance(2500); check("morning", dark() == 0); check("its bars light again", bars()[-1:] == [1], bars())
+    check("the theme was in what the phone was offered at the start", one(unpb(dict(unpb(one(p.services[1][1], 4)))[11]), 4) in (1, 2), p.services[1])
     check("both are in the log", "[car] night (signal 2, stored 0)" in the_log() and "[car] day (signal 1, stored 0)" in the_log())
     # the car takes the sound
     n0 = len(Car.played[5]); Car.sound_free = False; tell_car(6, 0); advance(300); n1 = len(Car.played[5]); advance(500)
@@ -1089,7 +1092,7 @@ def story_1():
     check("at the same scale as in full screen", drawn[("at", 3)][0] == 1 and abs(drawn[("at", 3)][1] - 397 / 856) < .0002, drawn[("at", 3)])
     check("with holes for the buttons, and Qt's blending put back", (drawn[("at", 4)], drawn[("at", 5)], drawn[("at", 6)]) == ((618, 1024 - 549), (706, 1024 - 549), (37, 0)) and drawn["mixed"] == (1, 0x303, 1, 0x303) and not drawn["blend"] and drawn["mix"] == (7, 7, 7, 7), drawn)
     margins = lambda: [unpb(one(unpb(one(m, 1)), 1)) for c, _, k, m in p.got if (c, k) == (1, 0x8009)]
-    check("the phone is asked to fit into it: 332 of 720 lines, the sides as they were", margins() == [[(1, 0), (2, 388), (3, 326), (4, 326)]], margins())
+    check("the phone is asked to fit into it: 332 of 720 lines, the sides as they were", margins()[-1:] == [[(1, 0), (2, 388), (3, 326), (4, 326)]] and len([m for m in margins() if m[1] == (2, 388)]) == 1, margins())
     t = len(p.touches); emit("finger(int,int,int,int)", 0, 1, 5000, 9990); emit("finger(int,int,int,int)", 1, 1, 5000, 9990); advance(200); check("a finger at its lower edge", p.touches[t:] == [(0, 0, [(314, 331, 0)]), (1, 0, [(314, 331, 0)])], p.touches[t:])
     advance(1500); check("the log says that this phone did not", "332 of 720 lines: the phone still draws below it" in the_log())
     global black_from
@@ -2488,7 +2491,7 @@ def story_137():
     v = dict(unpb(one(p.services[11][1], 4))); more = dict(unpb(v[11]))
     check("the live map is offered at the size that was chosen", v[5] == 110, v)
     check("and the phone is asked to draw it dark", more.get(4) == 2, more)
-    check("the big picture is not", 4 not in dict(unpb(dict(unpb(one(p.services[1][1], 4))).get(11, b""))))
+    check("the big picture goes by the car all the same: light by day", dict(unpb(dict(unpb(one(p.services[1][1], 4))).get(11, b""))).get(4) == 1)
     check("a size and a theme that cannot be, further down in the file, are not taken", "live_map_dpi" in the_log() and "map_theme" in the_log(), [l for l in the_log().splitlines() if "[settings]" in l][-4:])
     unplug(); advance(2500)
 

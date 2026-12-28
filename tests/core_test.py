@@ -54,7 +54,7 @@ class Host(C.Structure):
 
 
 class Config(C.Structure):
-    _fields_ = [(n, C.c_int) for n in "width height fps margin_w margin_h dpi touch_w touch_h unacked rhd mic hide_clock map_dpi map_w map_pic_w map_pic_h map_beside map_ahead map_theme map_edge_x map_edge_top map_edge_y silence aac sound_ahead turn_pictures touch_micros".split()] + \
+    _fields_ = [(n, C.c_int) for n in "width height fps margin_w margin_h dpi touch_w touch_h unacked rhd mic hide_clock map_dpi map_w map_pic_w map_pic_h map_beside map_ahead map_theme map_edge_x map_edge_top map_edge_y silence aac sound_ahead turn_pictures touch_micros ui_theme".split()] + \
                [("bluetooth", C.c_char * 20), ("protocol", C.c_int), ("name", C.c_char * 40), ("version", C.c_char * 24), ("seed", C.c_ubyte * 32)]
 
 
@@ -428,6 +428,9 @@ def main():
     for theme in (1, 2):
         t = told(protocol=43, map_theme=theme, **live); check("the map's theme %d is told with what the gauges cover, and not for the big picture" % theme, dict(unpb(dict(unpb(one(t.services[11][1], 4)))[11])).get(4) == theme and 11 not in dict(unpb(one(t.services[1][1], 4))), t.services[11])
     t = told(map_dpi=240, map_w=480, map_theme=2); check("the still map has it too", dict(unpb(dict(unpb(one(t.services[11][1], 4)))[11])).get(4) == 2, t.services[11])
+    u.night(0); t = told(protocol=43, ui_theme=1); m = dict(unpb(dict(unpb(one(t.services[1][1], 4)))[11])); check("with ui_theme the big picture has a theme too, light by day, and its margins beside it", m.get(4) == 1 and 5 not in m and 1 in m, m)
+    u.night(1); t = told(protocol=43, ui_theme=1); check("dark by night", dict(unpb(dict(unpb(one(t.services[1][1], 4)))[11])).get(4) == 2); u.night(0)
+    t = told(protocol=6, ui_theme=1); check("not for a phone that is asked for 1.6", 11 not in dict(unpb(one(t.services[1][1], 4))), t.services[1])
     before = told(bluetooth=b"00:11:22:33:44:55", hide_clock=1).told
     live = dict(map_dpi=140, map_w=640, map_beside=1, map_ahead=2, map_edge_x=80, map_edge_top=140, map_edge_y=44)
     p = told(protocol=43, hide_clock=1, **live); o, m = (dict(unpb(one(p.services[k][1], 4))) for k in (11, 1))

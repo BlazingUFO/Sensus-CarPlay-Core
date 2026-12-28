@@ -60,7 +60,7 @@ struct aa {
   /* the channels */
   int session[CHANNELS];
   int map_on, map_set, map_told;                       /* wanted; the phone has set it up; what it was told: 1 the map is seen, 0 it is not */
-  int below, below_told, layout_trouble;               /* aa_layout */
+  int below, below_told, layout_trouble, theme_told;   /* aa_layout */
   u32 layout_at;
   char lanes[64];                                      /* as last told */
   int exit;                                            /* the same: of the roundabout ahead, 0: none */
@@ -256,10 +256,11 @@ static void more_of_it(pbw *v, int margin_w, int margin_h, int edge_x, int edge_
     pb_sub(&all, i, &side);
   }
   if (theme) pb_int(&all, 4, theme);                   /* 1 light, 2 dark; without it the phone goes by the hour */
-  pb_int(&all, 5, ours);
+  if (ours) pb_int(&all, 5, ours);
   pb_sub(v, 11, &all);
 }
 
+static int theme(aa *s) { return s->conf.ui_theme && s->conf.protocol >= 43 ? s->night ? 2 : 1 : 0; }      /* what the phone is to draw its own bars and menus in; the map goes by the night sensor */
 static void send_services(aa *s)
 {
   static u8 all_b[2048];
@@ -277,7 +278,9 @@ static void send_services(aa *s)
   pb_int(&v, 7, 800);                                  /* mm from the eyes to the screen, as the stock app says */
   pb_int(&v, 9, c->dpi);
   pb_int(&v, 10, 3);                                   /* H.264, for phones that look here */
-  if (c->protocol >= 43 && c->hide_clock) more_of_it(&v, c->margin_w, c->margin_h, 0, 0, 0, 1, 0);     /* from 4.3 on the clock is left out for this, and no longer for field 13 below */
+  s->theme_told = theme(s);
+  if (c->protocol >= 43 && (c->hide_clock || c->ui_theme)) more_of_it(&v, c->margin_w, c->margin_h, 0, 0, 0, c->hide_clock ? 1 : 0, s->theme_told);      /* its bars light or dark: seen in a car, a phone told day drew its map light and its bars dark */
+      /* from 4.3 on the clock is left out for this, and no longer for field 13 below */
   pb_init(&w, b, sizeof b);
   pb_int(&w, 1, 3);                                    /* H.264 */
   pb_sub(&w, 4, &v);
@@ -377,7 +380,8 @@ static void send_sensor(aa *s, int type, int value)
   send_pb(s, CH_SENSOR, X_BATCH, &w);
 }
 void aa_driving(aa *s, int bits) { if (s->driving == bits) return; s->driving = bits; say(s, AA_INFO, "[aa] driving restriction %d", bits); if (s->want_driving) send_sensor(s, SENSOR_DRIVING, bits); }
-void aa_night(aa *s, int night) { if (s->night == night) return; s->night = night; if (s->want_night) send_sensor(s, SENSOR_NIGHT, night); }
+static void send_layout(aa *s);
+void aa_night(aa *s, int night) { if (s->night == night) return; s->night = night; if (s->want_night) send_sensor(s, SENSOR_NIGHT, night); if (live(s)) send_layout(s); }
 
 /* ---- messages ---- */
 static void on_control(aa *s, int ch, int id, const u8 *p, u32 n)
@@ -482,14 +486,16 @@ static void send_layout(aa *s)
 {
   u8 b[40], b2[32], b3[24]; pbw w, u, m;
   const aa_config *c = &s->conf;
-  if (s->video_started != 1 || s->below == s->below_told || s->layout_trouble >= 2) return;
+  int th = theme(s);
+  if (s->video_started != 1 || (s->below == s->below_told && th == s->theme_told) || s->layout_trouble >= 2) return;
   int top = c->margin_h / 2, left = c->margin_w / 2;
   pb_init(&m, b3, sizeof b3);
   pb_int(&m, 1, top); pb_int(&m, 2, c->margin_h - top + s->below); pb_int(&m, 3, left); pb_int(&m, 4, c->margin_w - left);
-  pb_init(&u, b2, sizeof b2); pb_sub(&u, 1, &m);
+  pb_init(&u, b2, sizeof b2); pb_sub(&u, 1, &m); if (th) pb_int(&u, 4, th);      /* the theme with it each time, and by itself at dusk and dawn */
   pb_init(&w, b, sizeof b); pb_sub(&w, 1, &u);
   send_pb(s, CH_VIDEO, S_LAYOUT, &w);
-  s->below_told = s->below; s->layout_at = s->host.ms(s->host.ctx) | 1;
+  if (th != s->theme_told) say(s, AA_INFO, "[aa] the phone is asked to draw its bars %s", th == 2 ? "dark" : "light");
+  s->below_told = s->below; s->theme_told = th; s->layout_at = s->host.ms(s->host.ctx) | 1;
   say(s, AA_INFO, "[aa] a new layout for the phone: %d lines less at the bottom", s->below);
 }
 void aa_layout(aa *s, int below) { s->below = below; if (live(s)) send_layout(s); }
