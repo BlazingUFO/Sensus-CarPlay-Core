@@ -190,7 +190,7 @@ static void fresh(void) { for (int i = 0; i < KINDS; i++) things[i].vt = table, 
 
 /* The car's word to its own Android Auto, as it was seen in a car: 0 when R is chosen, the camera's mode 6 half a second later, 2 again when R
  * is over, and often no other word after that. */
-static void up_again(void) { for (int i = 0; i < 400 && graph30_state() != G30_PICTURE; i++) { picture(1); Sleep(10); } }
+static void up_again(void) { for (DWORD t = GetTickCount(); GetTickCount() - t < 6500 && graph30_state() != G30_PICTURE; ) { picture(1); Sleep(10); } }
 static int stays_away(int ms) { for (DWORD t = GetTickCount(); GetTickCount() - t < (DWORD)ms; ) { picture(1); Sleep(20); if (the_mode == 12) return 0; } return 1; }
 static void car_says(void)
 {
@@ -236,7 +236,7 @@ static void car_says(void)
     if (!i) check("but never for good: back by itself within seven seconds", graph30_state() == G30_PICTURE && GetTickCount() - t < 7000);
   }
   graph30_car_says(0); check("three times in vain: the word is followed all the same", the_mode == 2 && strstr(said, "3 times in a row"));
-  the_mode = 6; check("the display's mode still is", until_state(G30_READY, 1000) && the_mode == 6);
+  the_mode = 6; check("the display's mode still is", until_state(G30_READY, 1000) && the_mode == 6); Sleep(300);      /* the display is looked at ten times a second: a camera that is gone sooner is not seen, and the word holds its five seconds */
   the_mode = 2; graph30_close();
 }
 
