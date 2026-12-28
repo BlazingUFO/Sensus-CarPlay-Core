@@ -878,7 +878,8 @@ IN_RUN int run(const picture_way *way, u32 looked)
       }
       connecting = connected = 0;
       int due = again ? again->due() : DUE_NOT;
-      if (due) { carplay_live = due == DUE_NOW ? again->go() : LIVE_NOT_BACK; looked = 0; continue; }
+      if (due == DUE_NOW) { carplay_live = again->go(); looked = 0; continue; }
+      if (due) { carplay_live = LIVE_NOT_BACK; continue; }      /* until it is unplugged: the next look is in time for that */
       LOG("[car] CarPlay is to be shown; size %d", carplay_size);
       tries = 0; changed = now - 1000;
       video_failed = 0;                                /* a failure of the last try does not end this one */
@@ -1047,7 +1048,8 @@ static DWORD fingers(void *unused)
     if (!named++) log_sync();
     /* shortcut: of a touch during which the 16 bits begin anew, what came after that and before this call is left out; matters once in thousands */
     int e = name_finger(1, &t[from].finger, t[from].time);
-    LOGD("[touch] finger %u from %u at %u,%u: %d; %d kept%s", t[from].finger, t[from].time, t[from].x, t[from].y, e, n, swipe ? "; a swipe that the page was not told of" : "");
+    /* not where it was: other apps can read the log, and places on a keyboard are what was typed */
+    LOGD("[touch] finger %u from %u: %d; %d kept%s", t[from].finger, t[from].time, e, n, swipe ? "; a swipe that the page was not told of" : "");
   }
   return 0;
 }

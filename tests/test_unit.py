@@ -1469,6 +1469,7 @@ def rejointired():
     there_before(stop_ms=60000); check("a session that does not end is given up", until(lambda: props["live"] == -5, 40000) and Car.lib == ["stop"] and as_it_was(), (props, Car.lib))
     advance(3000); press(2, 1); advance(1000); check("the page goes on saying what to do, also after a tap", props["live"] == -5 and not Car.says, (props, Car.says))
     advance(40000); check("later as well", Car.lib == ["stop"] and not Car.says, (Car.lib, Car.says))
+    n = work["looks"]; advance(1000); n = work["looks"] - n; check("and DiPO.exe is not looked at more often than while waiting", n < 1000, n)      # one look is some 25 reads
     Car.unplug(); advance(1500); Car.connect(); check("with the cable it opens in full", full_now(9000), props)
 
 
@@ -1778,6 +1779,8 @@ def swipes():
     advance(5000); press(3, 1); advance(1000)
     check("and those are not passed on later", named() == 1, Car.touches)
     check("then a tap as ever", tap())
+    said = re.findall(r"\[touch\] finger .*", the_log())
+    check("the log, which other apps can read, does not tell where a finger was", said and not any(re.search(r"\d,\d", s) for s in said), said)
 
 
 def broken():
