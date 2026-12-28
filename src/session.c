@@ -297,7 +297,7 @@ void session_open(int wireless)
     LOG("[session] the live map: the phone is told that %d points at each side, %d above and %d below are covered on the driver display (area %d)", c.map_edge_x, c.map_edge_top, c.map_edge_y, g_set.live_area);
     t_ours = !g_set.map_card && !turn_refused;
     int pw = g_set.live_w, ph = g_set.live_h, coded_w = 0, coded_h = 0, card = STRIP_Y + STRIP_H + 6;      /* card: the lowest that leaves our card out, in rows of the plane */
-    if (g_set.live_w || g_set.live_h) {                /* a picture of another size, for a driver display that shows more than the car's own theme does */
+    if (g_set.live_area == 2 && (g_set.live_w || g_set.live_h)) {      /* "Full" with a size: a picture of another size, for a driver display that shows more than the car's own theme does */
       for (int k = 2; k <= 8 && pw >= 200 && ph >= 200 && !aa_map_coded(pw, ph, 0, 0); k++) {      /* larger than a phone sends, as a display of 2400x700: the same shape, a half, a third... of it */
         if (!aa_map_coded(g_set.live_w / k, g_set.live_h / k, 0, 0)) continue;
         pw = g_set.live_w / k; ph = g_set.live_h / k;

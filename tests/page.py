@@ -107,16 +107,23 @@ tap(*find("Advanced")); check("the advanced button opens the advanced screen", r
 _step = root.findChild(QObject, "picturesAhead")
 _c = _step.mapToScene(QPointF(_step.width() - 50, _step.height() / 2)); commands.clear(); tap(int(_c.x()), int(_c.y()))
 check("frames ahead + sends command 17, one more than the default", commands == [(17, 5)], commands)
-commands.clear(); tap(*find("Full")); check("the live map area: Full sends command 18", commands == [(18, 2)], commands)
-_w = root.findChild(QObject, "mapWidth"); _c = _w.mapToScene(QPointF(_w.width() - 50, _w.height() / 2)); commands.clear(); tap(int(_c.x()), int(_c.y()))
-check("the live map's width: + from Auto begins at 640", commands == [(19, 640)], commands)
-root.setProperty("mapWidth", 900); commands.clear(); tap(int(_c.x()), int(_c.y())); _c2 = _w.mapToScene(QPointF(_w.width() - 396, _w.height() / 2)); tap(int(_c2.x()), int(_c2.y()))
-check("then twenty at a time, up and down", commands == [(19, 920), (19, 880)], commands)
-_f = _w.mapToScene(QPointF(_w.width() - 124, _w.height() / 2)); _g = _w.mapToScene(QPointF(_w.width() - 322, _w.height() / 2)); commands.clear(); tap(int(_f.x()), int(_f.y())); tap(int(_g.x()), int(_g.y()))
-check("and one at a time, for a number like 909", commands == [(19, 901), (19, 899)], commands)
-root.setProperty("mapWidth", 200); commands.clear(); tap(int(_c2.x()), int(_c2.y())); check("below 200 it is Auto again", commands == [(19, 0)], commands); root.setProperty("mapWidth", 0)
-commands.clear(); tap(*find("Fill")); check("Fill sends command 21", commands == [(21, 1)], commands)
-_card = root.findChild(QObject, "mapFill"); check("the advanced screen fits", _card.mapToScene(QPointF(0, _card.height())).y() <= 56 + 856, _card.mapToScene(QPointF(0, _card.height())).y())
+_live = root.findChild(QObject, "liveMap"); low = lambda: _live.mapToScene(QPointF(0, _live.height())).y()
+check("the live map as it comes: no fields for a size", root.findChild(QObject, "mapKeys").isVisible() is False)
+commands.clear(); tap(*find("Full")); check("Full sends command 18", commands == [(18, 2)], commands); root.setProperty("mapArea", 2)
+_keys = root.findChild(QObject, "mapKeys"); size = lambda: (root.property("mapWidth"), root.property("mapHeight"))
+def keys(text):                                       # the program answers each key with the new number, as shell.cpp does
+    commands.clear(); sent = []
+    for d in text:
+        tap(*find(d, _keys)); sent += commands
+        for a, b in commands: root.setProperty("mapWidth" if a == 19 else "mapHeight", b)
+        commands.clear()
+    return sent
+s = keys("2400"); check("with Full: the keys write the width, digit by digit", s == [(19, 2), (19, 24), (19, 240), (19, 2400)] and size() == (2400, 0), s)
+tap(*find("height")); s = keys("700"); check("a tap on the other field, and they write the height", s == [(20, 7), (20, 70), (20, 700)] and size() == (2400, 700), s)
+s = keys(["Del"]); check("the last digit away", s == [(20, 70)] and size() == (2400, 70), s)
+s = keys("99"); check("no more than 3840", s == [(20, 709)] and size() == (2400, 709), s)
+check("the advanced screen fits", low() <= 56 + 856, low())
+root.setProperty("mapArea", 0); root.setProperty("mapWidth", 0); root.setProperty("mapHeight", 0)
 tap(*find("Back")); check("back closes the advanced screen", root.property("advanced") is False)
 
 for label, want in (("1080p", (3, 1080)), ("60", (4, 60)), ("Dark", (6, 2))):

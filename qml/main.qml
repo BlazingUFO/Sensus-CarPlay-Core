@@ -74,7 +74,6 @@ Item {
     property int transparency: 20                  // of the card with the next turn on that live map, in percent
     property int mapWidth: 0                        // the live map's picture in a size of its own, for a driver display theme that shows more; 0: 640x480
     property int mapHeight: 0
-    property int mapFill: 0                         // 1: that picture over all of the plane, for a driver display that stretches it to its own shape
     property int mapArea: 0                         // how much of the live map the driver display's theme leaves free: 0 as the car's own, 1 larger, 2 all of it
     property int picturesAhead: 4                   // how many pictures the phone sends over a cable before an answer; fewer is quicker to the touch
     property int pages: 0                          // 1: these pages although the phone's picture could be shown, from the small view's gear
@@ -406,20 +405,57 @@ Item {
                 Press { width: 120; height: 60; label: "Back"; onHit: plane.advanced = false }
                 Text { anchors { left: parent.left; leftMargin: 140; verticalCenter: parent.verticalCenter } text: "Advanced"; color: plane.ink; font.pixelSize: 38 }
             }
-            Step { objectName: "picturesAhead"; width: parent.width; height: 116; name: "Frames ahead (cable)"; hint: "Over a cable: fewer is quicker to the touch, more is smoother. 4 as it comes; it takes hold when the phone next connects"; now: plane.picturesAhead; lo: 1; hi: 12; onPicked: plane.command(17, value) }
-            Card {
-                objectName: "mapArea"; width: parent.width; height: 190
-                Choice { width: parent.width; height: 88; name: "Live map area"; values: [0, 1, 2]; texts: ["Standard", "Larger", "Full"]; now: plane.mapArea; onPicked: plane.command(18, value) }
-                Text { x: 24; y: 88; width: parent.width - 48; wrapMode: Text.WordWrap; color: plane.soft; font.pixelSize: 21
-                       text: "How much of the live map shows on the driver display. Standard is the car's own look. Larger and Full are for a driver display theme with a bigger opening for the map: the phone then spreads its map and signs over it. It takes hold when the phone next connects" }
-            }
-            Step { objectName: "mapWidth"; width: parent.width; height: 116; name: "Live map picture: width"; hint: "For a driver display theme of its own: the size of its opening for the map, to the point. More than 1920x1080 is asked for smaller in the same shape. Auto is 640x480. A larger one is more work for the unit; at the next connection"
-                   now: plane.mapWidth; lo: 0; hi: 3840; by: 20; zero: "Auto"; onPicked: plane.command(19, now === 0 ? 640 : value < 200 ? 0 : value) }
-            Step { objectName: "mapHeight"; width: parent.width; height: 116; name: "Live map picture: height"; hint: "Width and height go together: with either on Auto the picture is 640x480"
-                   now: plane.mapHeight; lo: 0; hi: 3840; by: 20; zero: "Auto"; onPicked: plane.command(20, now === 0 ? 480 : value < 200 ? 0 : value) }
-            Card {
-                objectName: "mapFill"; width: parent.width; height: 88
-                Choice { width: parent.width; height: 88; name: "Live map picture: on the display"; values: [0, 1]; texts: ["Keep shape", "Fill"]; now: plane.mapFill; onPicked: plane.command(21, value) }
+            Step { objectName: "picturesAhead"; width: parent.width; height: 100; name: "Frames ahead (cable)"; hint: "Fewer: quicker to the touch. More: smoother."; now: plane.picturesAhead; lo: 1; hi: 12; onPicked: plane.command(17, value) }
+            Card {                                 // the live map: as the car has it, or a picture of one's own size over all of the driver display's opening
+                id: live
+                objectName: "liveMap"
+                property int field: 1               // which of the two numbers the keys write: 1 the width, 2 the height
+                function key(k) {                   // 0 to 9, or 10: the last digit away
+                    var v = field === 1 ? plane.mapWidth : plane.mapHeight
+                    v = k === 10 ? Math.floor(v / 10) : v * 10 + k
+                    if (v <= 3840) plane.command(field === 1 ? 19 : 20, v)
+                }
+                width: parent.width; height: plane.mapArea === 2 ? 334 : 88
+                Choice { width: parent.width; height: 88; name: "Live map"; values: [0, 2]; texts: ["Standard", "Full"]; now: plane.mapArea === 2 ? 2 : 0; onPicked: plane.command(18, value) }
+                Item {
+                    visible: plane.mapArea === 2
+                    y: 88; width: parent.width; height: 246
+                    Text { x: 24; height: 64; verticalAlignment: Text.AlignVCenter; text: "Size"; color: plane.ink; font.pixelSize: 27 }
+                    Row {
+                        anchors.right: parent.right; anchors.rightMargin: 16
+                        spacing: 12
+                        Repeater {
+                            model: 2
+                            Row {
+                                spacing: 12
+                                Text { visible: index === 1; height: 64; verticalAlignment: Text.AlignVCenter; text: "\u00d7"; color: plane.soft; font.pixelSize: 27 }
+                                Rectangle {
+                                    objectName: index === 0 ? "mapWidth" : "mapHeight"
+                                    property int value: index === 0 ? plane.mapWidth : plane.mapHeight
+                                    width: 160; height: 64; radius: 16; color: plane.back
+                                    border.width: live.field === index + 1 ? 3 : 0; border.color: plane.chosen
+                                    Text { anchors.centerIn: parent; text: parent.value > 0 ? parent.value : index === 0 ? "width" : "height"; color: parent.value > 0 ? plane.ink : plane.line; font.pixelSize: 28 }
+                                    MouseArea { anchors.fill: parent; onClicked: live.field = index + 1 }
+                                }
+                            }
+                        }
+                    }
+                    Row {
+                        objectName: "mapKeys"
+                        x: 16; y: 80; spacing: 6
+                        Repeater {
+                            model: 11
+                            Rectangle {
+                                width: (live.width - 32 - 60) / 11; height: 64; radius: 16; color: plane.back
+                                Rectangle { anchors.fill: parent; radius: 16; color: plane.overTonal; opacity: hit.pressed ? 0.14 : 0 }
+                                Text { anchors.centerIn: parent; text: index === 10 ? "Del" : (index + 1) % 10; color: plane.ink; font.pixelSize: index === 10 ? 22 : 26 }
+                                MouseArea { id: hit; anchors.fill: parent; onClicked: live.key(index === 10 ? 10 : (index + 1) % 10) }
+                            }
+                        }
+                    }
+                    Text { x: 24; y: 160; width: parent.width - 48; wrapMode: Text.WordWrap; color: plane.soft; font.pixelSize: 21
+                           text: "The size of the driver display's opening for the map. Empty: 640\u00d7480. Used when the phone next connects." }
+                }
             }
         }
     }

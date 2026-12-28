@@ -60,9 +60,9 @@ typedef struct {
   int live_dpi;                                        /* how large things are on the live map; 140 is what was seen in a car */
   int live_area;                                       /* how much of the live map the driver display's theme leaves free. 0: as the car's own theme, with the gauges over both sides;
                                                           1: a theme with a larger opening; 2: all of the plane. The phone lays its map and signs out for it */
-  int live_w, live_h;                                  /* 0: the live map is asked for as 640x480, the size of the plane. Else a picture of this size, for a driver display that
+  int live_w, live_h;                                  /* 0: the live map is asked for as 640x480, the size of the plane. Else, with live_area 2, a picture of this size, for a driver display that
                                                           shows more; it is fitted into the plane, see plane.c. Not on an IHU 3.0 */
-  int live_fill;                                       /* 1: a picture of a size of its own fills the whole plane, whatever its shape, for a driver display that stretches the
+  int live_fill;                                       /* 1, as it comes: a picture of a size of its own fills the whole plane, whatever its shape, for a driver display that stretches the
                                                           plane over an opening of that shape. 0: it keeps its shape on the plane, with black beside it */
   int live_edge_x, live_edge_top, live_edge_y;         /* -1: by live_area. Else what the theme covers at each side, above and below, in points of the plane of 640x480 */
   int touch_micros;                                    /* 1: touches timed in microseconds as up to 3.3.0, should a phone want that; 0: nanoseconds */
