@@ -9,7 +9,7 @@ static const struct { const char *name; int *at, from, to; } all[] = {
   { "wireless", &g_set.wireless, 0, 1 }, { "driver_display", &g_set.display, 0, 2 }, { "driver_display_map", &g_set.map, 0, 3 }, { "map_dpi", &g_set.map_dpi, 120, 480 }, { "full_width", &g_set.full_w, 300, 768 }, { "full_height", &g_set.full_h, 300, 1024 },
   { "portrait", &g_set.portrait, 0, 1 }, { "full_screen", &g_set.full, 0, 1 }, { "small_layout", &g_set.small_layout, 0, 1 }, { "dpi", &g_set.dpi, 0, 400 },
   { "from_car_start", &g_set.from_car_start, 0, 2 }, { "decoder_30", &g_set.decoder_30, 0, 1 }, { "map_card", &g_set.map_card, 0, 1 }, { "wifi_aac", &g_set.wifi_aac, 0, 1 }, { "card_transparency", &g_set.card_transparency, 0, 100 },
-  { "live_map_dpi", &g_set.live_dpi, 80, 240 }, { "map_theme", &g_set.map_theme, 0, 2 }, { "touch_micros", &g_set.touch_micros, 0, 1 }, { "ui_theme", &g_set.ui_theme, 0, 2 },
+  { "live_map_dpi", &g_set.live_dpi, 80, 240 }, { "map_theme", &g_set.map_theme, 0, 2 }, { "touch_micros", &g_set.touch_micros, 0, 1 }, { "bars_theme", &g_set.ui_theme, 0, 2 }      /* not "ui_theme": 3.4.5 saved a 1 under that name, which meant something else */,
   { "live_map_area", &g_set.live_area, 0, 3 }, { "live_map_edge_sides", &g_set.live_edge_x, -1, 300 }, { "live_map_edge_top", &g_set.live_edge_top, -1, 400 }, { "live_map_edge_bottom", &g_set.live_edge_y, -1, 400 },
   { "live_map_width", &g_set.live_w, 0, 3840 }, { "live_map_height", &g_set.live_h, 0, 3840 }, { "live_map_fill", &g_set.live_fill, 0, 1 }, { "guidance_source", &g_set.guidance_source, 0, 1 }, { "voice_volume", &g_set.voice_volume, 50, 300 }, { "turn_pictures", &g_set.turn_pictures, 0, 1 } };
 #define COUNT (int)(sizeof all / sizeof *all)

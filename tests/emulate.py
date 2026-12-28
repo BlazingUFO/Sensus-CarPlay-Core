@@ -2444,7 +2444,7 @@ def story_137():
     bars = lambda q: [one(unpb(one(m, 1)), 4) for c, _, k, m in q.got if (c, k) == (1, 0x8009)]
     advance(4000); Car.signals = True; Car.signal = 2; advance(6000); check("dusk: the phone is asked to draw its bars dark, into a picture that has run a while", bars(p)[-1:] == [2], bars(p))
     unplug(); advance(2500)                                  # as seen in a car: the phone said nothing more after it
-    t = open(os.path.join(DATA, "settings.txt")).read(); check("a phone that goes right after that is not asked it again: the theme as it connects, from now on", "ui_theme = 1" in t and "does not bear another theme" in the_log(), t[-300:])
+    t = open(os.path.join(DATA, "settings.txt")).read(); check("a phone that goes right after that is not asked it again: the theme as it connects, from now on", "bars_theme = 1" in t and "does not bear another theme" in the_log(), t[-300:])
     p = new_phone(); plug(p); check("up again, dark from the start", session(p) and dict(unpb(dict(unpb(one(p.services[1][1], 4)))[11])).get(4) == 2)
     Car.signal = 1; advance(9000); check("and at dawn its bars stay as they are", 1 not in bars(p), bars(p)); unplug(); advance(2500)
 
