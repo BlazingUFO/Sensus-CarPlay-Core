@@ -66,11 +66,17 @@ static void take_turn_picture(void)
 /* ---- from the phone's thread: only a copy ---- */
 void dim_cover(const u8 *p, u32 n)
 {
+  static u32 last_n, last_sum;
+  u32 sum = 0;
+  for (u32 i = 0; i < n; i += 7) sum = sum * 31 + p[i];
+  int other = n != last_n || sum != last_sum;
+  last_n = n; last_sum = sum;
   u8 *b = n ? ihu_alloc(n) : 0;
   if (b) memcpy(b, p, n);
   lock_in(&lk);
   u8 *old = fresh;
   fresh = b; fresh_n = b ? n : 0; news = 1;
+  if (other) art_number = 0;                           /* the map may be drawn before the new one is ready: rather none than the last song's */
   lock_out(&lk);
   if (old) ihu_free(old);
 }
@@ -175,7 +181,7 @@ u32 dim_art(u32 *to, u32 have)
   return now;
 }
 
-static void take_cover(void)
+static void take_cover(int none)                       /* none: the car's own line cannot be reached, so no file is needed */
 {
   static int turn;
   wchar_t w[320];
@@ -188,6 +194,7 @@ static void take_cover(void)
   lock_out(&lk);
   take_art(g_set.map_song && g_set.map == MAP_LIVE ? b : 0, n);
   if (!b) return;
+  if (none) { ihu_free(b); return; }
   int known = n >= 8 && ((b[0] == 0x89 && b[1] == 'P') || (b[0] == 0xFF && b[1] == 0xD8) || (b[0] == 'B' && b[1] == 'M'));
   if (!known || n > PICTURE_MOST) { u8 *s = smaller(b, n, &n); ihu_free(b); b = s; if (!b) return; }
   turn ^= 1;                                           /* another name each time: the display may keep a picture by its name */
@@ -360,9 +367,9 @@ static DWORD dim_thread(void *unused)
   u32 at = 0, wait = 0, sent = 0, map_at = 0, map_seen = 0;
   (void)unused;
   for (;; Sleep(200)) {
-    if (news) take_cover();
+    if (news) take_cover(none);
+    if (none) continue;
     if (turn_news) take_turn_picture();
-    if (none) { lock_in(&lk); cover[0] = 0; lock_out(&lk); continue; }
     session_ui(&u);
     if (map_shown()) map_seen = GetTickCount();
     if (!g_set.map || u.stage != AA_RUNNING || (map_file[0] && GetTickCount() - map_seen > 3000)) { map_file[0] = 0; map_at = 0; }      /* a stream that begins anew has none for a moment */
@@ -381,7 +388,7 @@ static DWORD dim_thread(void *unused)
       /* only the distance is new: not so often, as the car sends the picture to the display again each time */
       if (kind == 1 && before == 1 && good == 1 && since < 2000 && shown.far && str_eq(now.picture, shown.picture) && str_eq(now.line[1], shown.line[1]) && str_eq(now.line[3], shown.line[3])) continue;
     }
-    if (!dim && !(dim = reach())) { none = 1; continue; }
+    if (!dim && !(dim = reach())) { lock_in(&lk); cover[0] = 0; lock_out(&lk); none = 1; continue; }
     text t[5];
     for (int i = 0; i < 4; i++) t[i] = text_of(now.line[i]);
     t[4] = text_of(now.picture);
