@@ -107,22 +107,19 @@ tap(*find("Advanced")); check("the advanced button opens the advanced screen", r
 _step = root.findChild(QObject, "picturesAhead")
 _c = _step.mapToScene(QPointF(_step.width() - 50, _step.height() / 2)); commands.clear(); tap(int(_c.x()), int(_c.y()))
 check("frames ahead + sends command 17, one more than the default", commands == [(17, 5)], commands)
-_live = root.findChild(QObject, "liveMap"); low = lambda: _live.mapToScene(QPointF(0, _live.height())).y()
-check("the live map as it comes: no fields for a size", root.findChild(QObject, "mapKeys").isVisible() is False)
-commands.clear(); tap(*find("Full")); check("Full sends command 18", commands == [(18, 2)], commands); root.setProperty("mapArea", 2)
-_keys = root.findChild(QObject, "mapKeys"); size = lambda: (root.property("mapWidth"), root.property("mapHeight"))
-def keys(text):                                       # the program answers each key with the new number, as shell.cpp does
-    commands.clear(); sent = []
-    for d in text:
-        tap(*find(d, _keys)); sent += commands
-        for a, b in commands: root.setProperty("mapWidth" if a == 19 else "mapHeight", b)
-        commands.clear()
-    return sent
-s = keys("2400"); check("with Full: the keys write the width, digit by digit", s == [(19, 2), (19, 24), (19, 240), (19, 2400)] and size() == (2400, 0), s)
-tap(*find("height")); s = keys("700"); check("a tap on the other field, and they write the height", s == [(20, 7), (20, 70), (20, 700)] and size() == (2400, 700), s)
-s = keys(["Del"]); check("the last digit away", s == [(20, 70)] and size() == (2400, 70), s)
-s = keys("99"); check("no more than 3840", s == [(20, 709)] and size() == (2400, 709), s)
-check("the advanced screen fits", low() <= 56 + 856, low())
+_live = root.findChild(QObject, "liveMap"); low = lambda: _live.mapToScene(QPointF(0, _live.height())).y(); _keys = root.findChild(QObject, "sizeKeys")
+check("the live map as it comes: no field for a size", root.findChild(QObject, "mapSize").isVisible() is False)
+commands.clear(); tap(*find("Full")); tap(*find("Custom")); check("Full and Custom send command 18", commands == [(18, 2), (18, 3)], commands); root.setProperty("mapArea", 3)
+tap(*find("Tap to enter")); check("with Custom: a tap on the field brings the keys, over the page", _keys.isVisible())
+def keys(text):
+    for d in text: tap(*find("\u00d7" if d == "x" else d, _keys))
+commands.clear(); keys("2400"); tap(*find("Save", _keys)); check("a width alone is not saved", _keys.isVisible() and not commands, commands)
+keys("x70"); check("nor a height under 200", _keys.property("w") == 0); keys("0"); check("2400x700 is a size", (_keys.property("w"), _keys.property("h")) == (2400, 700), _keys.property("text"))
+keys("9"); tap(*find("Del", _keys)); keys("x"); check("the last one away, and no second x", _keys.property("text") == "2400x700", _keys.property("text")); shot("2-size-keys")
+tap(*find("Save", _keys)); check("Save sends the width and the height", commands == [(19, 2400), (20, 700)] and not _keys.isVisible(), commands)
+root.setProperty("mapWidth", 2400); root.setProperty("mapHeight", 700); check("and the field shows it", find("2400 \u00d7 700") is not None)
+tap(*find("2400 \u00d7 700")); check("opened again it begins with what is there", _keys.property("text") == "2400x700"); commands.clear(); tap(*find("Cancel", _keys)); check("Cancel sends nothing", not commands and not _keys.isVisible())
+check("the advanced screen fits", low() <= 56 + 856, low()); shot("2-advanced")
 root.setProperty("mapArea", 0); root.setProperty("mapWidth", 0); root.setProperty("mapHeight", 0)
 tap(*find("Back")); check("back closes the advanced screen", root.property("advanced") is False)
 

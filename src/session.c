@@ -290,14 +290,14 @@ void session_open(int wireless)
     static const int covered[3][3] = { { 80, 44, 72 }, { 40, 22, 36 }, { 0, 0, 0 } };      /* the car's own theme: the gauges lie over both sides, and the car's frame over some rows above
                                                                                             and below, there from row 411 on, measured on photographs. A theme with a larger opening: half
                                                                                             of that, until one is measured. And all of the plane */
-    const int *cov = covered[g_set.live_area < 0 || g_set.live_area > 2 ? 0 : g_set.live_area];
+    const int *cov = covered[g_set.live_area == 3 ? 2 : g_set.live_area < 0 || g_set.live_area > 2 ? 0 : g_set.live_area];      /* 3, a picture of one's own size: nothing covered either */
     c.map_edge_x = g_set.live_edge_x >= 0 ? g_set.live_edge_x : cov[0]; c.map_edge_top = g_set.live_edge_top >= 0 ? g_set.live_edge_top : cov[1]; c.map_edge_y = g_set.live_edge_y >= 0 ? g_set.live_edge_y : cov[2];
     if (c.map_edge_x > 300) c.map_edge_x = 300;        /* something of 640x480 stays */
     if (c.map_edge_top + c.map_edge_y > 400) { c.map_edge_top = 44; c.map_edge_y = 72; }
     LOG("[session] the live map: the phone is told that %d points at each side, %d above and %d below are covered on the driver display (area %d)", c.map_edge_x, c.map_edge_top, c.map_edge_y, g_set.live_area);
     t_ours = !g_set.map_card && !turn_refused;
     int pw = g_set.live_w, ph = g_set.live_h, coded_w = 0, coded_h = 0, card = STRIP_Y + STRIP_H + 6;      /* card: the lowest that leaves our card out, in rows of the plane */
-    if (g_set.live_area == 2 && (g_set.live_w || g_set.live_h)) {      /* "Full" with a size: a picture of another size, for a driver display that shows more than the car's own theme does */
+    if (g_set.live_area == 3 && (g_set.live_w || g_set.live_h)) {      /* "Custom": a picture of another size, for a driver display that shows more than the car's own theme does */
       for (int k = 2; k <= 8 && pw >= 200 && ph >= 200 && !aa_map_coded(pw, ph, 0, 0); k++) {      /* larger than a phone sends, as a display of 2400x700: the same shape, a half, a third... of it */
         if (!aa_map_coded(g_set.live_w / k, g_set.live_h / k, 0, 0)) continue;
         pw = g_set.live_w / k; ph = g_set.live_h / k;

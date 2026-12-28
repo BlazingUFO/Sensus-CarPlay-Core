@@ -406,57 +406,24 @@ Item {
                 Text { anchors { left: parent.left; leftMargin: 140; verticalCenter: parent.verticalCenter } text: "Advanced"; color: plane.ink; font.pixelSize: 38 }
             }
             Step { objectName: "picturesAhead"; width: parent.width; height: 100; name: "Frames ahead (cable)"; hint: "Fewer: quicker to the touch. More: smoother."; now: plane.picturesAhead; lo: 1; hi: 12; onPicked: plane.command(17, value) }
-            Card {                                 // the live map: as the car has it, or a picture of one's own size over all of the driver display's opening
-                id: live
+            Card {                                 // the live map: as the car has it, all of what the unit sends, or a picture of one's own size
                 objectName: "liveMap"
-                property int field: 1               // which of the two numbers the keys write: 1 the width, 2 the height
-                function key(k) {                   // 0 to 9, or 10: the last digit away
-                    var v = field === 1 ? plane.mapWidth : plane.mapHeight
-                    v = k === 10 ? Math.floor(v / 10) : v * 10 + k
-                    if (v <= 3840) plane.command(field === 1 ? 19 : 20, v)
-                }
-                width: parent.width; height: plane.mapArea === 2 ? 334 : 88
-                Choice { width: parent.width; height: 88; name: "Live map"; values: [0, 2]; texts: ["Standard", "Full"]; now: plane.mapArea === 2 ? 2 : 0; onPicked: plane.command(18, value) }
+                width: parent.width; height: plane.mapArea === 3 ? 176 : 88
+                Choice { width: parent.width; height: 88; name: "Live map"; values: [0, 2, 3]; texts: ["Standard", "Full", "Custom"]; now: plane.mapArea === 1 ? 0 : plane.mapArea; onPicked: plane.command(18, value) }
                 Item {
-                    visible: plane.mapArea === 2
-                    y: 88; width: parent.width; height: 246
-                    Text { x: 24; height: 64; verticalAlignment: Text.AlignVCenter; text: "Size"; color: plane.ink; font.pixelSize: 27 }
-                    Row {
+                    visible: plane.mapArea === 3
+                    y: 88; width: parent.width; height: 88
+                    Text { x: 24; height: 64; verticalAlignment: Text.AlignVCenter; text: "Resolution"; color: plane.ink; font.pixelSize: 27 }
+                    Rectangle {
+                        objectName: "mapSize"
                         anchors.right: parent.right; anchors.rightMargin: 16
-                        spacing: 12
-                        Repeater {
-                            model: 2
-                            Row {
-                                spacing: 12
-                                Text { visible: index === 1; height: 64; verticalAlignment: Text.AlignVCenter; text: "\u00d7"; color: plane.soft; font.pixelSize: 27 }
-                                Rectangle {
-                                    objectName: index === 0 ? "mapWidth" : "mapHeight"
-                                    property int value: index === 0 ? plane.mapWidth : plane.mapHeight
-                                    width: 160; height: 64; radius: 16; color: plane.back
-                                    border.width: live.field === index + 1 ? 3 : 0; border.color: plane.chosen
-                                    Text { anchors.centerIn: parent; text: parent.value > 0 ? parent.value : index === 0 ? "width" : "height"; color: parent.value > 0 ? plane.ink : plane.line; font.pixelSize: 28 }
-                                    MouseArea { anchors.fill: parent; onClicked: live.field = index + 1 }
-                                }
-                            }
-                        }
+                        width: 480; height: 64; radius: 32; color: plane.back
+                        Text { anchors.centerIn: parent; text: plane.mapWidth > 0 && plane.mapHeight > 0 ? plane.mapWidth + " \u00d7 " + plane.mapHeight : "Tap to enter"; color: plane.mapWidth > 0 && plane.mapHeight > 0 ? plane.ink : plane.soft; font.pixelSize: 26 }
+                        MouseArea { anchors.fill: parent; onClicked: sizeKeys.open(plane.mapWidth, plane.mapHeight) }
                     }
-                    Row {
-                        objectName: "mapKeys"
-                        x: 16; y: 80; spacing: 6
-                        Repeater {
-                            model: 11
-                            Rectangle {
-                                width: (live.width - 32 - 60) / 11; height: 64; radius: 16; color: plane.back
-                                Rectangle { anchors.fill: parent; radius: 16; color: plane.overTonal; opacity: hit.pressed ? 0.14 : 0 }
-                                Text { anchors.centerIn: parent; text: index === 10 ? "Del" : (index + 1) % 10; color: plane.ink; font.pixelSize: index === 10 ? 22 : 26 }
-                                MouseArea { id: hit; anchors.fill: parent; onClicked: live.key(index === 10 ? 10 : (index + 1) % 10) }
-                            }
-                        }
-                    }
-                    Text { x: 24; y: 160; width: parent.width - 48; wrapMode: Text.WordWrap; color: plane.soft; font.pixelSize: 21
-                           text: "The size of the driver display's opening for the map. Empty: 640\u00d7480. Used when the phone next connects." }
                 }
             }
         }
+        NumberKeys { id: sizeKeys; objectName: "sizeKeys"; anchors.fill: parent; onAccepted: { plane.command(19, w); plane.command(20, h) } }
     }
 }
