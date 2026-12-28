@@ -29,8 +29,7 @@ static void mark(int on)
 {
   wchar_t w[320];
   wsprintfW(w, L"%swords.try", g_data);
-  if (!on) { DeleteFileW(w); return; }
-  log_flush();
+  if (!on) { DeleteFileW(w); return; }      /* no log_flush: this is the page's thread, which must not wait */
   HANDLE f = CreateFileW(w, 0x40000000, 0, 0, 2, 0x80, 0);
   if (f != (HANDLE)-1) CloseHandle(f);
 }
