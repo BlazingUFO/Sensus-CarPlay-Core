@@ -102,6 +102,50 @@ check("the bar opens the settings", leaf(1) == 1); shot("2-settings")
 from PySide6.QtCore import QObject  # noqa: E402
 rows = root.findChild(QObject, "settings"); low = rows.mapToScene(QPointF(0, rows.height())).y(); check("all of them are above the bar", low <= 56 + 856 - 100, low)
 
+# the advanced screen, over a button on the settings
+tap(*find("Advanced")); check("the advanced button opens the advanced screen", root.property("advanced") is True)
+_step = root.findChild(QObject, "picturesAhead")
+_c = _step.mapToScene(QPointF(_step.width() - 50, _step.height() / 2)); commands.clear(); tap(int(_c.x()), int(_c.y()))
+check("frames ahead + sends command 17, one more than the default", commands == [(17, 5)], commands)
+def _item(label, item=None):
+    for c in (item or root).childItems():
+        if not c.isVisible(): continue
+        if c.property("text") == label: return c
+        r = _item(label, c)
+        if r: return r
+def _whole_would(text):                              # the check itself: the long name that was cut off before is found to be too long
+    c = _item("Voice channel"); c.setProperty("text", text); r = _whole(text); c.setProperty("text", "Voice channel"); return r
+def _whole(label):                                    # the name of a choice ends before the values to its right begin
+    c = _item(label); view.grabWindow()
+    frames = [s for s in c.parentItem().childItems() if s is not c and s.width() >= 300]
+    return bool(frames) and c.x() + c.property("contentWidth") + 8 <= min(s.x() for s in frames)
+commands.clear(); tap(*find("Car's own")); check("the voice channel: the car's own sends command 22", commands == [(22, 1)], commands)
+_t = root.findChild(QObject, "voiceVolumeTrack"); _at = lambda pc: _t.mapToScene(QPointF(_t.width() * pc / 100, _t.height() / 2)).toPoint(); _said = lambda: root.findChild(QObject, "voiceVolumeValue").property("text")
+check("the voice volume: 175% as it comes", _said() == "175%", _said()); commands.clear(); QTest.mousePress(view, Qt.LeftButton, Qt.NoModifier, _at(20)); QTest.mouseMove(view, _at(60)); a = _said(); QTest.mouseRelease(view, Qt.LeftButton, Qt.NoModifier, _at(60))
+check("the voice volume: a slide to 200%, in steps of five", a == "200%" and commands == [(23, 200)], (a, commands)); root.setProperty("voiceVolume", 200); check("and it stays", _said() == "200%")
+commands.clear(); QTest.mousePress(view, Qt.LeftButton, Qt.NoModifier, _at(50)); QTest.mouseMove(view, _at(100) + QPoint(60, 0)); QTest.mouseRelease(view, Qt.LeftButton, Qt.NoModifier, _at(100) + QPoint(60, 0)); check("no further than 300%", commands == [(23, 300)], commands); root.setProperty("voiceVolume", 100)
+check("the names on the advanced screen are whole", all(_whole(n) for n in ("Voice channel", "Live map", "Roundabouts", "Turn by turn")) and not _whole_would("Voice on its own volume"))
+check("turn by turn is ours as it comes", root.property("turnCard") == 0); commands.clear(); tap(*find("App's")); check("turn by turn, the app's: command 25", commands == [(25, 1)], commands)
+commands.clear(); tap(*find("App's picture")); check("roundabouts with the app's picture: command 24", commands == [(24, 1)], commands)
+_live = root.findChild(QObject, "liveMap"); low = lambda: _live.mapToScene(QPointF(0, _live.height())).y(); _keys = root.findChild(QObject, "sizeKeys")
+check("the live map as it comes: no field for a size", root.findChild(QObject, "mapSize").isVisible() is False)
+commands.clear(); tap(*find("Full")); tap(*find("Custom")); check("Full and Custom send command 18", commands == [(18, 2), (18, 3)], commands); root.setProperty("mapArea", 3)
+tap(*find("Tap to enter")); check("with Custom: a tap on the field brings the keys, over the page", _keys.isVisible())
+def keys(text):
+    for d in text: tap(*find(d, _keys))
+typed = lambda: (_keys.property("wide"), _keys.property("high"), _keys.property("field"))
+commands.clear(); keys("2400"); tap(*find("Save", _keys)); check("the keys write the width; a width alone is not saved", typed() == ("2400", "", 1) and _keys.isVisible() and not commands, (typed(), commands))
+keys("9"); check("four digits at most", typed()[0] == "2400")
+tap(*find("Height", _keys)); keys("070"); check("a tap on the other field, and they write the height; no nought in front", typed() == ("2400", "70", 2) and _keys.property("h") == 0, typed())
+keys("09"); tap(*find("Del", _keys)); check("the last one away", typed()[1] == "700" and (_keys.property("w"), _keys.property("h")) == (2400, 700), typed())
+tap(*find("Next", _keys)); a_ = typed()[2]; tap(*find("Next", _keys)); check("Next goes to the other field and back", (a_, typed()[2]) == (1, 2)); shot("2-size-keys")
+tap(*find("Save", _keys)); check("Save sends the width and the height", commands == [(19, 2400), (20, 700)] and not _keys.isVisible(), commands)
+root.setProperty("mapWidth", 2400); root.setProperty("mapHeight", 700); check("and the field shows it", find("2400 \u00d7 700") is not None)
+tap(*find("2400 \u00d7 700")); check("opened again it begins with what is there", typed() == ("2400", "700", 1)); commands.clear(); tap(*find("Cancel", _keys)); check("Cancel sends nothing", not commands and not _keys.isVisible())
+check("the advanced screen fits", low() <= 56 + 856, low()); shot("2-advanced")
+root.setProperty("mapArea", 0); root.setProperty("mapWidth", 0); root.setProperty("mapHeight", 0)
+tap(*find("Back")); check("back closes the advanced screen", root.property("advanced") is False)
+
 for label, want in (("1080p", (3, 1080)), ("60", (4, 60)), ("Dark", (6, 2))):
     commands.clear(); at = find(label)
     if at: tap(*at)
@@ -159,8 +203,8 @@ check("it follows the finger, and is told once at the end", a == "60%" and n == 
 commands.clear(); [(QTest.mousePress(view, Qt.LeftButton, Qt.NoModifier, along("transparency", 50)), QTest.mouseMove(view, along("transparency", k) + QPoint(d, 0)), QTest.mouseRelease(view, Qt.LeftButton, Qt.NoModifier, along("transparency", k) + QPoint(d, 0))) for k, d in ((0, -80), (100, 60))]
 check("from 0 to 100, and no further", commands == [(16, 0), (16, 100)], commands); put(transparency=20)
 rows = root.findChild(QObject, "settings"); low = lambda: rows.mapToScene(QPointF(0, rows.height())).y(); view.grabWindow(); a = low(); put(mic=0); shot("2-settings-all"); b = low(); put(mic=1); check("with every card there is, all still fits", max(a, b) <= 56 + 856 - 100, (a, b))
-put(mapSong=0, connected=1); commands.clear(); check("music on the map is a switch", find("Music") is not None and hint("song") != "", hint("song")); flip("song"); check("the phone has to hear of it: connect it anew?", commands == [(17, 1)] and ask() == 2, (commands, ask()))
-root.setProperty("asking", 0); put(mapSong=1); commands.clear(); shot("2-settings-song"); flip("song"); check("and off again", commands == [(17, 0)], commands); root.setProperty("asking", 0); put(mapSong=0)
+put(mapSong=0, connected=1); commands.clear(); check("music on the map is a switch", find("Music") is not None and hint("song") != "", hint("song")); flip("song"); check("the phone has to hear of it: connect it anew?", commands == [(26, 1)] and ask() == 2, (commands, ask()))
+root.setProperty("asking", 0); put(mapSong=1); commands.clear(); shot("2-settings-song"); flip("song"); check("and off again", commands == [(26, 0)], commands); root.setProperty("asking", 0); put(mapSong=0)
 put(map=0); check("without the map they are not there", find("Transparency") is None and find("Music") is None); put(map=3)
 put(mapView=0); check("the car shows something else, as far as we know: how to change that", "in the car" in hint("maps"), hint("maps")); shot("2-settings-other-view")
 put(mapView=2); check("it shows the map: as ever", hint("maps") == "Set the driver display application to Map", hint("maps")); put(mapView=-1)

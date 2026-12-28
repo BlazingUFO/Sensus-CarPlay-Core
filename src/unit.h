@@ -54,12 +54,24 @@ typedef struct {
   int dpi;                                             /* what the phone is told, whatever the picture is; 0: as size says */
   int from_car_start;                                  /* the service that keeps the car's own Android Auto from the phone while the app is closed. 0: on an IHU 3.0 only, 1: on, 2: off */
   int decoder_30;                                      /* an IHU 3.0. 0: the unit's own filters and video plane (graph30.c), 1: vdp.c, a test */
-  int map_card;                                        /* 1: the phone draws the next turn into its live map itself, as a large card */
+  int map_card;                                        /* 1: the phone draws the next turn into its live map itself, as a large card: the navigation app's own, which knows
+                                                          a roundabout's exit where the message for our card does not (Waze). On the Advanced screen as "Turn by turn" */
   int wifi_aac;                                        /* 1: over Wi-Fi the music is asked for as AAC, which is much smaller; switched off by itself with a phone that sends none that can be used */
   int card_transparency;                               /* of the card with the next turn on the live map (strip.c), in percent: 0 hides the map behind it, 100 leaves only what is written */
   int map_song;                                        /* 1: what plays is told on the live map too, below it, and the phone keeps to what is above */
   int live_dpi;                                        /* how large things are on the live map; 140 is what was seen in a car */
-  int map_theme;                                       /* what the phone is asked to draw the driver display's map in. 0: day and night as the car, 1: light, 2: dark. A Pixel 10 does it; not seen in a car */
+  int live_area;                                       /* how much of the live map the driver display's theme leaves free. 0: as the car's own theme, with the gauges over both sides;
+                                                          1: a theme with a larger opening; 2: all of the plane; 3: a picture of live_w x live_h. The phone lays its map and signs out for it */
+  int live_w, live_h;                                  /* 0: the live map is asked for as 640x480, the size of the plane. Else, with live_area 3, a picture of this size, for a driver display that
+                                                          shows more; it is fitted into the plane, see plane.c. Not on an IHU 3.0 */
+  int live_fill;                                       /* 1, as it comes: a picture of a size of its own fills the whole plane, whatever its shape, for a driver display that stretches the
+                                                          plane over an opening of that shape. 0: it keeps its shape on the plane, with black beside it */
+  int live_edge_x, live_edge_top, live_edge_y;         /* -1: by live_area. Else what the theme covers at each side, above and below, in points of the plane of 640x480 */
+  int turn_pictures;                                   /* 1: a roundabout is shown with the navigation app's own picture, see aa_config */
+  int touch_micros;                                    /* 1: touches timed in microseconds as up to 3.3.0, should a phone want that; 0: nanoseconds */
+  int voice_volume;                                    /* directions and the assistant, in percent of how the phone sends them: they come softer than music does, so 175 as it comes */
+  int guidance_source;                                 /* 1: directions and the assistant are played on the car's own source for them, which has its own volume (guide.c). Not on an IHU 3.0 */
+  int map_theme;                                       /* an override of how the driver display's map is drawn. 0: follow the app's Theme (day and night as the car, like the big picture); 1 light; 2 dark. Was settings.txt onlyas the car, 1: light, 2: dark. A Pixel 10 does it; not seen in a car */
 } settings;
 extern settings g_set;
 void settings_load(void);
@@ -106,6 +118,7 @@ void session_driving(int restricted);
 void session_night(int night);
 void session_key(int code);                            /* down and up */
 int session_voice(void);                               /* see aa_voice */
+void session_touch_tick(void);                          /* now and then: fingers that went are told */
 void session_touch(int kind, int id, int x, int y);    /* kind 0 down, 1 up, 2 moved, 3: that was all of a move; x, y within the picture on the screen, in 1/10000 */
 void session_show(void);
 void session_video_again(void);
@@ -117,13 +130,21 @@ void session_map_done(int frames);
 void session_map_over(void);                           /* it cannot be shown: the phone need not send it any more in this session */
 int ihu30(void);                                       /* 1: an IHU 3.0, whose driver display maps are off until they are asked for */
 int old_unit(void);                                    /* 1: an IHU 3.0 */
+int session_map_size(int *w, int *h);                  /* 1: this session's live map was asked for in a size of its own, and which */
+static inline void live_fit(int w, int h, int fill, int *dw, int *dh)      /* a picture of w x h on the plane of 640x480: as large as it goes in its own shape, or over all of it */
+{
+  if (fill) { *dw = 640; *dh = 480; return; }
+  if (w * 480 >= h * 640) { *dw = 640; *dh = (h * 640 / w) & ~1; } else { *dh = 480; *dw = (w * 480 / h) & ~1; }
+  if (*dw < 2) *dw = 2;
+  if (*dh < 2) *dh = 2;
+}
 int session_map_wide(void);                            /* 1: the phone was offered the live map's size */
 void touch_stack(int pages);                           /* before a function with large frames runs on a thread */
 void session_screen(int ours);                         /* the picture can be seen */
 void session_part(int part);                           /* how much of its height, from the top, in 1/10000: the small view is wide, and the phone is asked to fit into it */
 
 enum { ID_GOOD = 1, ID_UNUSABLE, ID_MISSING };         /* 0: not looked yet */
-typedef struct { int stage, video_bad, connected, projecting, stock_app, identity, sign, guiding, playing, exit;      /* exit: of the roundabout, 0: none */
+typedef struct { int stage, video_bad, connected, projecting, stock_app, identity, sign, guiding, playing, exit, exit_angle;      /* exit: of the roundabout, 0: none. exit_angle: the angle its exit is drawn at, 1..360, the phone's; 0: it gave none, and then no exit is named or drawn */
                  char head[80], detail[260], turn[170], distance[60], title[170], artist[170], album[170], phone[120], lanes[64]; } ui_state;
 void session_ui(ui_state *u);
 void ui_far(char *to, int cap, const ui_state *u);     /* how far, and the exit of a roundabout: "350 m, exit 2" */
@@ -185,6 +206,7 @@ void *qvi(const char *name);                           /* a function of QtVictor
 
 /* ---- dim.c: the driver display ---- */
 void dim_start(void);
+void dim_turn_picture(const u8 *p, u32 n);             /* the navigation app's own picture of the next turn, a file; n 0: none */
 void dim_cover(const u8 *p, u32 n);                    /* the song's picture, a file; n 0: none */
 u32  dim_art(u32 *to, u32 have);                       /* the song's cover for the live map, SONG_ART x SONG_ART points (strip.h): its number, 0 without one. Copied only if it is not the one there */
 void dim_cover_file(char *to, u32 cap);                /* where it is now, "": there is none */
@@ -200,7 +222,7 @@ int map_shown(void);
 int map_take(u8 *to);                                  /* 1: a new one, MAP_BYTES */
 void map_end(void);                                    /* the app closes */
 
-/* ---- plane.c: the live map, on the driver display itself. All on map.c's thread but for the first two. ---- */
+/* ---- plane.c: the live map, on the driver display itself. All on map.c's thread, on an IHU 3.0 cluster.c's, but for the first two. ---- */
 typedef struct { const u8 *y, *u, *v; int y_row, uv_row, w, h; } cluster_picture;     /* 4:2:0 in three planes, limited range */
 void row_to_bgra(u32 *to, const u8 *y, const u8 *u, const u8 *v, int n);     /* convert.c */
 u64 row_differs(const u32 *a, const u32 *b, int n);
@@ -210,10 +232,23 @@ int plane_held(void);                                  /* 1: left alone, as the 
 void plane_repair(void);                               /* once Qt is up: what a run that died has left on the driver display */
 void plane_crash(void);                                /* from the crash handler */
 void plane_stop(void);                                 /* the app closes: nothing goes on the display from now on */
+int plane_stopped(void);
 int plane_busy(void);                                  /* 1: it has not been given back yet */
 int plane_draw(const cluster_picture *p, int turn);   /* turn: with strip.c's card over it. 0: it does not work */
 void plane_close(void);
 void plane_forget(void);
+/* ---- guide.c: the car's own source for spoken directions, with a volume of its own ---- */
+void guide_check(void);                                /* at the start: a run that ended while it was starting is not followed by another try */
+void guide_dare(void);                                 /* the setting is chosen anew */
+int guide_held(void);
+void guide_start(void);                                /* if the setting asks for it; once */
+void guide_end(void);
+int guide_ready(void);                                 /* 1: it can be asked for */
+int guide_ask(void);                                   /* 1: asked; guide_reply says 1 when it is ours, 2 when refused */
+int guide_reply(void);
+void guide_refused(void);                              /* not asked again for half a minute */
+void guide_give_back(void);
+void plane_fade(void);                                  /* a day<->night change: dip the live map through black, so it does not flash the driver */
 
 /* ---- wheel.c: the voice button on the steering wheel ---- */
 void wheel_start(void);

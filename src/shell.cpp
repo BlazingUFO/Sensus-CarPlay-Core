@@ -188,7 +188,15 @@ public:
     case 12: g_set.map = v; if (v == MAP_LIVE) { g_set.display = 2; plane_dare(); clusterout_dare(); } break;     /* the page's one switch: the turns and the live map */
     case 14: g_set.full = v; break;
     case 16: if (v < 0 || v > 100) return; g_set.card_transparency = v; break;
-    case 17: g_set.map_song = v != 0; break;
+    case 26: g_set.map_song = v != 0; break;      /* at the next connection the phone draws its map higher, see session_open */
+    case 17: if (v < 1 || v > 12) return; g_set.unacked = v; break;
+    case 19: case 20: if (v < 0 || v > 3840) return; if (what == 19) g_set.live_w = v; else g_set.live_h = v; break;      /* the live map's picture in a size of one's own, as it is typed: used with both there and "Full" chosen */
+    case 21: g_set.live_fill = v != 0; break;           /* a picture of a size of its own over all of the plane, or in its own shape. Not on the page: Full fills */
+    case 25: g_set.map_card = v != 0; break;           /* the next turn on the live map: our card, or the one the phone draws into its map itself; at the next connection */
+    case 24: g_set.turn_pictures = v != 0; break;      /* roundabouts with the navigation app's own picture; at the next connection */
+    case 23: if (v < 50 || v > 300) return; g_set.voice_volume = v; break;      /* at once: the next sample is that loud */
+    case 22: g_set.guidance_source = v != 0; guide_dare(); guide_start(); break;      /* speech on the car's own source for directions; chosen anew, a try that ended badly is forgotten */
+    case 18: if (v < 0 || v > 3) return; g_set.live_area = v; g_set.live_edge_x = g_set.live_edge_top = g_set.live_edge_y = -1; break;      /* how much of the live map the driver display's theme leaves free; exact numbers from the file give way to it; at the next connection */      /* pictures the phone sends ahead over a cable; it takes hold at the next connection */
     case 15: if (v < 60 || v > 400) return; g_set.dpi = v; break;
     case 13: if (pages != (v != 0)) { pages = v != 0; LOG("[view] %s", pages ? "the pages, with the phone's picture put away" : "back to the phone's picture"); set("pages", pages); show(); } return;
     case 10: if (v == AA_KEY_PLAY_PAUSE || v == AA_KEY_NEXT || v == AA_KEY_PREVIOUS) session_key(v); return;
@@ -339,6 +347,7 @@ private:
   void onBeat()
   {
     if (allowed && shown == 1 && seen != video_pictures) { seen = video_pictures; view->quickWindow()->update(); }
+    session_touch_tick();
     if (beats % 10 == 0) news();
     if (beats % 5 == 0) permit_beat();
     if (beats % 50 == 0) slept();
@@ -434,7 +443,7 @@ private:
   void showSettings()
   {
     told_size = resolution();
-    set("resolution", resolution()); set("fps", g_set.fps); set("size", g_set.size); set("dpi", g_set.dpi); set("dpiNormal", session_dpi_normal()); set("oldUnit", ihu30()); set("mapHeld", old_unit() ? clusterout_held() : plane_held()); set("night0", g_set.night); set("mic", g_set.mic); set("wireless", g_set.wireless); set("display", g_set.display); set("map", g_set.map); set("fullScreen", g_set.full); set("transparency", g_set.card_transparency);
+    set("resolution", resolution()); set("fps", g_set.fps); set("size", g_set.size); set("dpi", g_set.dpi); set("dpiNormal", session_dpi_normal()); set("oldUnit", ihu30()); set("mapHeld", plane_held() || (old_unit() && clusterout_held())); set("night0", g_set.night); set("mic", g_set.mic); set("wireless", g_set.wireless); set("display", g_set.display); set("map", g_set.map); set("fullScreen", g_set.full); set("transparency", g_set.card_transparency); set("picturesAhead", g_set.unacked); set("mapArea", g_set.live_area); set("voiceSource", g_set.guidance_source); set("voiceVolume", g_set.voice_volume); set("turnPictures", g_set.turn_pictures); set("turnCard", g_set.map_card); set("oldUnit30", old_unit()); set("mapWidth", g_set.live_w); set("mapHeight", g_set.live_h);
     set("version", APP_VERSION);
     set("mapSong", g_set.map_song);
   }

@@ -5,6 +5,7 @@
  * Its DIMManager.exe reads the picture itself (PNG, JPEG or BMP, 8 to 153599 bytes) and scales it. An IHU 3.0 takes the lines only. */
 #include "unit.h"
 #include "lanes.h"
+#include "round.h"
 #include "strip.h"
 
 #define PICTURE_MOST 153599u
@@ -17,6 +18,50 @@ static u32 fresh_n;
 static volatile int news, again;
 static u32 art[SONG_ART * SONG_ART], art_number;       /* the cover as points, for the live map; under the lock. 0: none */
 static char cover[300];                                /* the file of the present cover, "" without one; written by the thread, under the lock */
+
+/* ---- the navigation app's own picture of the next turn: from the phone's thread a copy, written to a file by ours ---- */
+static u8 *turn_fresh;
+static u32 turn_fresh_n;
+static volatile int turn_news;
+static char turn_file[300];                            /* "": this turn has none */
+void dim_turn_picture(const u8 *p, u32 n)
+{
+  static u32 last_n, last_sum;
+  u32 sum = 0;
+  for (u32 i = 0; i < n; i += 7) sum = sum * 31 + p[i];
+  if (n == last_n && sum == last_sum) return;          /* the same again, every few seconds */
+  last_n = n; last_sum = sum;
+  u8 *b = n && n <= PICTURE_MOST ? ihu_alloc(n) : 0;
+  if (b) memcpy(b, p, n);
+  lock_in(&lk);
+  u8 *old = turn_fresh;
+  turn_fresh = b; turn_fresh_n = b ? n : 0; turn_news = 1;
+  lock_out(&lk);
+  if (old) ihu_free(old);
+}
+static void take_turn_picture(void)
+{
+  static int turn, told;
+  wchar_t w[320];
+  DWORD put = 0;
+  lock_in(&lk);
+  u8 *b = turn_fresh;
+  u32 n = turn_fresh_n;
+  turn_fresh = 0; turn_news = 0;
+  lock_out(&lk);
+  turn_file[0] = 0;
+  if (!b) return;
+  turn = (turn + 1) % 4;                               /* another name each time: the display may keep a picture by its name */
+  wsprintfW(w, L"%sturnpic%d.img", g_data, turn);
+  HANDLE h = CreateFileW(w, GENERIC_WRITE, 0, 0, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
+  if (h != INVALID_HANDLE_VALUE) { WriteFile(h, b, n, &put, 0); CloseHandle(h); }
+  if (put == n) { for (int i = 0; i < 299 && w[i]; i++) { turn_file[i] = (char)w[i]; turn_file[i + 1] = 0; } }
+  if (told++ < 6) {                                    /* the first few in the log, to be looked at: what such a picture is like is not known yet */
+    LOG("[dim] the navigation app's picture of a turn, %u bytes, written: %d. It follows in hexadecimal, 48 bytes a line", n, put == n);
+    for (u32 i = 0; i < n && i < 24000; i += 48) { char x[100]; u32 k = n - i < 48 ? n - i : 48; for (u32 j = 0; j < k; j++) fmt(x + 2 * j, 3, "%02x", b[i + j]); LOG("[dim] png %s", x); }
+  }
+  ihu_free(b);
+}
 
 /* ---- from the phone's thread: only a copy ---- */
 void dim_cover(const u8 *p, u32 n)
@@ -203,22 +248,27 @@ static void lanes_draw(u8 *b, const char *t, u32 ground)
   }
 }
 
-static const char *lanes_picture(int sign, const wchar_t *file, const char *t)     /* the path of sign and lanes together, "" if it does not work. sign 0: the lanes alone, on the ground of this file */
+static const char *lanes_picture(int sign, const wchar_t *file, const char *t, int bearing)     /* the path of sign and lanes together, "" if it does not work. sign 0: the lanes alone, on the ground of this file. A roundabout sign is drawn here with its exit at `bearing` (round_bearing), not taken from the file */
 {
   static char path[300], drawn[64];
-  static int drawn_sign, turn;
+  static int drawn_sign, drawn_bearing, turn;
   wchar_t w[320];
   DWORD put = 0, n = 0;
   source s;
-  if (sign == drawn_sign && str_eq(t, drawn)) return path;
-  drawn_sign = sign; fmt(drawn, sizeof drawn, "%s", t); path[0] = 0;
+  if (sign == drawn_sign && bearing == drawn_bearing && str_eq(t, drawn)) return path;
+  drawn_sign = sign; drawn_bearing = bearing; fmt(drawn, sizeof drawn, "%s", t); path[0] = 0;
+  int roundy = sign == AA_SIGN_ROUND_LEFT || sign == AA_SIGN_ROUND_RIGHT;
+  static u8 ring[SIGN * SIGN];
+  if (roundy) round_icon(ring, SIGN, sign == AA_SIGN_ROUND_LEFT, bearing);
   u8 *p = (u8 *)ihu_read_file(file, &n), *b = 0;
   if (p && source_open(&s, p, n)) {
     if ((b = bmp_new()) != 0) {
       u32 ground = source_mean(&s, 0, 0, WHOLE);
       for (int y = 0; y < SIDE; y++) for (int x = 0; x < SIDE; x++) {
-        int sx = x - (SIDE - SIGN) / 2;
-        dot(b, x, y, sign && sx >= 0 && sx < SIGN && y < SIGN ? source_mean(&s, sx + (WHOLE - SIGN) / 2, y + (WHOLE - SIGN) / 2, WHOLE) : ground);
+        int sx = x - (SIDE - SIGN) / 2, in = sx >= 0 && sx < SIGN && y < SIGN;
+        u32 c = ground;
+        if (sign && in) c = roundy ? mix(ground, 0xFFFFFF, ring[y * SIGN + sx], 255) : source_mean(&s, sx + (WHOLE - SIGN) / 2, y + (WHOLE - SIGN) / 2, WHOLE);
+        dot(b, x, y, c);
       }
       lanes_draw(b, t, ground);
     }
@@ -259,9 +309,12 @@ static int wanted(view *v, const ui_state *u)          /* 1: the turn, 2: the so
     fmt(v->line[1], sizeof v->line[1], "%s", u->turn);
     fmt(v->line[2], sizeof v->line[2], "%s", u->artist);
     fmt(v->line[3], sizeof v->line[3], "%s", u->title);
+    int roundy = sign == AA_SIGN_ROUND_LEFT || sign == AA_SIGN_ROUND_RIGHT;
+    int bearing = roundy ? round_bearing(sign == AA_SIGN_ROUND_LEFT, u->exit_angle) : -1;      /* a roundabout is drawn with its exit at the real angle */
     wsprintfW(w, L"%sturn%d.png", g_app, sign ? sign : AA_SIGN_STRAIGHT);
     if (map && g_set.map == 2) memcpy(v->picture, map_file, sizeof map_file);      /* the words tell the turn, the picture is the map's */
-    else if (u->lanes[0]) fmt(v->picture, sizeof v->picture, "%s", lanes_picture(sign, w, u->lanes));
+    else if (roundy && g_set.turn_pictures && turn_file[0]) memcpy(v->picture, turn_file, sizeof turn_file);      /* the navigation app's own picture of the roundabout: it knows the exit */
+    else if (u->lanes[0] || roundy) fmt(v->picture, sizeof v->picture, "%s", lanes_picture(sign, w, u->lanes, bearing));
     if (!v->picture[0] && sign) narrow(v->picture, sizeof v->picture, w);
     return 1;
   }
@@ -308,6 +361,7 @@ static DWORD dim_thread(void *unused)
   (void)unused;
   for (;; Sleep(200)) {
     if (news) take_cover();
+    if (turn_news) take_turn_picture();
     if (none) { lock_in(&lk); cover[0] = 0; lock_out(&lk); continue; }
     session_ui(&u);
     if (map_shown()) map_seen = GetTickCount();

@@ -64,6 +64,8 @@ struct aa {
   u32 layout_at;
   char lanes[64];                                      /* as last told */
   int exit;                                            /* the same: of the roundabout ahead, 0: none */
+  int exit_angle;                                      /* and the angle that came with it */
+  u32 pictures;                                        /* of turns, so far: the first are told to the log */
   u32 input_ms; u64 input_now, input_us;               /* the time of touches and keys, see input_time */
   int video_focus, video_started, mic_open, mic_unacked, mic_window, mic_acked;
   int driving, night, want_driving, want_night;
@@ -233,6 +235,15 @@ static void audio_format(pbw *w, int field, int rate, int channels)
   pb_sub(w, field, &a);
 }
 
+/* A phone sends pictures in a few sizes only. Any other is the middle of one of them, with the rest left empty. By the number of points. */
+int aa_map_coded(int w, int h, int *coded_w, int *coded_h)
+{
+  static const struct { int id, w, h; } has[] = { { 1, 800, 480 }, { 2, 1280, 720 }, { 6, 720, 1280 }, { 3, 1920, 1080 }, { 7, 1080, 1920 } };
+  for (unsigned i = 0; i < sizeof has / sizeof *has; i++)
+    if (w > 0 && h > 0 && w <= has[i].w && h <= has[i].h) { if (coded_w) *coded_w = has[i].w; if (coded_h) *coded_h = has[i].h; return has[i].id; }
+  return 0;
+}
+
 /* What of a picture is not to be used, in the newer way. A phone that finds this no longer looks at the two margins beside it, so they are in it again. */
 static void more_of_it(pbw *v, int margin_w, int margin_h, int edge_x, int edge_top, int edge_y, int ours, int theme)     /* ours: what the phone leaves out as we show it. 1 the clock, 5 the next turn */
 {
@@ -276,14 +287,15 @@ static void send_services(aa *s)
 
   /* the map for the driver display: a second screen, of the kind "cluster", as LIVI offers it; with keys of its own, of which there are none */
   if (c->map_dpi) {
-    int side = (AA_MAP_W - c->map_w) / 2;
+    int cw = AA_MAP_W, ch = AA_MAP_H, size = c->map_pic_w ? aa_map_coded(c->map_pic_w, c->map_pic_h, &cw, &ch) : 0;
+    int beside = size ? cw - c->map_pic_w : AA_MAP_W - c->map_w, above = size ? ch - c->map_pic_h : 0;      /* what of it is left empty, both sides together */
     pb_init(&v, b2, sizeof b2);
-    pb_int(&v, 1, 1); pb_int(&v, 2, 2);                /* 800x480, 30 */
-    pb_int(&v, 3, 2 * side); pb_int(&v, 4, 0);
+    pb_int(&v, 1, size ? size : 1); pb_int(&v, 2, 2);  /* 800x480 unless another picture is asked for; 30 */
+    pb_int(&v, 3, beside); pb_int(&v, 4, above);
     pb_int(&v, 5, c->map_dpi);
     if (c->map_beside) { pb_int(&v, 7, 800); pb_int(&v, 9, c->map_dpi); } else pb_int(&v, 8, 10000);
     pb_int(&v, 10, 3);
-    more_of_it(&v, 2 * side, 0, c->map_edge_x, c->map_edge_top, c->map_edge_y, 5, c->map_theme);      /* the turns are shown by us: the phone need not draw them on it */
+    more_of_it(&v, beside, above, c->map_edge_x, c->map_edge_top, c->map_edge_y, 5, c->map_theme);      /* the turns are shown by us: the phone need not draw them on it */
     pb_init(&w, b, sizeof b);
     pb_int(&w, 1, 3);
     pb_sub(&w, 4, &v);
@@ -334,7 +346,13 @@ static void send_services(aa *s)
     add_service(&all, CH_BLUETOOTH, 6, &w);
   }
   pb_init(&w, b, sizeof b);
-  pb_int(&w, 1, 1000); pb_int(&w, 2, 2);               /* turns as numbers, not as pictures */
+  pb_int(&w, 1, 1000);
+  if (c->turn_pictures) {                              /* turns with the navigation app's own picture: 256x256, as other head units ask for it */
+    u8 o[24]; pbw opt;
+    pb_init(&opt, o, sizeof o);
+    pb_int(&opt, 1, 256); pb_int(&opt, 2, 256); pb_int(&opt, 3, 16); pb_int(&opt, 4, 255);
+    pb_int(&w, 2, 1); pb_sub(&w, 3, &opt);
+  } else pb_int(&w, 2, 2);                             /* turns as numbers, not as pictures */
   add_service(&all, CH_NAVIGATION, 8, &w);
   pb_init(&w, b, sizeof b);
   add_service(&all, CH_PLAYBACK, 9, &w);
@@ -696,23 +714,41 @@ static void meters(char *d, int cap, int m)            /* negative: just past it
 static void leave_at(aa *s, int round, int number, int angle)     /* see AA_EV_EXIT */
 {
   if (!round || number < 1 || number > 30) number = 0;
-  if (number == s->exit) return;
-  s->exit = number;
-  if (number) say(s, AA_DETAIL, "[aa] a roundabout: exit %d, angle %d", number, angle);      /* what the angle is counted from is not known: it is only written down */
+  if (!number) angle = 0;
+  if (number == s->exit && (!angle || angle == s->exit_angle)) return;      /* the same exit again without an angle, as inside the ring (kind 43), says nothing new */
+  s->exit = number; s->exit_angle = angle;
+  if (number) say(s, AA_INFO, "[aa] a roundabout: the phone says exit %d, angle %d%s", number, angle, angle ? "" : " (none: no arrow is drawn from the number, which Waze does not fill with the exit)");      /* 0: the phone gave none, as with most. Seen in a car: 90 and 135 at a first exit */
   event(s, AA_EV_EXIT, number, angle, 0);
+}
+
+/* the navigation app's own picture of a turn: a PNG or a JPEG among the fields of this message, or of the one inside it */
+static int is_picture(const pbr *r) { return r->type == 2 && r->len >= 16 && ((r->data[0] == 0x89 && r->data[1] == 'P' && r->data[2] == 'N' && r->data[3] == 'G') || (r->data[0] == 0xFF && r->data[1] == 0xD8 && r->data[2] == 0xFF)); }
+static void turn_picture(aa *s, int id, const u8 *p, u32 n, const u8 *p2, u32 n2)
+{
+  pbr r;
+  const u8 *at = 0; u32 size = 0; int field = 0;
+  if (!s->conf.turn_pictures || !s->host.turn_picture) return;
+  for (int k = 0; k < 2 && !at; k++) {
+    if (!(k ? p2 : p)) continue;
+    pb_read(&r, k ? p2 : p, k ? n2 : n);
+    while (pb_next(&r)) if (is_picture(&r)) { at = r.data; size = r.len; field = r.field + 100 * k; break; }
+  }
+  if (at && s->pictures++ < 12) say(s, AA_INFO, "[aa] the navigation app's own picture of the turn: %u bytes, field %d of message %x", size, field, id);
+  s->host.turn_picture(s->host.ctx, at, at ? size : 0);
 }
 
 static void on_navigation(aa *s, int id, const u8 *p, u32 n)
 {
   char t[160] = "", d[60] = "";
   pbr r, q, x;
-  if (id == 0x8003) { int state = (int)pb_get(p, n, 1, 0); if (state != 1 && state != 3) { s->lanes[0] = 0; s->exit = 0; event(s, AA_EV_TURN, 0, 0, ""); } }     /* 1 it guides, 3 it looks for another way */
+  if (id == 0x8003) { int state = (int)pb_get(p, n, 1, 0); if (state != 1 && state != 3) { s->lanes[0] = 0; s->exit = s->exit_angle = 0; event(s, AA_EV_TURN, 0, 0, ""); } }     /* 1 it guides, 3 it looks for another way */
   else if (id == 0x8004) {
     int side = 0, what = 0, number = 0, angle = 0;
     pb_read(&r, p, n);
     while (pb_next(&r)) if (r.field == 1 && r.type == 2) copy_text(t, sizeof t, &r); else if (r.field == 2) side = (int)r.v; else if (r.field == 3) what = (int)r.v;
       else if (r.field == 5) number = (int)r.v; else if (r.field == 6) angle = (int)r.v;
     leave_at(s, what >= 11 && what <= 13, number, angle);
+    turn_picture(s, id, p, n, 0, 0);
     event(s, AA_EV_TURN, old_sign(s, what, side), 1, t);
   } else if (id == 0x8005) {
     int m = (int)pb_get(p, n, 1, 0), shown = (int)pb_get(p, n, 3, 0), unit = (int)pb_get(p, n, 4, 0);
@@ -725,6 +761,7 @@ static void on_navigation(aa *s, int id, const u8 *p, u32 n)
     if (!inner(p, n, 1, &r)) return;
     int there = inner(r.data, r.len, 1, &q), what = there ? (int)pb_get(q.data, q.len, 1, 0) : 0;
     leave_at(s, is_round(what), there ? (int)pb_get(q.data, q.len, 2, 0) : 0, there ? (int)pb_get(q.data, q.len, 3, 0) : 0);
+    turn_picture(s, id, r.data, r.len, there ? q.data : 0, there ? q.len : 0);
     if (inner(r.data, r.len, 2, &q) && inner(q.data, q.len, 1, &x)) copy_text(t, sizeof t, &x);
     if (!t[0] && inner(r.data, r.len, 4, &q) && inner(q.data, q.len, 1, &x)) copy_text(t, sizeof t, &x);
     event(s, AA_EV_TURN, new_sign(s, what), 1, t);
@@ -897,7 +934,7 @@ void aa_start(aa *s, const aa_config *c)
   s->kinds = 0;
   s->map_on = 1; s->map_set = 0; s->map_told = -1;
   s->below = s->below_told = 0; s->layout_at = 0;
-  s->video_started = -1; s->mic_open = 0; s->want_driving = s->want_night = 0; s->focus_wanted = 0; s->mic_window = 2; s->lanes[0] = 0; s->exit = 0;
+  s->video_started = -1; s->mic_open = 0; s->want_driving = s->want_night = 0; s->focus_wanted = 0; s->mic_window = 2; s->lanes[0] = 0; s->exit = s->exit_angle = 0;
   for (int i = 0; i < CHANNELS; i++) { s->ch[i].n = 0; s->ch[i].open = s->ch[i].busy = 0; s->session[i] = 0; s->told[i] = 0; }
   memset(&s->n, 0, sizeof s->n); memset(&s->before, 0, sizeof s->before);
   s->started = s->heard = s->summed = s->stage_at = s->input_ms = now;
@@ -988,7 +1025,7 @@ void aa_touch(aa *s, int action, int index, const aa_point *p, int n)
   }
   pb_int(&v, 2, index); pb_int(&v, 3, action);
   pb_init(&w, b, sizeof b);
-  pb_u64(&w, 1, input_time(s));
+  pb_u64(&w, 1, input_time(s) * (s->conf.touch_micros ? 1 : 1000));      /* nanoseconds, see aa_config */
   pb_sub(&w, 3, &v);
   send_pb(s, CH_INPUT, I_REPORT, &w);
   if (action != AA_MOVE && s->n.touches++ < 40) say(s, AA_DETAIL, "[aa] > touch %s %d of %d at %d,%d", action == AA_DOWN || action == AA_DOWN_MORE ? "down" : "up", index, n, p[index < n ? index : 0].x, p[index < n ? index : 0].y);

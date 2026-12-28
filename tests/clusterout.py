@@ -17,12 +17,12 @@ def ok(what, good, more=""):
 
 
 def build():
-    src = [os.path.join(HERE, "tests", "clusterout_host.c"), os.path.join(HERE, "core", "util.c"), os.path.join(HERE, "src", "strip.c"), os.path.join(HERE, "src", "lanes.c"), os.path.join(HERE, "src", "clusterout.c"), os.path.join(HERE, "src", "strip.h"), os.path.join(HERE, "src", "lanes.h"), os.path.join(HERE, "src", "signs.h"), os.path.join(HERE, "src", "letters.h"), os.path.join(HERE, "src", "cluster.h"),
+    src = [os.path.join(HERE, "tests", "clusterout_host.c"), os.path.join(HERE, "core", "util.c"), os.path.join(HERE, "src", "strip.c"), os.path.join(HERE, "src", "lanes.c"), os.path.join(HERE, "src", "round.c"), os.path.join(HERE, "src", "clusterout.c"), os.path.join(HERE, "src", "strip.h"), os.path.join(HERE, "src", "lanes.h"), os.path.join(HERE, "src", "round.h"), os.path.join(HERE, "src", "signs.h"), os.path.join(HERE, "src", "letters.h"), os.path.join(HERE, "src", "cluster.h"),
            os.path.join(HERE, "src", "unit.h"), os.path.join(HERE, "tests", "host", "ihu", "ihu.h")]
     if os.path.exists(EXE) and os.path.getmtime(EXE) > max(os.path.getmtime(f) for f in src): return
     # the first time zig builds its 32-bit C library, which takes minutes; after that seconds
     cmd = [sys.executable, "-m", "ziglang", "cc", "-target", "x86-windows-gnu", "-O2", "-Wall", "-Wextra", "-Wno-unused-parameter", "-fno-sanitize=undefined",
-           "-I", os.path.join(HERE, "tests", "host"), "-I", os.path.join(HERE, "core"), "-I", os.path.join(HERE, "src"), "-o", EXE] + src[:4]
+           "-I", os.path.join(HERE, "tests", "host"), "-I", os.path.join(HERE, "core"), "-I", os.path.join(HERE, "src"), "-o", EXE] + src[:5]
     p = subprocess.run(cmd, capture_output=True, text=True, errors="replace")
     if p.returncode: sys.exit("the stand-in does not build:\n" + p.stdout + p.stderr)
     ok("builds without a warning", "warning" not in p.stderr, p.stderr)
@@ -244,5 +244,36 @@ line("song-turn", "title=Magic Order", "artist=Argy", "art=1", "sign=3", "distan
 ok("the turn is where it was, and the song too", all(a(x, y) == b(x, y) for y in range(0, 274, 2) for x in range(0, W, 3)) and all(a(x, y) == d(x, y) for y in range(274, 480, 2) for x in range(0, W, 3)))
 ok("broken text does no harm there either", not line("song-odd", "title=\x01~\x7f" * 40, "artist=\x80")[3])
 ok("broken text does no harm", not line("line-odd", "sign=99", "distance=\x01", "road=~\x7f" * 60)[3])
+
+# ---- a roundabout: the exit at its real angle, and the ring the right way round ----
+# The sign sits at output x 118..178 (centre ~148), y 62..122. The exit arrow reaches out past the ring (which ends 14 from the centre),
+# so the outer margins tell left from right. sign 13 = ROUND_LEFT (drive on the left, clockwise), 14 = ROUND_RIGHT.
+ROUND_LEFT, ROUND_RIGHT = 13, 14
+def arm(a, side):                                       # white in the far-left or far-right margin of the icon, at its middle height
+    return white(a, 163, 84, 177, 100, 200) if side == "right" else white(a, 119, 84, 133, 100, 200)
+def roundabout(name, sign, angle, exit=0):
+    c, wide, box, wrong, top = line(name, "sign=%d" % sign, "angle=%d" % angle, "exit=%d" % exit, "distance=300 m", "road=Kreisverkehr")
+    a = shot(name)
+    return a, wide, wrong, arm(a, "left"), arm(a, "right")
+# right-hand traffic (Germany): counter-clockwise. 1st exit is to the right, 3rd to the left.
+a, wide, wrong, L, R = roundabout("round-r-1st", ROUND_RIGHT, 90)
+ok("roundabout, right-hand traffic, near exit: the arrow points right", not wrong and wide == 1 and R > L + 8 and R > 10, (L, R))
+a, wide, wrong, L, R = roundabout("round-r-3rd", ROUND_RIGHT, 270)
+ok("roundabout, right-hand traffic, far exit: the arrow points left", not wrong and L > R + 8 and L > 10, (L, R))
+a, wide, wrong, L, R = roundabout("round-r-straight", ROUND_RIGHT, 180)
+ok("roundabout, straight through: the arrow goes neither hard left nor hard right", abs(L - R) <= 6 and white(a, 140, 62, 156, 82, 200) > 6, (L, R, white(a, 140, 62, 156, 82, 200)))
+# left-hand traffic (UK): clockwise, the mirror. The same near exit is now to the left.
+a, wide, wrong, L, R = roundabout("round-l-1st", ROUND_LEFT, 90)
+ok("roundabout, left-hand traffic mirrors it: the near exit points left", not wrong and L > R + 8 and L > 10, (L, R))
+# a different exit must look different (the angle is really used): a back-right exit leans right, a back-left one leans left
+def halves(a): return (white(a, 118, 94, 148, 120, 200), white(a, 148, 94, 178, 120, 200))      # (lower-left, lower-right) of the icon
+nL = halves(roundabout("round-r-a", ROUND_RIGHT, 45)[0]); fL = halves(roundabout("round-r-b", ROUND_RIGHT, 315)[0])
+ok("different exits of the same roundabout are drawn differently", nL != fL and nL[1] > nL[0] and fL[0] > fL[1], (nL, fL))
+# a number of the exit without an angle is no ground for an arrow (seen in a car: Waze says 5 at the second exit of three, and the arrow made from it pointed down and right)
+up = lambda a: white(a, 138, 66, 158, 78, 200)          # above the ring, where an arrow straight ahead is
+for n in (1, 2, 5):
+    a, wide, wrong, L, R = roundabout("round-l-exit%d" % n, ROUND_LEFT, 0, n); ok("no angle, exit %d: the ring alone, no arrow rather than a wrong one" % n, not L and not R and not up(a) and white(a, 130, 70, 166, 110, 200) > 60, (L, R, up(a)))
+a, wide, wrong, L, R = roundabout("round-l-180", ROUND_LEFT, 180, 2); ok("with an angle of 180: straight over, and the arrow's tip is inside the sign", abs(L - R) <= 6 and up(a) > 20 and not white(a, 118, 62, 178, 64, 200), (L, R, up(a)))
+a, wide, wrong, L, R = roundabout("round-l-135", ROUND_LEFT, 135, 1); ok("135: up and to the left", not R and white(a, 118, 62, 140, 84, 200) > 20, (L, R, up(a)))
 
 sys.exit(1 if bad else 0)

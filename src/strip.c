@@ -4,6 +4,7 @@
 #include "letters.h"
 #include "lanes.h"
 #include "signs.h"
+#include "round.h"
 
 enum { BACK = 0x1A2444, INK = 0xFFFFFF, SOFT = 0xB8C0D0, DARK = 0x06080E, EDGE = 18, ROUND = 16 };
 static u32 turn_dot[STRIP_H][STRIP_W], song_dot[SONG_H][STRIP_W];      /* colour, and in the top byte how much of it covers the map */
@@ -87,15 +88,17 @@ static int lanes_set(const char *t, int from, int end)
   return left;
 }
 
-int strip_set(int sign, const u8 *picture, const char *distance, const char *road, const char *lanes, int clear)
+int strip_set(int sign, const u8 *picture, int angle, const char *distance, const char *road, const char *lanes, int clear)
 {
-  static int was = -1, was_clear;
+  static int was = -1, was_clear, was_angle;
   static const u8 *was_picture;
   static char d[80], r[170], l[64];
+  int roundy = sign == AA_SIGN_ROUND_LEFT || sign == AA_SIGN_ROUND_RIGHT;
   if (sign < 0 || sign >= AA_SIGNS) sign = 0;
   if (clear < 0 || clear > 100) clear = 0;
-  if (sign == was && clear == was_clear && picture == was_picture && str_eq(d, distance) && str_eq(r, road) && str_eq(l, lanes)) return there;
-  was = sign; was_clear = clear; was_picture = picture;
+  if (!roundy) angle = 0;                                /* only a roundabout turns on the angle */
+  if (sign == was && clear == was_clear && picture == was_picture && angle == was_angle && str_eq(d, distance) && str_eq(r, road) && str_eq(l, lanes)) return there;
+  was = sign; was_clear = clear; was_picture = picture; was_angle = angle;
   fmt(l, sizeof l, "%s", lanes);
   fmt(d, sizeof d, "%s", distance); fmt(r, sizeof r, "%s", road);
   there = sign || d[0] || r[0] || l[0];
@@ -106,7 +109,13 @@ int strip_set(int sign, const u8 *picture, const char *distance, const char *roa
     dot[j][i] = (cx && cy && cx * cx + cy * cy > ROUND * ROUND ? 0 : (u32)((100 - clear) * 255 / 100) << 24) | BACK;
   }
   int x = EDGE, end = STRIP_W - EDGE;
-  if (sign && picture) for (int j = 0; j < CAR_SIGN; j++) for (int i = 0; i < CAR_SIGN; i++) lay(x + i, (STRIP_H - CAR_SIGN) / 2 + j, picture[j * CAR_SIGN + i] + (picture[j * CAR_SIGN + i] >> 7), INK);
+  if (roundy) {                                         /* drawn here, with the exit at its real angle, so every exit differs and the ring turns the right way */
+    static u8 ring[SIGN_SIDE * SIGN_SIDE];
+    int cw = sign == AA_SIGN_ROUND_LEFT;
+    round_icon(ring, SIGN_SIDE, cw, round_bearing(cw, angle));
+    for (int j = 0; j < SIGN_SIDE; j++) for (int i = 0; i < SIGN_SIDE; i++) lay(x + i, (STRIP_H - SIGN_SIDE) / 2 + j, ring[j * SIGN_SIDE + i] + (ring[j * SIGN_SIDE + i] >> 7), INK);
+  }
+  else if (sign && picture) for (int j = 0; j < CAR_SIGN; j++) for (int i = 0; i < CAR_SIGN; i++) lay(x + i, (STRIP_H - CAR_SIGN) / 2 + j, picture[j * CAR_SIGN + i] + (picture[j * CAR_SIGN + i] >> 7), INK);
   else if (sign) blot(sign_shade + (sign - 1) * SIGN_SIDE * SIGN_SIDE / 2, SIGN_SIDE, SIGN_SIDE, x, (STRIP_H - SIGN_SIDE) / 2, INK);
   if (sign) x += SIGN_SIDE + 16;
   int upto = lanes_set(l, x + (d[0] ? length(&far_font, d) + 14 : 0), end), upper = d[0] || upto < end;      /* beside how far it is; both or one of them make the upper line */

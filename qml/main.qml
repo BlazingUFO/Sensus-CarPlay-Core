@@ -73,16 +73,26 @@ Item {
     property int map: 0                            // a small map on the driver display, 1: when no route runs, 2: always, 3: a live one
     property int mapSong: 0                        // 1: the song is below that live map
     property int transparency: 20                  // of the card with the next turn on that live map, in percent
+    property int mapWidth: 0                        // the live map's picture in a size of its own, for a driver display theme that shows more; 0: 640x480
+    property int mapHeight: 0
+    property int turnCard: 0                        // the next turn on the live map: 0 our card, 1 the one the phone draws itself
+    property int turnPictures: 0                    // 1: a roundabout is shown with the navigation app's own picture
+    property int voiceVolume: 175                   // how loud directions and the assistant are beside the music, in percent of how the phone sends them
+    property int voiceSource: 0                     // 1: directions and the assistant on the car's own source for them, with its own volume
+    property int oldUnit30: 0                       // an IHU 3.0, which has none of that
+    property int mapArea: 0                         // how much of the live map the driver display's theme leaves free: 0 as the car's own, 1 larger, 2 all of it
+    property int picturesAhead: 4                   // how many pictures the phone sends over a cable before an answer; fewer is quicker to the touch
     property int pages: 0                          // 1: these pages although the phone's picture could be shown, from the small view's gear
 
     signal fullScreenAsked()
-    signal command(int what, int value)            // 1 try again, 2 back to Android Auto, 3 resolution (1280: upright, 720 x 1280), 4 fps, 5 size, 6 colours, 7 microphone, 8 wireless, 9 the decoder all the same, 10 a key, 11 the driver display, 12 its map, 13 the pages instead of the phone's picture, 14 full screen by itself, 15 the size in dpi, 16 how transparent the turn card on the live map is, 17 the song below that map
+    signal command(int what, int value)            // 1 try again, 2 back to Android Auto, 3 resolution (1280: upright, 720 x 1280), 4 fps, 5 size, 6 colours, 7 microphone, 8 wireless, 9 the decoder all the same, 10 a key, 11 the driver display, 12 its map, 13 the pages instead of the phone's picture, 14 full screen by itself, 15 the size in dpi, 16 how transparent the turn card on the live map is, 26 the song below that map
     signal finger(int kind, int id, int x, int y)  // 0 down, 1 up, 2 moved, 3 that was all of a move; 1/10000 of the picture
 
     property bool full: layoutState === 4
     property bool small: layoutState === 3
     property bool showing: (full || (small && planeRows === 0)) && projecting === 1 && videoBad === 0 && pages === 0
     property int leaf: 0                           // 0 home, 1 settings, 2 log
+    property bool advanced: false                   // the advanced settings, over everything, from a button on the settings
     function openSettings() { leaf = 1; command(13, 1); fullScreenAsked(); }
     function openPhone() { if (pages) command(13, 0); else command(2, 0); }
     function openFull() { if (stage === 6 && projecting === 0 && pages === 0) command(2, 0); fullScreenAsked(); }      // left in the phone's menu: back to it at once
@@ -90,7 +100,7 @@ Item {
     onConnectedChanged: { if (!connected) { got = 0; if (asking === 2) asking = 0; } }
     onLeafChanged: asking = 0
     onFullChanged: asking = 0
-    onShowingChanged: { if (showing) leaf = 0; }
+    onShowingChanged: { if (showing) { leaf = 0; advanced = false; } }
 
     // ---- the colours, by the role they play: Material Design 3, dark, as SPAppstore ----
     property color back: "#131314"
@@ -290,6 +300,7 @@ Item {
                 width: parent.width; height: 60
                 Text { anchors.verticalCenter: parent.verticalCenter; text: "Settings"; color: plane.ink; font.pixelSize: 38 }
                 Press { visible: plane.stage === 6 && plane.videoBad === 0; anchors.right: parent.right; width: 330; height: 60; strong: true; label: "Open Android Auto"; onHit: plane.openPhone() }
+                Press { objectName: "advancedOpen"; anchors.right: parent.right; anchors.rightMargin: plane.stage === 6 && plane.videoBad === 0 ? 342 : 0; width: 160; height: 60; label: "Advanced"; onHit: plane.advanced = true }
             }
             Card {                                 // how Android Auto looks
                 width: parent.width; height: looks.height + 8
@@ -306,7 +317,7 @@ Item {
                    hint: plane.smallDisplay ? "Only the turns: a map needs the 12.3-inch display" : now && plane.mapHeld ? "Stopped after a restart. Turn off and on to retry."
                        : now && plane.mapView >= 0 && plane.mapView !== 2 ? "No map there? Set its application to Map in the car" : "Set the driver display application to Map" }
             Slide { objectName: "transparency"; visible: rows.carded; width: parent.width; height: rows.cardHeight; name: "Transparency"; hint: "Turn card on the map"; now: plane.transparency; onPicked: plane.command(16, value) }
-            Flip { objectName: "song"; visible: rows.carded; width: parent.width; height: rows.cardHeight; name: "Music"; hint: "The song, below the map"; now: plane.mapSong; onPicked: { plane.command(17, value); plane.askAnew(); } }      // the phone has to draw its map higher
+            Flip { objectName: "song"; visible: rows.carded; width: parent.width; height: rows.cardHeight; name: "Music"; hint: "The song, below the map"; now: plane.mapSong; onPicked: { plane.command(26, value); plane.askAnew(); } }      // the phone has to draw its map higher
             Row {
                 width: parent.width; spacing: rows.spacing
                 Flip { objectName: "wifi"; visible: !plane.wireless; width: (parent.width - parent.spacing) / 2; height: rows.cardHeight; name: "Wi-Fi"; hint: "Cable only"; now: plane.wireless; onPicked: plane.command(8, value) }      // as the microphone below
@@ -360,7 +371,7 @@ Item {
         Rectangle {
             anchors.centerIn: parent
             width: 660; height: words.height + 56; radius: 28; color: plane.raised
-            MouseArea { anchors.fill: parent }     // a finger between the buttons does not close it
+            MouseArea { anchors.fill: parent }     // ask: a finger between the buttons does not close it
             Column {
                 id: words
                 x: 28; y: 28; width: parent.width - 56; spacing: 24
@@ -385,5 +396,55 @@ Item {
                 }
             }
         }
+    }
+
+    // ---- the advanced settings, over all of it (reached from a button on the settings) ----
+    Item {
+        objectName: "advancedPage"
+        visible: page.visible && plane.advanced
+        x: plane.safeX; y: plane.safeY; width: plane.safeWidth; height: plane.safeHeight
+        Rectangle { anchors.fill: parent; color: plane.back }
+        MouseArea { anchors.fill: parent }     // nothing leaks through to the page behind
+        Column {
+            x: 24; y: 20; width: parent.width - 48; spacing: 16
+            Item {
+                width: parent.width; height: 60
+                Press { width: 120; height: 60; label: "Back"; onHit: plane.advanced = false }
+                Text { anchors { left: parent.left; leftMargin: 140; verticalCenter: parent.verticalCenter } text: "Advanced"; color: plane.ink; font.pixelSize: 38 }
+            }
+            Step { objectName: "picturesAhead"; width: parent.width; height: 100; name: "Frames ahead (cable)"; hint: "Fewer: quicker to the touch. More: smoother."; now: plane.picturesAhead; lo: 1; hi: 12; onPicked: plane.command(17, value) }
+            Slide { objectName: "voiceVolume"; width: parent.width; height: 100; name: "Voice volume"; hint: "Directions, assistant"; now: plane.voiceVolume; lo: 50; hi: 300; by: 5; onPicked: plane.command(23, value) }
+            Card {
+                objectName: "voiceSource"; visible: plane.oldUnit30 === 0
+                width: parent.width; height: 88
+                Choice { width: parent.width; height: 88; name: "Voice channel"; values: [0, 1]; texts: ["With music", "Car's own"]; now: plane.voiceSource; onPicked: plane.command(22, value) }
+            }
+            Card {
+                objectName: "turnCard"; width: parent.width; height: 88
+                Choice { width: parent.width; height: 88; name: "Turn by turn"; values: [0, 1]; texts: ["Ours", "App's"]; now: plane.turnCard; onPicked: plane.command(25, value) }
+            }
+            Card {
+                objectName: "turnPictures"; width: parent.width; height: 88
+                Choice { width: parent.width; height: 88; name: "Roundabouts"; values: [0, 1]; texts: ["Drawn here", "App's picture"]; now: plane.turnPictures; onPicked: plane.command(24, value) }
+            }
+            Card {                                 // the live map: as the car has it, all of what the unit sends, or a picture of one's own size
+                objectName: "liveMap"
+                width: parent.width; height: plane.mapArea === 3 ? 176 : 88
+                Choice { width: parent.width; height: 88; name: "Live map"; values: [0, 2, 3]; texts: ["Standard", "Full", "Custom"]; now: plane.mapArea === 1 ? 0 : plane.mapArea; onPicked: plane.command(18, value) }
+                Item {
+                    visible: plane.mapArea === 3
+                    y: 88; width: parent.width; height: 88
+                    Text { x: 24; height: 64; verticalAlignment: Text.AlignVCenter; text: "Resolution"; color: plane.ink; font.pixelSize: 27 }
+                    Rectangle {
+                        objectName: "mapSize"
+                        anchors.right: parent.right; anchors.rightMargin: 16
+                        width: 480; height: 64; radius: 32; color: plane.back
+                        Text { anchors.centerIn: parent; text: plane.mapWidth > 0 && plane.mapHeight > 0 ? plane.mapWidth + " \u00d7 " + plane.mapHeight : "Tap to enter"; color: plane.mapWidth > 0 && plane.mapHeight > 0 ? plane.ink : plane.soft; font.pixelSize: 26 }
+                        MouseArea { anchors.fill: parent; onClicked: sizeKeys.open(plane.mapWidth, plane.mapHeight) }
+                    }
+                }
+            }
+        }
+        NumberKeys { id: sizeKeys; objectName: "sizeKeys"; anchors.fill: parent; onAccepted: { plane.command(19, w); plane.command(20, h) } }
     }
 }

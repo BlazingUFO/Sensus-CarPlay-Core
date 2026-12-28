@@ -1,13 +1,16 @@
 /* session.c - one connection to a phone: the protocol core (core/aa.c) with the picture, the sound, the car and the screen tied to
  * it. One lock is around the core; what it calls back only takes over what it is given. */
 #include "cluster.h"
+#include "round.h"
+#include "fingers.h"
+#define H_PLANE 480
 #include "strip.h"
 #include "graph30.h"
 
 static aa *core;
 static lock lk, ui_lk;
 static ui_state ui;
-static int restricted = 1, at_night, on_screen, crop_x, crop_y, used_w, used_h, by_air;
+static int restricted, at_night, on_screen, crop_x, crop_y, used_w, used_h, by_air;
 static int part = 10000, part_h, look;                 /* session_part; the lines shown; look: tell the log whether the phone took the new layout */
 static u32 stats_at, started_at, part_at;
 static int map_ours, map_over;                         /* an IHU 3.0 with the live map: this session's map goes to cluster.c; over: not in this session any more */
@@ -77,7 +80,7 @@ out:
   if (stage == AA_VERSION) dim_cover(0, 0);            /* the last song belongs to the last session */
   lock_in(&ui_lk);
   ui.stage = stage;
-  if (stage != AA_RUNNING) ui.projecting = ui.guiding = ui.playing = ui.exit = ui.lanes[0] = 0;
+  if (stage != AA_RUNNING) ui.projecting = ui.guiding = ui.playing = ui.exit = ui.exit_angle = ui.lanes[0] = 0;
   if (stage == AA_VERSION) ui.title[0] = ui.artist[0] = ui.album[0] = 0;
   lock_out(&ui_lk);
 }
@@ -87,6 +90,7 @@ static void on_log(void *c, int level, const char *t) { (void)c; log_line(level,
 static u32 on_ms(void *c) { (void)c; return GetTickCount(); }
 static void on_wake(void *c) { (void)c; usb_wake(); }
 static void on_video(void *c, const u8 *p, u32 n, u32 ts, int config) { (void)c; video_push(p, n, ts, config); }
+static volatile int map_pic;                           /* this session's live map in a size of its own: width * 65536 + height, or 0 */
 static volatile int map_wide;                          /* this session's map has the live one's size */
 static void on_map(void *c, const u8 *p, u32 n, int config)
 {
@@ -96,6 +100,7 @@ static void on_map(void *c, const u8 *p, u32 n, int config)
   else cluster_push(p, n, 0, config);
 }
 static void on_cover(void *c, const u8 *p, u32 n) { (void)c; dim_cover(p, n); }
+static void on_turn_picture(void *c, const u8 *p, u32 n) { (void)c; dim_turn_picture(p, n); }
 static void on_audio(void *c, int stream, const u8 *p, u32 n) { (void)c; sound_data(stream, p, n); }
 
 static void on_aac(void *c, const u8 *p, u32 n) { (void)c; sound_aac(p, n); }
@@ -135,13 +140,13 @@ static void on_event(void *c, int e, int a, int b, const char *t)
   case AA_EV_AUDIO: sound_stream(a, b); break;
   case AA_EV_AUDIO_FOCUS: sound_focus(a); break;
   case AA_EV_MIC: mic_open(a); break;
-  case AA_EV_EXIT: lock_in(&ui_lk); ui.exit = a; other_exit = 1; lock_out(&ui_lk); break;
+  case AA_EV_EXIT: lock_in(&ui_lk); ui.exit = b >= 1 && b <= 360 ? a : 0; ui.exit_angle = b >= 1 && b <= 360 ? b : 0; other_exit = 1;      /* a number without an angle is not shown, nor an arrow drawn from it: Waze's is not the exit */ lock_out(&ui_lk); break;
   case AA_EV_TURN:                                     /* how far it was to the last turn is not left standing beside a new one. Some phones say how far first, and then which turn */
     lock_in(&ui_lk);
     if ((a != ui.sign || other_exit || !str_eq(ui.turn, t)) && GetTickCount() - far_at > 100) ui.distance[0] = 0;
     other_exit = 0;
     put(ui.turn, sizeof ui.turn, t); ui.sign = a; ui.guiding = b;
-    if (!b) ui.distance[0] = ui.lanes[0] = 0, ui.exit = 0;
+    if (!b) ui.distance[0] = ui.lanes[0] = 0, ui.exit = ui.exit_angle = 0;
     lock_out(&ui_lk);
     break;
   case AA_EV_DISTANCE: lock_in(&ui_lk); put(ui.distance, sizeof ui.distance, t); far_at = GetTickCount(); lock_out(&ui_lk); break;
@@ -208,11 +213,11 @@ __attribute__((noinline)) void touch_stack(int pages)
 
 /* ---- the connection ---- */
 #define FINGERS 10
-static struct { int used, id, x, y, moved; } finger[FINGERS];
+static struct { int used, id, x, y; } finger[FINGERS];      /* as the page reports them */
 
 void session_start(void)
 {
-  static const aa_host host = { 0, on_log, on_event, on_video, on_audio, on_wake, on_ms, on_cover, on_map, on_aac };
+  static const aa_host host = { 0, on_log, on_event, on_video, on_audio, on_wake, on_ms, on_cover, on_map, on_turn_picture, on_aac };
   lock_init(&lk);
   lock_init(&ui_lk);
   core = aa_new(&host, ihu_alloc, ihu_free);
@@ -257,10 +262,16 @@ int session_dpi_normal(void)
   return 160 * uw / g_set.full_w;
 }
 
+static int of_picture(int rows, int ph, int dh)        /* rows of the plane from its edge on, in rows of a picture of ph that is shown dh high in the middle of it */
+{
+  rows -= (H_PLANE - dh) / 2;
+  return rows > 0 ? rows * ph / dh : 0;
+}
+
 void session_open(int wireless)
 {
   static aa_config c;
-  int w, h, uw, uh, cx, cy, wide, ours_map, t_ours = 0;
+  int w, h, uw, uh, cx, cy, wide, ours_map, t_ours = 0, song = 0;
   touch_stack(40);
   silent = 0;
   shape(&w, &h, &uw, &uh);
@@ -271,26 +282,62 @@ void session_open(int wireless)
   c.dpi = g_set.dpi ? g_set.dpi : 160 * uw * g_set.size / (g_set.full_w * 100);
   c.touch_w = uw; c.touch_h = uh;
   c.unacked = wireless && g_set.unacked < 8 ? 8 : g_set.unacked;      /* an answer takes longer through the air */
+  c.touch_micros = g_set.touch_micros;
+  c.turn_pictures = g_set.turn_pictures;
   c.right_hand_drive = g_set.right_hand_drive; c.mic = 1 /* switched off it is silent, see mic.c */; c.hide_clock = g_set.hide_clock;
   c.protocol = g_set.protocol;
   c.silence = wireless ? 10000 : 5000;                 /* seen on the cable: a phone that takes and gives nothing until it is reset */
   c.map_dpi = g_set.map && g_set.display && !car_small_display() ? g_set.map_dpi : 0;
   wide = g_set.map == MAP_LIVE;
   c.map_w = wide ? AA_MAP_LIVE_W : AA_MAP_H;
-  c.map_theme = g_set.map_theme;
+  c.map_theme = g_set.map_theme ? g_set.map_theme : (at_night ? 2 : 1);     /* 0: follow the app's Theme (day or night as the car, unless set by hand), like the big picture; 1/2 force it */
   wide = wide && c.map_dpi;
   ours_map = wide && old_unit();                       /* a 3.2 has the same map, and shows it with map.c and plane.c */
   c.map_ahead = ours_map ? 2 : wide ? 3 : 1;           /* the faster units take one more, and pass over what is late */
   if (wide) {                                          /* seen in a car with a 3.0 */
     c.map_beside = 1;
     c.map_dpi = g_set.live_dpi;
-    c.map_edge_x = 80; c.map_edge_top = 44; c.map_edge_y = 72;     /* the gauges lie over both sides, and the car's frame over some rows above and below, there from row 411 on: measured on photographs */
+    static const int covered[3][3] = { { 80, 44, 72 }, { 40, 22, 36 }, { 0, 0, 0 } };      /* the car's own theme: the gauges lie over both sides, and the car's frame over some rows above
+                                                                                            and below, there from row 411 on, measured on photographs. A theme with a larger opening: half
+                                                                                            of that, until one is measured. And all of the plane */
+    const int *cov = covered[g_set.live_area == 3 ? 2 : g_set.live_area < 0 || g_set.live_area > 2 ? 0 : g_set.live_area];      /* 3, a picture of one's own size: nothing covered either */
+    c.map_edge_x = g_set.live_edge_x >= 0 ? g_set.live_edge_x : cov[0]; c.map_edge_top = g_set.live_edge_top >= 0 ? g_set.live_edge_top : cov[1]; c.map_edge_y = g_set.live_edge_y >= 0 ? g_set.live_edge_y : cov[2];
+    if (c.map_edge_x > 300) c.map_edge_x = 300;        /* something of 640x480 stays */
+    if (c.map_edge_top + c.map_edge_y > 400) { c.map_edge_top = 44; c.map_edge_y = 72; }
+    LOG("[session] the live map: the phone is told that %d points at each side, %d above and %d below are covered on the driver display (area %d)", c.map_edge_x, c.map_edge_top, c.map_edge_y, g_set.live_area);
     t_ours = !g_set.map_card && !turn_refused;
-    if (t_ours) { c.map_edge_top = STRIP_Y + STRIP_H + 6; c.protocol = 43; }      /* the lowest that leaves the card out. From 5.0 on other things change as well */
+    int pw = g_set.live_w, ph = g_set.live_h, coded_w = 0, coded_h = 0, card = STRIP_Y + STRIP_H + 6, tight = 120, under = H_PLANE - SONG_Y + 6, high = H_PLANE;      /* card: the lowest that leaves our card out, in rows of the plane. With a song below the map less than that, tight: what is left is high enough to drive by. under: what the song takes */
+    if (g_set.live_area == 3 && (g_set.live_w || g_set.live_h)) {      /* "Custom": a picture of another size, for a driver display that shows more than the car's own theme does */
+      for (int k = 2; k <= 8 && pw >= 200 && ph >= 200 && !aa_map_coded(pw, ph, 0, 0); k++) {      /* larger than a phone sends, as a display of 2400x700: the same shape, a half, a third... of it */
+        if (!aa_map_coded(g_set.live_w / k, g_set.live_h / k, 0, 0)) continue;
+        pw = g_set.live_w / k; ph = g_set.live_h / k;
+        LOG("[session] the live map in %dx%d is more than a phone sends: 1/%d of it is asked for, the same shape", g_set.live_w, g_set.live_h, k);
+      }
+      if (old_unit() || pw < 200 || ph < 200 || !aa_map_coded(pw, ph, &coded_w, &coded_h))
+        LOG("[session] the live map in %dx%d is not asked for: %s. It stays 640x480", g_set.live_w, g_set.live_h, old_unit() ? "an IHU 3.0 draws it another way" : "from 200x200 on, and a shape that fits 1920x1080 or 1080x1920 when made smaller, is what a phone sends");
+      else {
+        int dw, dh;
+        live_fit(pw, ph, g_set.live_fill, &dw, &dh);
+        c.map_pic_w = pw; c.map_pic_h = ph;
+        if (g_set.live_edge_x < 0) c.map_edge_x = c.map_edge_x * pw / dw;      /* the three choices are in points of the plane; numbers from the file are in points of this picture */
+        if (g_set.live_edge_top < 0) c.map_edge_top = c.map_edge_top * ph / dh;
+        if (g_set.live_edge_y < 0) c.map_edge_y = c.map_edge_y * ph / dh;
+        if (c.map_edge_x > pw * 2 / 5) c.map_edge_x = pw * 2 / 5;
+        if (c.map_edge_top + c.map_edge_y > ph * 4 / 5) c.map_edge_top = c.map_edge_y = 0;
+        card = of_picture(card, ph, dh); tight = of_picture(tight, ph, dh); under = of_picture(under, ph, dh); high = ph;
+        LOG("[session] the live map is asked for in %dx%d, the middle of a picture of %dx%d, and shown as %dx%d on the plane of 640x480 (%s); covered: %d at each side, %d above, %d below", pw, ph, coded_w, coded_h, dw, dh, g_set.live_fill ? "all of it, whatever its shape" : "in its own shape", c.map_edge_x, c.map_edge_top, c.map_edge_y);
+      }
+    }
+    if (g_set.map_song) {
+      int top = t_ours && c.map_edge_top < tight ? tight : c.map_edge_top, below = c.map_edge_y < under ? under : c.map_edge_y;
+      song = top + below <= high * 3 / 4;
+      if (song) { c.map_edge_top = top; c.map_edge_y = below; card = tight; }
+      LOG("[session] music on the live map: %s, %d of %d rows covered above and %d below", song ? "below it" : "no room for the song", c.map_edge_top, high, c.map_edge_y);
+    }
+    if (t_ours) { if (c.map_edge_top < card) c.map_edge_top = card; c.protocol = 43; }      /* the lowest that leaves the card out. From 5.0 on other things change as well */
     else if (c.protocol < 6) c.protocol = 6;           /* 1.1 knows nothing of displays; aasdk, which has their fields, asks for 1.6 */
-    if (g_set.map_song) { c.map_edge_y = AA_MAP_H - SONG_Y + 6; if (t_ours) c.map_edge_top = 120; }      /* less than the card needs: what is left is high enough to drive by */
   }
-  map_low = wide && g_set.map_song;
+  map_low = song;
   aac_asked = c.aac = wireless && g_set.wifi_aac && !aac_refused;
   c.sound_ahead = wireless ? 16 : 0;
   plain_why = 0; got_to = 0; far_at = GetTickCount() - 1000;
@@ -302,15 +349,17 @@ void session_open(int wireless)
   LOG("[session] a new one, %s: %dx%d at %d, of which %dx%d from %d,%d is shown on %dx%d, %d dpi", wireless ? "over Wi-Fi" : "on the cable", w, h, c.fps, uw, uh, cx, cy, g_set.full_w, g_set.full_h, c.dpi);
   LOG("[session] with: driver display %d, its map %d (%s), protocol %d, small layout %d, microphone %d, wireless %d, take over %d, %d pictures ahead, music %s, IHU 3.0 %d, OpenMAX %s", g_set.display, g_set.map,
       !c.map_dpi ? "not offered" : ours_map ? "in the car's own way" : wide ? "live" : "still", c.protocol, g_set.small_layout, g_set.mic, g_set.wireless, g_set.take_over, c.unacked, c.aac ? "as AAC" : "plain", ihu30(), old_unit() ? "no" : "yes");
-  lock_in(&ui_lk); ui.phone[0] = ui.turn[0] = ui.distance[0] = ui.title[0] = ui.artist[0] = 0; ui.projecting = ui.guiding = ui.playing = ui.sign = ui.exit = 0; lock_out(&ui_lk);
+  lock_in(&ui_lk); ui.phone[0] = ui.turn[0] = ui.distance[0] = ui.title[0] = ui.artist[0] = 0; ui.projecting = ui.guiding = ui.playing = ui.sign = ui.exit = ui.exit_angle = 0; lock_out(&ui_lk);
   video_start(w, h, cx, cy, uw, uh);
   lock_in(&lk);
   by_air = wireless;
   used_w = uw; used_h = uh; crop_x = cx; crop_y = cy; part_h = uh * part / 10000 & ~1;
   map_ours = ours_map; map_over = 0; map_quiet = 0; turn_ours = t_ours;
+  __atomic_store_n(&map_pic, c.map_pic_w << 16 | c.map_pic_h, __ATOMIC_RELEASE);
   __atomic_store_n(&map_wide, wide, __ATOMIC_RELEASE);
   started_at = stats_at = GetTickCount();
   memset(&before, 0, sizeof before);
+  fingers_reset(uw);
   memset(finger, 0, sizeof finger);                    /* one that was down when the last session broke off never came up */
   aa_start(core, &c);
   if (car_small_display()) aa_map(core, 0);            /* it may have become known since the offer was made */
@@ -329,6 +378,7 @@ void session_bye(void) { cluster_stop(); lock_in(&lk); aa_bye(core); lock_out(&l
 int session_crossed(void) { aa_counts c; if (!core) return 0; lock_in(&lk); aa_get_counts(core, &c); lock_out(&lk); return c.foreign != 0; }
 int session_stage(void) { return core ? aa_stage_of(core) : AA_IDLE; }
 void session_video_done(int frames) { lock_in(&lk); aa_video_done(core, frames); lock_out(&lk); }
+int session_map_size(int *w, int *h) { int v = __atomic_load_n(&map_pic, __ATOMIC_ACQUIRE); *w = v >> 16; *h = v & 0xFFFF; return v != 0; }
 int session_map_wide(void) { return __atomic_load_n(&map_wide, __ATOMIC_ACQUIRE); }
 void session_map_done(int frames) { lock_in(&lk); aa_map_done(core, frames); lock_out(&lk); }
 void session_map(int on)
@@ -344,7 +394,7 @@ void session_map_over(void) { lock_in(&lk); map_over = 1; aa_map(core, 0); lock_
 void session_audio_focus(int state, int by_itself) { if (state == AA_FOCUS_GAIN) dim_again(); lock_in(&lk); aa_audio_focus(core, state, by_itself); lock_out(&lk); }
 void session_mic(const short *pcm, int samples) { lock_in(&lk); aa_mic(core, pcm, samples); lock_out(&lk); }
 void session_driving(int r) { lock_in(&lk); restricted = r; if (core) aa_driving(core, r ? AA_DRIVE_RESTRICTED : AA_DRIVE_FREE); lock_out(&lk); }
-void session_night(int n) { lock_in(&lk); at_night = n; if (core) aa_night(core, n); lock_out(&lk); }
+void session_night(int n) { lock_in(&lk); at_night = n; if (core) aa_night(core, n); lock_out(&lk); if (g_set.map == MAP_LIVE) plane_fade(); }      /* the live map dips through black on the change, so dusk does not flash the driver */
 void session_key(int code) { lock_in(&lk); aa_key(core, code, 1); aa_key(core, code, 0); lock_out(&lk); }
 int session_voice(void) { if (!core) return 0; lock_in(&lk); int r = aa_voice(core); lock_out(&lk); return r; }
 void session_screen(int ours)
@@ -437,30 +487,52 @@ void session_tick(void)
   if (plain_why) plain_sound();
 }
 
-/* ---- fingers ---- */
+/* ---- fingers ----
+ * The page says what the screen reports; core/fingers.c puts that right (a twist that is mirrored, a finger found again under a new number) and
+ * the phone is told what comes out of it. Two fingers at most. */
+static void tell_phone(void *unused, int action, int which, const finger_told *all, int n)
+{
+  aa_point p[FINGERS_MOST];
+  (void)unused;
+  for (int i = 0; i < n; i++) { p[i].id = all[i].id; p[i].x = all[i].x; p[i].y = all[i].y; }
+  aa_touch(core, action, which, p, n);
+}
+static void gesture_log(void)                          /* after two fingers: what had to be put right, for whoever reads the log of a drive */
+{
+  static fingers_count at_start;
+  static u32 began, lines;
+  static int two;
+  const fingers_count *c = fingers_counted();
+  int down = fingers_down();
+  if (down >= 2 && !two) { two = 1; began = GetTickCount(); at_start = *c; }
+  if (down || !two) return;
+  two = 0;
+  if (lines++ < 300) LOG("[touch] two fingers for %u ms: %u reports, %u moves told; put right: numbers crossed %u, an axis exchanged %u, a finger found again %u, jumps held back %u; more fingers left out %u",
+                         GetTickCount() - began, c->samples - at_start.samples, c->moves - at_start.moves, c->crossed - at_start.crossed, c->mirrored - at_start.mirrored,
+                         c->found_again - at_start.found_again, c->jumps - at_start.jumps, c->left_out - at_start.left_out);
+}
 void session_touch(int kind, int id, int x, int y)
 {
-  aa_point p[FINGERS];
-  int n = 0, at = -1, index = 0, others = 0;
+  finger_seen now[FINGERS];
+  int n = 0, at = -1;
   if (session_stage() != AA_RUNNING) return;
   lock_in(&lk);
   for (int i = 0; i < FINGERS; i++) if (finger[i].used && finger[i].id == id) at = i;
   if (kind == 0 && at < 0) for (int i = 0; i < FINGERS && at < 0; i++) if (!finger[i].used) { at = i; finger[i].used = 1; finger[i].id = id; }
   if (kind != 3 && at < 0) { lock_out(&lk); return; }
-  if (kind != 3) {
-    x = x * used_w / 10000; y = y * part_h / 10000;
-    finger[at].moved = kind == 2 && (finger[at].moved || x != finger[at].x || y != finger[at].y);
-    finger[at].x = x; finger[at].y = y;
-  }
-  if (kind == 2) { lock_out(&lk); return; }            /* told with 3, all of them at once */
-  for (int i = 0; i < FINGERS; i++) if (finger[i].used) {
-    if (i == at) index = n; else others++;
-    p[n].id = i; p[n].x = finger[i].x; p[n].y = finger[i].y; n++;
-  }
-  /* Of a move the phone takes over the place of the one finger that is named, whatever is said of the others: so one is told for each that has moved, or two fingers
-   * could not turn the map */
-  if (kind == 3) { for (int i = 0, k = 0; i < FINGERS; i++) if (finger[i].used) { if (finger[i].moved) aa_touch(core, AA_MOVE, k, p, n); finger[i].moved = 0; k++; } }
-  else if (n) aa_touch(core, kind == 0 ? (others ? AA_DOWN_MORE : AA_DOWN) : others ? AA_UP_ONE : AA_UP, index, p, n);
+  if (kind == 0 || kind == 2) { finger[at].x = x * used_w / 10000; finger[at].y = y * part_h / 10000; }
   if (kind == 1) finger[at].used = 0;
+  if (kind == 2) { lock_out(&lk); return; }            /* told with 3, all of them at once */
+  for (int i = 0; i < FINGERS; i++) if (finger[i].used) { now[n].id = (unsigned)finger[i].id; now[n].x = finger[i].x; now[n].y = finger[i].y; n++; }
+  fingers_sample(now, n, GetTickCount(), tell_phone, 0);
+  gesture_log();
+  lock_out(&lk);
+}
+void session_touch_tick(void)                          /* fifty times a second: a finger that went is told after a moment, see fingers.h */
+{
+  if (!core || !fingers_down()) return;
+  lock_in(&lk);
+  if (session_stage() == AA_RUNNING) fingers_tick(GetTickCount(), tell_phone, 0); else fingers_let_go(0, 0);
+  gesture_log();
   lock_out(&lk);
 }

@@ -28,7 +28,8 @@ enum aa_event {
   AA_EV_LANES,                                         /* text: the lanes before the next turn, from the left, a space between them. Of a lane each arrow, 1 to 9 (LaneShape:
                                                           straight, then left and right of slight, normal, sharp, U-turn; 0 unknown), and 'A' + this if it is one to take: "4 B1 B".
                                                           "": none. Only when it changes; an AA_EV_TURN with b 0 ends them too. */
-  AA_EV_EXIT                                           /* a: the next turn is a roundabout that is left at this exit, 0: it is not, or the phone does not say. Before its AA_EV_TURN,
+  AA_EV_EXIT                                           /* a: the next turn is a roundabout that is left at this exit, 0: it is not, or the phone does not say. b: the angle the phone gave
+                                                          with it, 1 to 360, 0: none, as with most. Before its AA_EV_TURN,
                                                           and only when it changes; an AA_EV_TURN with b 0 ends it too */
 };
 enum aa_sign { AA_SIGN_NONE, AA_SIGN_STRAIGHT, AA_SIGN_LEFT, AA_SIGN_RIGHT, AA_SIGN_SLIGHT_LEFT, AA_SIGN_SLIGHT_RIGHT, AA_SIGN_SHARP_LEFT, AA_SIGN_SHARP_RIGHT,
@@ -45,6 +46,7 @@ typedef struct {
   u32 (*ms)(void *ctx);
   void (*cover)(void *ctx, const u8 *p, u32 n);        /* the song's picture as a file, PNG or JPEG; n 0: it has none. After AA_EV_SONG. */
   void (*map)(void *ctx, const u8 *p, u32 n, int config);               /* as video, of the small map; aa_map_done follows */
+  void (*turn_picture)(void *ctx, const u8 *p, u32 n);  /* with turn_pictures: the navigation app's own picture of the next turn, a PNG as a rule; n 0: this turn came without one. Before AA_EV_TURN */
   void (*aac)(void *ctx, const u8 *p, u32 n);          /* the music, in place of `audio`, when the phone has chosen to send it as AAC: a piece of a stream of ADTS frames */
 } aa_host;
 
@@ -60,6 +62,8 @@ typedef struct {
   int hide_clock;
   int map_dpi;                                         /* 0: no second picture for a driver display is offered. Else AA_MAP_W x AA_MAP_H, of which the middle is used */
   int map_w;                                           /* how much of its width: AA_MAP_H for a square, AA_MAP_LIVE_W for the whole plane of a 12.3-inch display */
+  int map_pic_w, map_pic_h;                            /* 0: as map_w says. Else a picture of this size is asked for, in the middle of the smallest size Android Auto has that
+                                                          holds it, see aa_map_coded. Odd numbers too: the phone then leaves one point more empty at the right or below */
   int map_beside;                                       /* 1: it runs beside the big picture, from the start and during a call too, told to the phone as it was seen to work on an IHU 3.0 */
   int map_ahead;                                        /* so many of its pictures may be on their way unanswered; 0: one */
   int map_theme;                                       /* 0: by day and night as the big picture, 1: light, 2: dark, whatever the hour: the driver display is dark all day */
@@ -67,6 +71,10 @@ typedef struct {
   int silence;                                         /* ms without a word from the phone, nor an answer to a ping, until it is given up */
   int aac;                                             /* 1: the music is asked for as AAC with ADTS headers, a third of the size; 0: as plain samples */
   int sound_ahead;                                     /* pieces of sound the phone may send ahead; 0: 4 */
+  int turn_pictures;                                   /* 1: the phone is asked for the navigation app's own picture of each turn, beside its number. Waze gives a roundabout a
+                                                          number that is not its exit (seen in a car: 5 at the second of three), and draws its own picture right */
+  int touch_micros;                                    /* 1: touches are timed in microseconds, as up to 3.3.0. 0: in nanoseconds, which is what the car's own Android Auto
+                                                          was found to send (by others, in its program). Phones took both so far */
   char bluetooth[20];                                  /* the car's address, "" to leave calls to the car's own Bluetooth */
   int protocol;                                        /* 1 to 7: version 1.x is asked for; from 10 on both numbers, 43 is 4.3. From there on the phone leaves its card with the next turn out of the map */
   char name[40], version[24];
@@ -96,6 +104,7 @@ void aa_bye(aa *s);                                    /* says goodbye; the phon
 void aa_drop(aa *s, const char *why);                  /* the cable is gone */
 int aa_stage_of(const aa *s);
 
+int aa_map_coded(int w, int h, int *coded_w, int *coded_h);      /* the smallest size Android Auto has that holds w x h: its number, 0 if none does */
 void aa_touch(aa *s, int action, int index, const aa_point *p, int n);
 void aa_key(aa *s, int code, int down);
 int aa_voice(aa *s);                                   /* starts the assistant, as the voice button held in a car: 1 asked, -1 it listens already, 0 no phone */

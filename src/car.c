@@ -15,7 +15,9 @@ void *qvi(const char *name)
 }
 
 /* ---- driving: AbstractQVICIFHUInfoCallBack. Its third entry tells the speed level and whether the driver's use of the screen is
- * restricted. Nothing gives the present value, so it counts as restricted until told otherwise. ---- */
+ * restricted. Nothing gives the present value, and the car speaks only when it changes: started in a car that stands, the app heard nothing
+ * until the car had driven and stopped again, and the phone kept its keyboard and lists locked all that while. So it counts as standing
+ * until the car says otherwise, which it does within moments of moving off. ---- */
 static void hu_other(void *self, int a, int b) { (void)self; static int told; if (told++ < 30) LOGD("[car] another message: %x %x", a, b); }
 static void hu_gone(void *self) { (void)self; }
 static void hu_speed(void *self, int level, int r)
@@ -187,7 +189,7 @@ static DWORD car_thread(void *unused)
   void *(*info)(void) = qvi("?GetInstance@QVICIFHUInfo@@SAPAV1@XZ");
   unsigned char (*listen)(void *, const void *) = qvi("?AddEventCallback@QVICIFHUInfo@@QAA_NPBVAbstractQVICIFHUInfoCallBack@@@Z");
   void *hu = info ? info() : 0;
-  LOG("[car] the car's speed messages are heard: %d. Until one comes, the phone is told that the car drives", hu && listen ? listen(hu, hu_listener) & 0xFF : 0);
+  LOG("[car] the car's speed messages are heard: %d. Until one comes, the phone is told that the car stands", hu && listen ? listen(hu, hu_listener) & 0xFF : 0);
   const int display = !old_unit();
   for (u32 i = 0; ; i++) {
     int car = dark(), n = g_set.night ? g_set.night == 2 : car;      /* asked with a theme set by hand too: the log then tells what the car says */

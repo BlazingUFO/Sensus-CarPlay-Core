@@ -28,7 +28,7 @@ import second  # noqa: E402
 STORY = sys.argv[1] if len(sys.argv) > 1 else "1"
 VERBOSE = "-v" in sys.argv
 PKG = os.path.join(HERE, "build", "pkg")
-TEST = os.path.join(HERE, "build", "ihu", "test.exe") if STORY in ("106", "107", "113", "119", "135") else None      # python build.py test: with stand-ins for the map's decoder and surface
+TEST = os.path.join(HERE, "build", "ihu", "test.exe") if STORY in ("106", "107", "113", "119", "135", "139", "140", "141") else None      # python build.py test: with stand-ins for the map's decoder and surface
 CPU = os.environ.get("CPU", "A9")                        # A9: the processor of an IHU 3.0; A15: of a 3.2
 OUT = os.path.join(HERE, "build", "emulate", CPU + "-" + STORY)
 CERTS = os.path.join(HERE, "build", "host", "certs")
@@ -295,6 +295,7 @@ VIDEO, unit30 = 0x40000000, None                       # an IHU 3.0: its video m
 def make_30(plane=False, **k):
     """plane: as the unit comes, with its own filters and video plane (graph30.c); otherwise the setting that asks for vdp.c"""
     global unit30
+    if STORY not in ("139", "140", "141", "142"): Plane.fails = "DTD1:"      # a unit without that driver: the map goes into the car's own two buffers
     missing.add("libomxr_core.dll"); uc.mem_map(VIDEO, second.SIZE)
     if not plane: os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "settings.txt"), "a", newline="").write("decoder_30 = 1\r\n")
     unit30 = second.Second(uc.mem_read, uc.mem_write, VIDEO, lambda name: events.__setitem__(Usb.events[name], True), picture, **k)
@@ -317,6 +318,9 @@ class Plane:
     regs[0x27D] = 0x20
     pieces, free, objects = {}, [0x50000000 + 0x130000 * i for i in range(2, 8)], {}
     fails, version, frames, calls, looks = "", "11.103", [], [], []
+    old, at = False, 0x1B6                              # old: an IHU 3.0, whose object looks different; at: the first of the two registers
+    lost = False                                          # its registers hold something else
+    wrote = 0                                             # bytes copied into the display's memory
 
     mapped, goes = False, False
 
@@ -327,10 +331,16 @@ class Plane:
     def shown(): return Plane.regs[0x1B6 + Plane.front]
     def whose(): a = Plane.shown(); return "hidden" if Plane.regs[0x27D] & 0xF0 != 0x20 else "car" if a in Plane.cars else "ours" if a in Plane.pieces.values() else "freed"
     def picture(): return bytes(uc.mem_read(Plane.shown() - Plane.APART, Plane.BYTES))
+    def read(number):
+        if number - Plane.at in (0, 1): return 0x12345670 if Plane.lost else Plane.regs[0x1B6 + number - Plane.at]
+        assert Plane.old or number == 0x27D, "register %x" % number
+        assert number < 0x280, "register %x" % number
+        return Plane.regs[number] if number == 0x27D and not Plane.old else 0x7777
     def nav(): Plane.front ^= 1; Plane.looks.append(Plane.whose())      # the navigation has drawn, into its own memory, and flips
 
     def write(number, value):
-        assert number in (0x1B6, 0x1B7), "register %x" % number
+        assert number - Plane.at in (0, 1), "register %x" % number
+        number = 0x1B6 + number - Plane.at
         assert value in Plane.cars or value in Plane.pieces.values(), "the display is to read %x" % value
         Plane.regs[number] = value
 
@@ -353,7 +363,7 @@ def on_call(_uc, at, _size, _):
     if n == "GetTickCount": r = int(now)
     elif n == "LocalAlloc": r = alloc(arg(1))
     elif n == "LocalFree": spare.setdefault(sizes.pop(arg(0)), []).append(arg(0))
-    elif n == "memcpy": uc.mem_write(arg(0), bytes(uc.mem_read(arg(1), arg(2)))); return
+    elif n == "memcpy": Plane.wrote += arg(2) if 0x30000000 <= arg(0) < 0x30A00000 else 0; uc.mem_write(arg(0), bytes(uc.mem_read(arg(1), arg(2)))); return
     elif n == "Sleep": return pause("Sleep", now + max(1, arg(0)))
     elif n == "CreateEventW":
         r = handle(None); events[r] = bool(arg(2)); last_error = 0
@@ -482,7 +492,7 @@ def on_call(_uc, at, _size, _):
     elif n == "DeviceIoControl" and files[arg(0)] == "dtd":
         code, a = arg(1), arg(2)
         if code == 0x12090003: r = int(wstr(a) == Plane.version and arg(3) == 14)
-        elif code == 0x8000000C: assert arg(3) == arg(5) == 4; r = int("read" not in Plane.fails); w32(arg(4), Plane.regs[u32(a)]); w32(arg(6), 4)
+        elif code == 0x8000000C: assert arg(3) == arg(5) == 4; r = int("read" not in Plane.fails); w32(arg(4), Plane.read(u32(a))); w32(arg(6), 4)
         else:
             assert code == 0x80000008 and arg(3) == 4 + 12 * u32(a) and arg(5) == 16, hex(code)
             old, r = Plane.shown(), int("write" not in Plane.fails)
@@ -614,8 +624,8 @@ def on_call(_uc, at, _size, _):
         elif n == "NGFX_GetSurfaceInfo": assert (arg(0), arg(1)) == (0, 1); w32(arg(2), 640, 480, 0, *[a - Plane.APART for a in Plane.cars], 0)
         elif n.startswith("??0NPrimary"): Plane.objects[arg(0)] = 1; r = arg(0)
         elif n.startswith("??1NPrimary"): Plane.objects.pop(arg(0))
-        elif n.startswith("?Open@NPrimary"): assert arg(0) in Plane.objects and (arg(1), arg(2)) == (1, 0); w32(arg(0) + 8, Plane.number); w32(arg(0) + 0x20, *Plane.cars); r = 1
-        elif n.startswith("?Show@"): assert arg(0) in Plane.objects and arg(1) == 0xFFFFFFFF; Plane.regs[0x27D] |= 0x20
+        elif n.startswith("?Open@NPrimary"): assert arg(0) in Plane.objects and (arg(1), arg(2)) == (1, int(Plane.old)); w32(arg(0) + 8, 0x99 if Plane.old else Plane.number); w32(arg(0) + 0x20, *([0, 0] if Plane.old else Plane.cars)); r = 1
+        elif n.startswith("?Show@"): assert arg(0) in Plane.objects and arg(1) == (0 if Plane.old else 0xFFFFFFFF); Plane.regs[0x27D] |= 0x20
         elif n.startswith("?GetWidth"): r = Plane.size[0]
         elif n.startswith("?GetHeight"): r = Plane.size[1]
         elif n.startswith("?GetCurrentDisplaying"): r = Plane.cars[Plane.front]; Plane.front ^= Plane.goes      # the navigation flips at the worst moment
@@ -624,6 +634,7 @@ def on_call(_uc, at, _size, _):
         elif n.startswith("?Close@NUGM"): r = 1
         elif n.startswith("??0NUGM"): r = arg(0)
         else: assert n.startswith("??1NUGM"), n
+    elif n == "VirtualQuery" and STUBS <= arg(0) < STUBS + 0x100000: a = arg(0) & ~0xFFF; w32(arg(1), a, STUBS, 0x20, 0x1000, 0x1000 if a < STUBS + 0x20000 else 0x10000, 0x20, 0x20000); r = 28      # a library, 0x20000 bytes long
     elif n == "VirtualQuery":
         a = arg(0) & ~0xFFF
         hit = next(((lo, hi) for lo, hi, _ in uc.mem_regions() if lo <= a <= hi), None)
@@ -1034,10 +1045,24 @@ def story_1():
     advance(450)
     s = struct.unpack("<%dh" % ((len(Car.played[5]) - n0) // 2), Car.played[5][n0:]); low = min(abs(v) for v in s if v)
     check("the music is softer while directions are spoken (%d of 8000)" % low, low < 4000)
+    # the car's own source for directions, chosen where the car's library for it is not as it was read: speech is mixed as before
+    emit("command(int,int)", 22, 1); advance(800); n0 = len(Car.played[5])
+    for k in range(10): p.data(5, (20 + k) * 20000, struct.pack("<320h", *[3000] * 320))
+    advance(600); s = struct.unpack("<%dh" % ((len(Car.played[5]) - n0) // 2), Car.played[5][n0:])
+    check("voice on its own volume, where the car has no way for it: said so, kept, and the directions are in the mix as ever", "[guide] the car's own source for directions is not used" in the_log()
+          and "guidance_source = 1" in open(os.path.join(DATA, "settings.txt")).read() and props["voiceSource"] == 1 and max(s, default=0) > 1500, (max(s, default=0), the_log()[-600:]))
+    emit("command(int,int)", 22, 0); advance(1700)
+    def said(at):                                         # the loudest of what is played while a direction of 3000 is spoken over the music
+        n0 = len(Car.played[5])
+        for k in range(10): p.data(5, (at + k) * 20000, struct.pack("<320h", *[3000] * 320))
+        advance(600); return max(struct.unpack("<%dh" % ((len(Car.played[5]) - n0) // 2), Car.played[5][n0:]), default=0)
+    check("the voice volume as it comes: 175%", props["voiceVolume"] == 175, props["voiceVolume"]); emit("command(int,int)", 23, 100); advance(1700)
+    plain = said(40); emit("command(int,int)", 23, 200); advance(1700); loud = said(140); emit("command(int,int)", 23, 100); advance(1700)
+    check("the voice volume at 200%%: a direction is twice as loud in the mix (%d, then %d)" % (plain, loud), 2000 < loud - plain < 4000 and "voice_volume = 100" in open(os.path.join(DATA, "settings.txt")).read(), (plain, loud))
     # fingers
-    emit("finger(int,int,int,int)", 0, 1, 5000, 5000); emit("finger(int,int,int,int)", 0, 2, 0, 10000); emit("finger(int,int,int,int)", 2, 1, 2500, 5000); emit("finger(int,int,int,int)", 3, 0, 0, 0)
-    emit("finger(int,int,int,int)", 1, 1, 2500, 5000); emit("finger(int,int,int,int)", 1, 2, 0, 9000); advance(200)
-    check("two fingers", p.touches == [(0, 0, [(314, 360, 0)]), (5, 1, [(314, 360, 0), (0, 719, 1)]), (2, 0, [(157, 360, 0), (0, 719, 1)]), (6, 0, [(157, 360, 0), (0, 719, 1)]), (1, 0, [(0, 648, 1)])], p.touches)
+    emit("finger(int,int,int,int)", 0, 1, 5000, 5000); emit("finger(int,int,int,int)", 0, 2, 0, 10000); emit("finger(int,int,int,int)", 2, 1, 4000, 5000); emit("finger(int,int,int,int)", 3, 0, 0, 0)
+    emit("finger(int,int,int,int)", 1, 1, 4000, 5000); emit("finger(int,int,int,int)", 1, 2, 0, 9000); advance(200)
+    check("two fingers", p.touches == [(0, 0, [(314, 360, 0)]), (5, 1, [(314, 360, 0), (0, 719, 1)]), (2, 0, [(251, 360, 0), (0, 719, 1)]), (6, 0, [(251, 360, 0), (0, 719, 1)]), (1, 0, [(0, 719, 1)])], p.touches)      # an up is told where the finger was last seen
     check("the car's buttons", window_event(6, 0x01000083) and window_event(7, 0x01000083) and window_event(7, 0x01000086)); advance(100)
     check("reach the phone once each", p.keys == [(87, 1), (87, 0), (85, 1), (85, 0)], p.keys)
     # microphone, driving, night
@@ -1045,8 +1070,8 @@ def story_1():
     check("the microphone is heard: %d bytes" % len(p.mic), len(p.mic) >= 2048 * 15 and ("mic", 20) in Car.log and p.mic[:2048] == struct.pack("<1024h", *[(k * 9) % 2000 - 1000 for k in range(1024)]))
     p.message(7, 0x8005, pb((1, 0))); advance(300); check("and closed", not Car.mic_open)
     drive = lambda: [one(unpb(one(m, 13)), 1) for c, _, k, m in p.got if (c, k) == (3, 0x8003) and one(m, 13) is not None]
-    check("restricted until the car speaks", drive() == [27], drive())
-    tell_car(2, 0, 0, who=Car.hu); advance(100); tell_car(2, 3, 1, who=Car.hu); advance(100); check("standing, then driving", drive() == [27, 0, 27], drive())
+    check("standing until the car speaks: it says nothing as long as it stands", drive() == [0], drive())
+    tell_car(2, 3, 1, who=Car.hu); advance(100); tell_car(2, 1, 0, who=Car.hu); advance(100); check("driving, then standing", drive() == [0, 27, 0], drive())
     dark = lambda: one(unpb(one(p.last(3, 0x8003), 10)), 1)
     Car.night = 1; advance(2500); check("night, by the value the unit has stored", dark() == 1)
     Car.signal = 1; advance(2500); check("the car's signal says day: it counts for more than the stored value", dark() == 0)
@@ -1161,7 +1186,7 @@ def story_4():
     t = struct.pack("<320h", *[5000] * 320)
     for k in range(50): p.data(5, k * 20000, t)
     advance(1500); p.message(5, 0x8002); p.message(0, 18, pb((1, 4))); advance(2500)
-    s = struct.unpack("<%dh" % (len(Car.played.get(23, b"")) // 2), Car.played.get(23, b"")); n = sum(v == 5000 for v in s) / 2 / 48000
+    s = struct.unpack("<%dh" % (len(Car.played.get(23, b"")) // 2), Car.played.get(23, b"")); n = sum(v == 8750 for v in s) / 2 / 48000      # 5000 at the voice volume as it comes, 175%
     check("on the second output, %.2f of 1.00 s" % n, .93 < n < 1.03 and not Car.played.get(5))
     check("which is given back", Car.log[-1] == ("gives", "OutputInfota"), Car.log[-3:])
     t = the_log(); check("mistakes in the settings are named", "nonsense is not known" in t and "microphone = 7 is not possible" in t)
@@ -1528,6 +1553,20 @@ def story_15():
     p.message(9, 0x8005, pb((1, 800))); advance(900); check("how far it is to this one does not wait either", last()[0][0] == "Right, 800 m", last())
     p.message(9, 0x8004, pb((1, "Ring Road"), (2, 1), (3, 11), (5, 2), (6, 90))); p.message(9, 0x8005, pb((1, 60))); advance(1500); check("a roundabout, with its exit", last()[0][:2] == ["Roundabout, exit 2, 60 m", "Ring Road"] and props["distance"] == "60 m, exit 2", (last(), props["distance"]))
     p.message(9, 0x8004, pb((1, "Ring Road"), (2, 1), (3, 11), (5, 3), (6, 180))); advance(1500); check("the next one with the same name and sign: another exit, no old distance", last()[0][0] == "Roundabout, exit 3" and props["distance"] == "Exit 3", (last(), props["distance"]))
+    lit = None
+    def ring(kind, *more):                             # the picture the car is given for this roundabout: how much of the arrow is left and right of the ring, and above it
+        p.message(9, 0x8006, pb((1, pb((1, pb((1, kind), *more)), (2, pb((1, "Ring Road"))))))); advance(2500)
+        nonlocal lit
+        im = Image.open(io.BytesIO(Dim.shown[-1][3])).convert("L"); ground = im.getpixel((2, 198)); lit = lambda box: sum(v > ground + 100 for v in im.crop(box).getdata())
+        return im.size, lit((44, 46, 68, 78)), lit((132, 46, 156, 78)), lit((84, 6, 116, 30)), lit((70, 32, 130, 92))
+    size, left, right, up, mid = ring(32, (2, 5)); check("a roundabout with a number and no angle, as Waze gives it (seen in a car: 5 at the second exit of three): the ring alone, no arrow made up from the number, and no number in the words",
+                                                         size == (200, 200) and not left and not right and not up and mid > 500 and last()[0][0].startswith("Roundabout") and "exit" not in last()[0][0] and "exit" not in props["distance"].lower(), (size, left, right, up, mid, last()[0][0], props["distance"]))
+    check("what the phone said is in the log", "a roundabout: the phone says exit 5, angle 0" in the_log())
+    size, left, right, up, mid = ring(33, (2, 1), (3, 135)); a135 = (left, right, up); size, left, right, up, mid = ring(33, (2, 1), (3, 90))
+    check("with an angle from the phone the arrow follows that: 135 up and to the left, 90 to the left, and the exit is named", a135[0] < 150 and not a135[1] and left > 100 and not right and not up and last()[0][0].startswith("Roundabout, exit 1"), (a135, left, right, up, last()[0][0]))
+    size, left, right, up, mid = ring(35, (2, 2), (3, 180)); check("straight over: the arrow points up, and all of it is inside the picture", up > 100 and not left and not right and not lit((0, 0, 200, 5)), (left, right, up, lit((0, 0, 200, 5))))
+    size, left, right, up, mid = ring(35, (2, 1), (3, 90)); check("driving on the right, the first exit: to the right", right > 100 and not left and not up, (left, right, up))
+    p.message(9, 0x8003, pb((1, 2))); advance(900); p.message(9, 0x8003, pb((1, 1)))
     p.message(9, 0x8005, pb((1, 700))); p.message(9, 0x8004, pb((1, "Side Street"), (2, 1), (3, 0))); advance(1500); check("a turn that the phone does not name: no arrow, the words alone", last()[0][1] == "Side Street" and last()[1] == "" and props["sign"] == 0, (last(), props["sign"]))
     p.message(9, 0x8004, pb((1, "Main Street"), (2, 1), (3, 4))); advance(900)
     # the switch
@@ -1734,6 +1773,45 @@ def live_map(part):
     start(); place(4); advance(2500)
     own = os.path.join(DATA, "plane.own"); mine = lambda: Plane.whose() == "ours"; Plane.goes = True      # the navigation draws all the time
     given_back = lambda: Plane.whose() == "car" and [Plane.regs[0x1B6], Plane.regs[0x1B7]] == Plane.cars and not Plane.pieces and not os.path.exists(own)
+    if part == 11:                                           # a picture of a size of its own, for a driver display theme that shows more of it
+        offer = lambda: dict(unpb(one(p.services[11][1], 4)))
+        def still():                                         # the same picture of the phone each time
+            begin(); draw(700); state["i"] = 0; begin(); p.data(11, 0, frames[0]); state["sent"] += 1; advance(400); return Plane.frames[-1][1]
+        emit("command(int,int)", 12, 3); advance(200); p = connect(); usual = seen(still())
+        check("as it comes: 800x480 with 160 left empty beside it", (offer()[1], offer()[3], offer().get(4, 0)) == (1, 160, 0), offer())
+        emit("command(int,int)", 19, 400); emit("command(int,int)", 20, 400); unplug(); advance(2500); p = connect()
+        check("a size alone changes nothing: Standard is as the car has it", (offer()[1], offer()[3]) == (1, 160) and props["mapWidth"] == 400 and props["mapHeight"] == 400, offer())
+        emit("command(int,int)", 18, 2); unplug(); advance(2500); p = connect()
+        check("nor with Full: all of the 640x480 the unit sends, nothing covered but our card's room", (offer()[1], offer()[3]) == (1, 160) and [dict(unpb(m[1])) for m in unpb(offer()[11]) if m[0] == 3] in ([{1: 140, 2: 0, 3: 0, 4: 0}], [{1: 140}]), offer())
+        emit("command(int,int)", 18, 3); emit("command(int,int)", 21, 0); unplug(); advance(2500); p = connect(); a = seen(still())      # 21: in its own shape, which the page does not offer
+        check("400x400 is asked for as the middle of 800x480", (offer()[1], offer()[3], offer()[4]) == (1, 400, 80) and "asked for in 400x400, the middle of a picture of 800x480, and shown as 480x480" in the_log(), offer())
+        check("black beside it on the display", all(a(x, y) == (0, 0, 0) for x in (0, 40, 79, 560, 600, 639) for y in (0, 240, 479)))
+        spots = [(x, y) for x in range(80, 560, 7) for y in range(0, 480, 7)]; off = [(x, y) for x, y in spots if a(x, y) != usual(200 + (x - 80) * 400 // 480 - 80, 40 + y * 400 // 480)]
+        check("and its middle 400x400 fills the 480x480 between: every point is the one of the picture it stands for", not off and len({a(x, y) for x, y in spots}) > 8, off[:5])
+        emit("command(int,int)", 19, 401); emit("command(int,int)", 20, 399); unplug(); advance(2500); p = connect(); a = seen(still())
+        spots = [(x, y) for x in range(79, 561, 7) for y in range(0, 480, 7)]; off = [(x, y) for x, y in spots if a(x, y) != usual(199 + (x - 79) * 401 // 482 - 80, 40 + y * 399 // 480)]
+        check("odd numbers too, to the point: 401x399 with 399 and 81 left empty", (offer()[1], offer()[3], offer()[4]) == (1, 399, 81) and not off and a(78, 240) == (0, 0, 0) and a(561, 240) == (0, 0, 0), (offer(), off[:5]))
+        emit("command(int,int)", 19, 400); emit("command(int,int)", 20, 400); emit("command(int,int)", 21, 1); unplug(); advance(2500); p = connect(); a = seen(still())
+        spots = [(x, y) for x in range(0, 640, 7) for y in range(0, 480, 7)]; off = [(x, y) for x, y in spots if a(x, y) != usual(200 + x * 400 // 640 - 80, 40 + y * 400 // 480)]
+        check("Fill: the same 400x400 over all of the plane, for a display that stretches it back", not off and "all of it, whatever its shape" in the_log(), off[:5])
+        emit("command(int,int)", 19, 2400); emit("command(int,int)", 20, 700); unplug(); advance(2500); p = connect()
+        check("a display of 2400x700: half of it in the same shape, 1200x350, the middle of 1280x720", (offer()[1], offer()[3], offer()[4]) == (2, 80, 370) and "1/2 of it is asked for" in the_log(), offer())
+        emit("command(int,int)", 19, 900); emit("command(int,int)", 20, 909); unplug(); advance(2500); p = connect()
+        check("900x909 is the middle of 1920x1080", (offer()[1], offer()[3], offer()[4]) == (3, 1020, 171) and "asked for in 900x909" in the_log(), offer())
+        emit("command(int,int)", 19, 1000); emit("command(int,int)", 20, 600); unplug(); advance(2500); p = connect()
+        check("1000x600 the middle of 1280x720", (offer()[1], offer()[3], offer()[4]) == (2, 280, 120), offer())
+        emit("command(int,int)", 19, 150); emit("command(int,int)", 20, 150); unplug(); advance(2500); p = connect()
+        check("too small to be a picture: 640x480 as ever, and the log says why", (offer()[1], offer()[3]) == (1, 160) and "is not asked for" in the_log(), offer())
+        emit("command(int,int)", 19, 0); unplug(); advance(2500); p = connect()
+        check("Custom with no size yet: 640x480", (offer()[1], offer()[3]) == (1, 160), offer())
+        room = lambda: [dict(unpb(m[1])) for m in unpb(offer()[11]) if m[0] == 3]
+        emit("command(int,int)", 18, 0); unplug(); advance(2500); p = connect(); ours = (p.asked, room())
+        emit("command(int,int)", 25, 1); unplug(); advance(2500); p = connect()
+        check("turn by turn, ours as it comes: the phone is asked to leave its card out, and room is kept for ours", ours == (43, [{1: 140, 2: 72, 3: 80, 4: 80}]), ours)
+        check("turn by turn, the app's: the phone draws its own card into the map, with no room kept for ours", p.asked == 6 and room() == [{1: 44, 2: 72, 3: 80, 4: 80}] and props["turnCard"] == 1 and "map_card = 1" in open(os.path.join(DATA, "settings.txt")).read(), (p.asked, room()))
+        begin(); draw(600); route = lambda: (p.message(9, 0x8003, pb((1, 1))), p.message(9, 0x8006, pb((1, pb((1, pb((1, 7))), (2, pb((1, "Ring Road"))))))), p.message(9, 0x8007, pb((1, pb((1, pb((1, 300), (2, "300"), (3, 1))))))))
+        route(); advance(400); draw(400); check("and ours is not drawn over it", "shown by us" not in the_log()[-3000:], the_log()[-800:])
+        return
     if part == 0:
         emit("command(int,int)", 12, 1); p = connect(); begin(); draw(1500)
         check("the small still map touches nothing of it", not Plane.calls and "dtd" not in files.values() and p.acks[11] > 1)
@@ -1783,7 +1861,7 @@ def live_map(part):
             route(False); advance(300); draw(500); check("the route ends: the map alone", colours(Plane.frames[-1][1]) and near(seen(Plane.frames[-1][1])(120, 40), seen(Plane.frames[-1][1])(120, 60)))
             check("the picture on the big screen is asked for as before", dict(unpb(one(p.services[1][1], 4)))[1] == 2)
             song(); draw(500); check("a song is not shown on the map unless it is asked for", colours(Plane.frames[-1][1]))
-            emit("command(int,int)", 17, 1); advance(300); check("music on the map: kept", "map_song = 1" in open(os.path.join(DATA, "settings.txt")).read() and props["mapSong"] == 1)
+            emit("command(int,int)", 26, 1); advance(300); check("music on the map: kept", "map_song = 1" in open(os.path.join(DATA, "settings.txt")).read() and props["mapSong"] == 1)
             unplug(); advance(3000); p = connect(); check("the phone keeps to the part between the turn and the song", room()[0] == {1: 120, 2: 212, 3: 80, 4: 80}, room())
             begin(); draw(800); check("nothing plays: the whole map", colours(Plane.frames[-1][1]))
             b = io.BytesIO(); Image.new("RGB", (256, 256), (10, 200, 30)).save(b, "PNG"); p.message(10, 0x8003, pb((1, "One"), (2, "Band"), (3, "Album"), (4, b.getvalue()))); draw(1200)
@@ -1792,12 +1870,27 @@ def live_map(part):
             check("the map above it goes on, and beside it all is dark", near(a(120, 40), (250, 20, 40)) and near(a(520, 40), (20, 200, 40)) and max(a(20, 300) + a(620, 460)) < 30, (a(120, 40), a(520, 40), a(20, 300)))
             route(True); draw(700); a = seen(Plane.frames[-1][1]); check("with a route, both", sum(min(a(x, y)) > 235 for x in range(190, 530) for y in range(50, 134)) > 60 and a(150, 340) == (10, 200, 30), a(150, 340))
             route(False); p.message(10, 0x8003, pb((1, "Two"), (2, "Band"))); draw(1200); a = seen(Plane.frames[-1][1]); check("the next song has no cover: the old one is gone", not any(a(x, y) == (10, 200, 30) for x in range(100, 540, 3) for y in range(274, 410, 3)))
-            emit("command(int,int)", 17, 0); draw(500); check("switched off: the whole map at once", colours(Plane.frames[-1][1])); check("no title in the log", "Band" not in the_log())
+            emit("command(int,int)", 26, 0); draw(500); check("switched off: the whole map at once", colours(Plane.frames[-1][1])); check("no title in the log", "Band" not in the_log())
+            for area, want in ((1, {1: 140, 2: 36, 3: 40, 4: 40}), (2, {1: 140, 2: 0, 3: 0, 4: 0})):      # a driver display theme with a larger opening; our card keeps its room above
+                emit("command(int,int)", 18, area); unplug(); advance(2500); p = connect()
+                check("the live map area %d is told to the phone at the next connection" % area, room() == [want] and "live_map_area = %d" % area in open(os.path.join(DATA, "settings.txt")).read(), room())
         else:
             p = new_phone(); p.oldest = 1; plug(p); check("a phone that refuses 4.3", until(lambda: p.stage == "refused") and p.asked == 43); advance(1000); unplug(); advance(3000)
             p = new_phone(); p.oldest = 1; plug(p); check("the next try is with 1.6, and it works", session(p) and p.asked == 6, (p.stage, p.asked)); advance(500)
             begin(); draw(500); at, _ = card(); check("the phone draws its card, we do not", mine() and not at, at[:4])
         return
+    if part in (12, 13):                                         # the song below the map, whatever size the map has
+        room = lambda: [dict(unpb(m[1])) for m in unpb(dict(unpb(one(p.services[11][1], 4)))[11]) if m[0] == 3][0]
+        def shown():                                         # how many points of the cover are on the display, and in which rows
+            begin(); draw(700); b = io.BytesIO(); Image.new("RGB", (256, 256), (10, 200, 30)).save(b, "PNG"); p.message(10, 0x8003, pb((1, "One"), (2, "Band"), (4, b.getvalue()))); draw(1200)
+            a = seen(Plane.frames[-1][1]); rows_ = [y for y in range(480) for x in range(100, 200) if a(x, y) == (10, 200, 30)]; return (len(rows_), min(rows_), max(rows_)) if rows_ else (0, 0, 0)
+        def ask(*what):
+            for n, v in what: emit("command(int,int)", n, v)
+            unplug(); advance(2500); return connect()
+        emit("command(int,int)", 12, 3); advance(200)
+        if part == 13:
+            p = ask((25, 1), (18, 0)); r = room(); check("the phone's own card with the turn: it has the whole room above the song", r == {1: 44, 2: 212, 3: 80, 4: 80} and shown()[0] == 10000, r)
+        check("frames ahead is not touched by any of it", props["picturesAhead"] == 4 and "Band" not in the_log(), props["picturesAhead"]); return
     if part == 10:
         dim_head, dim = pieces("map-dim.h264"); one_of = lambda h, f: (begin(h), p.data(11, 0, f), state.update(sent=state["sent"] + 1), advance(600))
         emit("command(int,int)", 12, 3); p = connect(); one_of(dim_head, dim[0]); check("a faint picture, 20 of 1500 points lit: the live map does not open for it", not Plane.frames and not Plane.calls)
@@ -2082,7 +2175,7 @@ def story_113():
     for i in range(10): map_part(p, i); advance(33)
     advance(2500); check("we show it", "shown by us" in the_log() and Map.out, (Map.out, [l for l in the_log().splitlines() if "cluster" in l or "turn" in l][-8:]))
     unplug(); advance(3000); p = new_phone(); plug(p); check("the next session is the same", session(p) and p.asked == 43)
-    emit("command(int,int)", 17, 1); unplug(); advance(3000); p = new_phone(); plug(p); check("with music on the map", session(p)); with_map(p)
+    emit("command(int,int)", 26, 1); unplug(); advance(3000); p = new_phone(); plug(p); check("with music on the map", session(p)); with_map(p)
     b = io.BytesIO(); Image.new("RGB", (256, 256), (10, 200, 30)).save(b, "PNG"); p.message(10, 0x8003, pb((1, "Secret"), (2, "Band"), (4, b.getvalue()))); advance(1000); map_part(p, 1); advance(600)
     check("its cover is made ready for it", "[dim] a cover of" in the_log() and "for the map" in the_log() and "Secret" not in the_log(), [l for l in the_log().splitlines() if "dim" in l][-4:])
     unplug(); advance(3000)
@@ -2212,6 +2305,41 @@ def story_38():
 def story_39():
     """the live map: the app is closed while the map is on the display"""
     live_map(6)
+
+
+def story_144():
+    """a roundabout with the navigation app's own picture: Waze gives a number that is not the exit, and draws its picture right"""
+    last = lambda: Dim.shown[-1][1:3] if Dim.shown else None
+    os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "settings.txt"), "w", newline="").write("turn_pictures = 1\r\ndriver_display = 2\r\n")
+    b = io.BytesIO(); im = Image.new("RGBA", (256, 256), (0, 0, 0, 0)); im.paste((255, 255, 255, 255), (100, 20, 156, 236)); im.save(b, "PNG"); own = b.getvalue()
+    start(); place(4); advance(2500); p = new_phone(); plug(p); check("a phone is connected", session(p), p.stage); advance(1500)
+    asked = dict(p.services[9][1])
+    check("the phone is asked for pictures of the turns, 256 points wide and high", asked[2] == 1 and dict(unpb(asked[3]))[1] == 256 and dict(unpb(asked[3]))[2] == 256 and props["turnPictures"] == 1, asked)
+    p.message(4, 0x8001, pb((1, 1), (2, 0))); p.message(0, 18, pb((1, 1))); p.message(10, 0x8003, pb((1, "One"), (2, "Band"))); p.message(9, 0x8003, pb((1, 1))); advance(1500)
+    step = lambda kind, *more, pic=None: p.message(9, 0x8006, pb((1, pb((1, pb((1, kind), *more)), (2, pb((1, "Ring Road"))), *([(5, pic)] if pic else [])))))
+    step(32, (2, 5), pic=own); advance(2500)
+    check("a roundabout that comes with the app's picture: the driver display is given that file as it is", Dim.shown and Dim.shown[-1][3] == own and last()[0][0].startswith("Roundabout") and "exit" not in last()[0][0], (last(), len(Dim.shown[-1][3]) if Dim.shown else None))
+    check("the picture is in the log, to be looked at", "the navigation app's own picture of the turn: %d bytes" % len(own) in the_log() and "[dim] png 89504e47" in the_log())
+    step(32, (2, 5)); advance(2500); check("the next one comes without: the ring drawn here, not the picture before", Dim.shown[-1][3] != own and Dim.shown[-1][3][:2] == b"BM", Dim.shown[-1][3][:8])
+    step(7, pic=own); advance(2500); check("another turn keeps our arrow, with or without a picture", Dim.shown[-1][3] != own, len(Dim.shown[-1][3]))
+    p.message(9, 0x8004, pb((1, "Ring Road"), (2, 1), (3, 13), (4, own), (5, 2), (6, 180))); advance(2500); check("the older message with a picture in it: taken too", Dim.shown[-1][3] == own, len(Dim.shown[-1][3]))
+
+
+def story_145():
+    """the song below the live map, with every size the map can have"""
+    os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "settings.txt"), "w", newline="").write("map_song = 1\r\nlive_map_edge_top = 300\r\n")
+    live_map(12)
+
+
+def story_146():
+    """the song below a live map in a picture of a size of its own"""
+    os.makedirs(DATA, exist_ok=True); open(os.path.join(DATA, "settings.txt"), "w", newline="").write("map_song = 1\r\n")
+    live_map(13)
+
+
+def story_143():
+    """the live map in a picture of a size of its own"""
+    live_map(11)
 
 
 def story_40():
@@ -2425,6 +2553,59 @@ def story_110():
     check("the test decoder is never tried by itself, and the display was never set", not (s.cpm or s.vdp or s.trace) and not [n for n in called if "SetMonitorMode" in n or "NVideoSurface" in n])
     check("no mark is left behind", not os.path.exists(os.path.join(DATA, "decoder.try")) and not os.path.exists(os.path.join(UNIT, "Temp", "AAProdigy-decoder.open")))
     unplug(); advance(3000)
+
+
+def own_memory(version="11.103", at=0x1B6, lost=False):
+    """an IHU 3.0 with the display's driver as we expect it: the live map in memory of its own"""
+    want_map(); s = make_30(); Plane.old, Plane.version, Plane.at, Plane.goes, Plane.lost = True, version, at, True, lost
+    uc.mem_write(STUBS + 0x10000, "\0WAV1:\0011.x\0".encode("utf-16le") + "\00011.207\0".encode("utf-16le"))
+    start(); place(4); advance(4000); p = new_phone(); plug(p); check("up", session(p)); with_map(p); advance(300); return p
+def pictures(p, n):
+    for i in range(n): map_part(p, i); advance(20); Plane.nav(); advance(20)
+
+
+def story_139():
+    """an IHU 3.0 whose navigation draws all the time: the live map has memory of its own there too, wherever the registers are, and all is given back"""
+    p = own_memory("11.207", 0x1A2); Plane.map(); pictures(p, 5); Plane.looks.clear(); a = p.acks[11]; pictures(p, 60)
+    check("no flicker: the navigation flips %d times, and never is its map on the display" % len(Plane.looks), len(Plane.looks) == 60 and set(Plane.looks) == {"ours"}, (set(Plane.looks), the_log()[-1500:]))
+    check("each picture is shown and answered for", len(Plane.frames) >= 60 and p.acks[11] == a + 60 and not Map.out, (len(Plane.frames), p.acks[11] - a))
+    check("the car's own two are not written", all(bytes(uc.mem_read(c - Plane.APART, Plane.BYTES)) == b"\x11" * Plane.BYTES for c in Plane.cars))
+    t = the_log(); check("the log says how the driver and the registers were found", "11.207: that is it" in t and "1 pairs of registers, the first is 1a2" in t, t[-1500:])
+    bright = lambda f: {i // 4 for i in range(1, len(f), 4) if f[i] > 200} - {0}; seen = [bright(f[1]) for f in Plane.frames[-40:]]
+    check("each picture has its own point and none of an older one", {len(s) for s in seen} == {1} and len({min(s) for s in seen}) >= 38, [sorted(s)[:4] for s in seen][:5]); n, w = len(Plane.frames), Plane.wrote; still = [Plane.frames[-1][1]]
+    for i in range(20): map_part(p, 59); advance(40)
+    n, w, same = len(Plane.frames) - n, Plane.wrote - w, Plane.frames[-1][1] == Plane.frames[-2][1] == Plane.frames[-3][1]
+    check("a map that stands still: hardly anything is written, %d kB a picture instead of 1200" % (w // n >> 10), same and w / n < 200 * 1024, (n, w, same))
+    back = lambda: Plane.whose() == "car" and [Plane.regs[0x1B6], Plane.regs[0x1B7]] == Plane.cars and not Plane.pieces and not os.path.exists(os.path.join(DATA, "plane.own"))
+    unplug(); advance(1500); check("the cable is pulled out: the car's addresses in their own order, our memory gone", back(), (Plane.regs, Plane.cars, Plane.pieces))
+    p = new_phone(); plug(p); check("the next session", session(p)); with_map(p); advance(300); pictures(p, 5); check("it is there again", Plane.whose() == "ours")
+    emit("command(int,int)", 12, 0); advance(400); check("switched off in the settings: given back", back())
+    emit("command(int,int)", 12, 3); unplug(); advance(3000); p = new_phone(); plug(p); check("one more", session(p)); with_map(p); advance(300); pictures(p, 40); check("there", Plane.whose() == "ours")
+    check("closed with it on the display", close()); check("the car's map is back before the program ends", back(), (Plane.regs, Plane.pieces)); check("no mark is left", not os.path.exists(os.path.join(DATA, "plane.try")) and not Map.out)
+
+
+def story_140():
+    """an IHU 3.0 whose registers do not hold the car's addresses: nothing is written there. The map comes in the car's own two buffers, as before"""
+    p = own_memory(lost=True); pictures(p, 40); t = the_log()
+    check("no register is written, no memory is kept", not Plane.frames and Plane.whose() == "car" and not Plane.pieces and "not found among the display's registers" in t, t[-1500:])
+    check("the map is there all the same", Map.out and len(Map.drawn) >= 39 and "shares the car's own two buffers" in t, len(Map.drawn))
+    check("the unit's library is kept for reading", os.path.getsize(os.path.join(DATA, "graphicslib.mem")) == 0x20000)
+    unplug(); advance(1500); check("given back", not Map.out and not Map.dec)
+
+
+def story_141():
+    """an IHU 3.0: a crash with the live map in memory of its own"""
+    p = own_memory("11.207", 0x1A2); pictures(p, 5); check("there", Plane.whose() == "ours")
+    rec, ctx, info = alloc(80), alloc(80), alloc(8); w32(rec, 0xC0000005, 0, 0, 0x12345, 0); w32(ctx, *range(1, 14), 7, SCRATCH, 0x777, 0x888, 0x1F); w32(info, rec, ctx)
+    call(Car.crash, info); check("the program crashes: the car's addresses are put back by the handler", Plane.whose() == "car" and [Plane.regs[0x1B6], Plane.regs[0x1B7]] == Plane.cars, Plane.regs)
+
+
+def story_142():
+    """an IHU 3.0 whose last run was killed with the live map up: the car's addresses are put back at the start, in their own order"""
+    os.makedirs(DATA, exist_ok=True); own = os.path.join(DATA, "plane.own"); a, b = Plane.free.pop(0), Plane.free.pop(0); Plane.pieces.update({1: a, 2: b}); make_30(); Plane.map()
+    Plane.old, Plane.at, Plane.goes, Plane.front = True, 0x1B6, True, 1; Plane.regs.update({0x1B6: b, 0x1B7: b}); open(own, "wb").write(struct.pack("<4I", a, b, *Plane.cars))
+    start(); place(4); advance(3000)
+    check("they are back, and the note is gone", [Plane.regs[0x1B6], Plane.regs[0x1B7]] == Plane.cars and not os.path.exists(own) and "put back: done" in the_log(), (Plane.regs, Plane.cars, the_log()[-900:]))
 
 
 try:
