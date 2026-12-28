@@ -256,6 +256,7 @@ private:
     if (!video_came) onPicture();                      /* only where its signal could not be connected */
     if (under != carplay_plane) { under = carplay_plane; set("under", under); }
     if (beats++ % 20) return;
+    if (carplay_link == LINK_OTHER) set("sum", (int)carplay_sum);
     set("car", carplay_link); set("size", carplay_size); set("live", carplay_live);
     set("dim", dim_state); set("dimRate", dim_rate); set("dimChip", dim_chip); set("route", carplay_route); set("lent", carplay_lent);
   }

@@ -1542,6 +1542,7 @@ def rival():
 
 def other():
     start(); place(4); advance(300); Car.connect(); press(1, 1); press(2, 1); advance(3000)
+    check("the page is told its number, to be reported", props.get("sum") and "is another one: %x." % (props["sum"] & 0xFFFFFFFF) in the_log(), props)
     check("another DiPO.exe is not touched", now_is("car", "size", "live") == (-2, 0, 0) and not Car.written and not Car.says, (props, Car.written))
 
 

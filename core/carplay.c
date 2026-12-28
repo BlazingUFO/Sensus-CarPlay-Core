@@ -14,6 +14,7 @@
 #include "car.h"
 #include "h264.h"
 
+volatile unsigned carplay_sum;
 volatile int carplay_plane, carplay_lent, carplay_route, carplay_link, carplay_size, carplay_live, carplay_x, carplay_y, carplay_w, carplay_h;
 static volatile int wanted, full, new_size, presses, may_under;      /* from the page */
 volatile int ending;
@@ -135,6 +136,7 @@ static int known(void)
       }
     }
     if (again) break;
+    carplay_sum = sum;
     while (b < end && b->sum != sum) b++;
     if (b == end) { LOGE("[car] this DiPO.exe is another one: %x. Nothing is changed", sum); return LINK_OTHER; }
   }

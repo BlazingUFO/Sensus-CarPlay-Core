@@ -105,7 +105,7 @@ has the other tests, and how to run them on your own app.
 ## Help wanted
 
 * **Logs from an IHU 3.0**, above all with the reversing camera. Try that while parked.
-* **Other head units.** Send the checksum that the log gives for your `DiPO.exe`, and your IHU version. Please do not upload the car's files.
+* **Other head units**, an IHU 3.1 for one. Send the checksum of your `DiPO.exe`, which the example shows on its page and writes in the log, and your IHU version. Please do not upload the car's files.
   [What has to be found](docs/how-it-works.md#another-dipoexe).
 * **More pictures a second.** The iPhone sent only about 31 to 35 a second in our car, though it is asked for 60.
 * **Touches in the tile**, and **the full size after an update**: see the [open questions](docs/how-it-works.md#open-questions).

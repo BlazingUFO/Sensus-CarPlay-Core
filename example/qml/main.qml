@@ -14,6 +14,7 @@ Item {
     property int freeY: 0                         // on the home screen the unit takes the touches above this
     property int layoutState: 0                   // 2: closed on the home screen, 3: open there, 4: full view
     property int car: 0                           // carplay_link in core/carplay_core.h
+    property int sum: 0                           // carplay_sum, with car -2: the number of a CarPlay program that is not known
     property int size: 0                          // carplay_size
     property int live: 0                          // carplay_live
     property int pictureHeight: 0                 // of the iPhone's picture while it is on the screen
@@ -39,7 +40,7 @@ Item {
             anchors.centerIn: parent; anchors.verticalCenterOffset: (plane.freeY - plane.safeY) / 2
             width: parent.width - 72; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap
             color: "#ffffff"; font.pixelSize: 32
-            text: plane.car === -3 ? "Another CarPlay app is running. Only one can." : plane.car === -2 ? "This car has another CarPlay program. Nothing was changed."
+            text: plane.car === -3 ? "Another CarPlay app is running. Only one can." : plane.car === -2 ? "This car has another CarPlay program: " + (plane.sum >>> 0).toString(16).toUpperCase() + ". Nothing was changed."
                 : plane.car === -1 ? "The car's CarPlay program is out of reach." : plane.car === 0 ? "Looking for the car's CarPlay program." : plane.car === 1 ? "Connect the iPhone."
                 : plane.live < 0 ? "CarPlay did not come (" + plane.live + "). " + (plane.full ? "Tap to try again." : "Tap for full view.") : plane.live === 1 ? "Opening CarPlay." : plane.full ? "Tap to open CarPlay." : "Tap for full view."
         }
