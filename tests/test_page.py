@@ -124,6 +124,10 @@ tell(live=0, pictureHeight=0); look("given back"); check("the iPhone gave the sc
 for live in (-1, -2, -3, -4): tell(live=live); look("ended %d" % live); check("it ended", "(%d)" % live in says(), says())
 tell(size=0); tap("touch"); did("a tap sets the size too, if it is not", (1, 1), (2, 1))
 for car, why in ((-1, "out of reach"), (-2, "another CarPlay program"), (-3, "Only one can")): tell(car=car); look("car %d" % car); check(why, why in says(), says())
+clear = lambda: part("box").property("color").alpha() == 0
+tell(car=2, size=2, live=2, pictureHeight=856); did("an iPhone comes in full view: once more", (2, 1)); check("the core draws over the page, which is not see-through", not clear())
+tell(under=1); look("full, an IHU 3.0"); check("on an IHU 3.0 the picture is under the page, which lets it through", clear() and not says(), says())
+place(3); look("tile, an IHU 3.0"); check("in the tile there is none: nothing shows through, and the page leads to full view", not clear() and "full view" in says(), says()); tell(under=0)
 place(2); did("closed: no more CarPlay", (2, 0))
 warnings = [w for w in warnings if "Injection of parameters" not in w]      # Qt 6 wants another way to write it, which Qt 5.1 does not know
 check("no warnings from the page", not warnings, warnings)

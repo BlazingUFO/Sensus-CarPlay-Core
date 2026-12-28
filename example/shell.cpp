@@ -178,6 +178,7 @@ public:
   void start()
   {
     loaded = true;
+    if (root() && root()->setProperty("under", QVariant(0))) carplay_under();      /* only a page that declares it is made for a picture that lies under it */
     beat = startTimer(10, Qt::CoarseTimer);
     if (!sysui) {                                      /* no way to ask the unit: just show it */
       last.x = 10; last.y = 56; last.width = 748; last.height = 856; last.layoutState = 4;
@@ -251,8 +252,9 @@ private:
    * pictures do not wait for this: see onPicture */
   void onBeat()
   {
-    if (shown != (open() && carplay_live == LIVE_YES ? carplay_w * 4096 + carplay_h : 0)) show();
+    if (shown != ((carplay_plane ? last.layoutState == 4 : open()) && carplay_live == LIVE_YES ? carplay_w * 4096 + carplay_h : 0)) show();
     if (!video_came) onPicture();                      /* only where its signal could not be connected */
+    if (under != carplay_plane) { under = carplay_plane; set("under", under); }
     if (beats++ % 20) return;
     set("car", carplay_link); set("size", carplay_size); set("live", carplay_live);
     set("dim", dim_state); set("dimRate", dim_rate); set("dimChip", dim_chip); set("route", carplay_route); set("lent", carplay_lent);
@@ -287,6 +289,7 @@ private:
   unsigned beats, seen;
   int coming = 0;                                      /* 1: the signal of a new picture is on its way to onPicture */
   int shown;                                           /* the size of the picture that is on the screen, 0: none */
+  int under = 0;                                       /* carplay_plane, as the page has it */
   SystemUI_LayoutInfo last;
 };
 

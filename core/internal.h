@@ -17,7 +17,6 @@ void touch_stack(int pages);                           /* before a function with
 
 /* ---- carplay.c ---- */
 void carplay_on(int place);                            /* PLACE_... Only in full view are touches passed on */
-void set_start_codes(u8 *p, u32 n);                    /* in place of each unit's length */
 int dipo_peek(u32 at, void *to, u32 n), dipo_poke(u32 at, const void *from, u32 n);      /* DiPO.exe's memory; its thread only */
 HANDLE dipo_process(void);
 extern u32 dipo_ui;                                    /* see places.ui */
@@ -68,6 +67,31 @@ int video_room(void);                                  /* how many more video_pu
 void video_stop(void);
 void video_closed(void);                               /* waits until it is */
 void map_closed(void);
+
+/* ---- how the middle screen's pictures are decoded and shown. One for each kind of unit; carplay.c knows no more of it than this ---- */
+typedef struct {
+  int under;                                           /* 1: it shows them under the window and by itself, and in full view only: carplay_plane. It has the camera's own surface then, so it is let go of before the camera comes */
+  int block;                                           /* the sizes that it is told are whole blocks, of this + 1 */
+  u32 first_ms;                                        /* how long the first picture may take while pictures come */
+  u32 again_ms;                                        /* if `under`: how long the unit's own player has to have left the ring alone, once that is known */
+  int end_rounds;                                      /* how long the app's end waits for the car, in 20 ms */
+  void (*start)(int width, int height, int crop_x, int crop_y, int crop_w, int crop_h);     /* a new stream */
+  void (*push)(const u8 *p, u32 n, u32 ts, int config);
+  int (*room)(void);                                   /* how many more push takes now */
+  void (*stop)(void);
+  void (*closed)(void);                                /* the app ends: waits until all is given back */
+  unsigned (*shown)(void);                             /* pictures that have been on the screen */
+  /* only if `under`: */
+  void (*found)(void);                                 /* the unit is known now. Before anything else */
+  void (*round)(int looked);                           /* now and then; looked: at least five times in a second */
+  void (*anew)(void);                                  /* CarPlay is asked for from the beginning, by the user or a new iPhone */
+  void (*place)(int x, int y, int w, int h);           /* w 0: nowhere */
+  int (*opening)(void);                                /* no picture is overdue yet */
+  int (*covered)(void);                                /* the display is somebody else's now, though the menu may say nothing of it */
+  int (*wants_key)(void);
+  int (*alone)(void);                                  /* the unit's own player has been ended */
+} picture_way;
+extern const picture_way plane_way;                    /* plane.c and graph30.c: an IHU 3.0. That of a 3.2 is in carplay.c */
 void copy_large(u8 *to, const u8 *from, u32 n);        /* memory that is not cached, a multiple of 4 */
 void video_drawn(void);                                /* the picture that video_take gave has been drawn: for the log */
 u32 video_waited(void);                                /* how long ago, in ms, that picture came out of the decoder and was copied */

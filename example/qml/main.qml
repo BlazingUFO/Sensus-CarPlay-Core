@@ -17,10 +17,11 @@ Item {
     property int size: 0                          // carplay_size
     property int live: 0                          // carplay_live
     property int pictureHeight: 0                 // of the iPhone's picture while it is on the screen
+    property int under: 0                         // carplay_plane. 1: an IHU 3.0, where the picture lies under this page and only in full view
     signal fullScreenAsked()
     signal command(int what, int value)           // 1: carplay_resize, 2: carplay_show(value), 3: carplay_press, 4: dim_map(value), 5: dim_way(value)
     property bool shown: layoutState === 3 || layoutState === 4
-    property bool showing: shown && live === 2
+    property bool showing: shown && live === 2 && (full || !under)
     property bool full: layoutState === 4
 
     onShownChanged: command(2, shown ? 1 : 0)
@@ -31,7 +32,7 @@ Item {
         objectName: "box"
         visible: plane.safeWidth > 0
         x: plane.safeX; y: plane.safeY; width: plane.safeWidth; height: plane.safeHeight
-        color: "#131315"
+        color: plane.showing && plane.under ? "transparent" : "#131315"
         Text {
             objectName: "says"
             visible: !plane.showing

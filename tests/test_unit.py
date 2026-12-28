@@ -2,10 +2,11 @@
 """Runs CarPlayExample.exe, the very file for the unit, in an ARM emulator. Or that of your app, if it has the example's shell.cpp and
 the same names for what goes between that and the page: APP_PKG=path/to/MyApp/build/pkg
 
-  python build.py && python tests/test_unit.py [story] [-v]        needs: pip install "unicorn>=2"
+  python build.py && python build.py --fake30 && python tests/test_unit.py [story] [-v]        needs: pip install "unicorn>=2"
 
 Windows CE, Qt, OpenGL ES and the decoder are stand-ins, from SensusAuto's tests/emulate.py (GPL 2.0). The unit's CarPlay program, its menu,
-its player and the iPhone are stand-ins too, made after what the programs of an IHU 3.2 do. So this shows that the program does what it
+its player and the iPhone are stand-ins too, made after what the programs of an IHU 3.2 do; in the stories with _30, those of a 3.0, where a stand-in
+takes the place of core/graph30.c as well (test_graph30.py is for that). So this shows that the program does what it
 should with them, not that the unit behaves like them. Time is made up."""
 import json
 import os
@@ -17,7 +18,9 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 
 STORIES = ["show", "small", "menu", "jam", "silent", "nothing", "gone", "stale", "other", "closed", "refused", "back", "busy", "leave", "own", "faster", "clock", "swipes", "broken", "early", "again", "tile", "smalltile", "rival", "connecting", "wrongplaces", "show_new", "menu_new", "leave_new", "tile_new", "other_new", "connecting_new", "wrongplaces_new",
-           "map", "mapchip", "mapkeys", "mapslow", "mapother", "map_new", "mapdown", "maptries", "mapback", "mapwrong", "mapdeaf", "maptaken", "share", "shareknown", "shareother", "sharedown", "sharetwice", "early4", "direct", "directother", "directfew", "directstart", "sorting", "reverse", "reverse_call", "reverse_dark", "reverse_short", "reverse_end", "reverse_new", "lateword", "replug", "sametime"]
+           "map", "mapchip", "mapkeys", "mapslow", "mapother", "map_new", "mapdown", "maptries", "mapback", "mapwrong", "mapdeaf", "maptaken", "share", "shareknown", "shareother", "sharedown", "sharetwice", "early4", "direct", "directother", "directfew", "directstart", "sorting", "reverse", "reverse_call", "reverse_dark", "reverse_short", "reverse_end", "reverse_new", "lateword", "replug", "sametime", "lateend", "twice", "twice_word", "queuelock"]
+STORIES += [s + "_30" for s in ("plane", "small", "menu", "jam", "playerless", "lateend", "silent", "nothing", "gone", "stale", "other", "wrongplaces", "closed", "refused", "back", "busy", "leave", "own", "faster", "clock", "swipes", "broken", "early", "again",
+                                "rival", "connecting", "nextphone", "away", "strange", "handed", "nolist", "toolate", "slow", "race", "race2", "covered", "coveredlong", "camerastream", "camerarace", "cameratwice", "camerafirst", "notjoined", "nokey", "opening", "twice", "notmade", "queuelock")] + ["race", "race2"]
 if len(sys.argv) < 2 or sys.argv[1] not in STORIES + ["speed"]:              # speed: for test_speed.py
     with ThreadPoolExecutor(min(len(STORIES), os.cpu_count() or 1)) as pool:       # each story is a program of its own
         done = list(pool.map(lambda s: subprocess.run([sys.executable, __file__, s] + sys.argv[1:], text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT), STORIES))
@@ -28,9 +31,12 @@ from unicorn import Uc, UcError, UC_ARCH_ARM, UC_HOOK_BLOCK, UC_HOOK_CODE, UC_HO
 from unicorn.arm_const import *  # noqa: E402, F403
 
 CASE, VERBOSE = sys.argv[1], "-v" in sys.argv
-STORY, NEW = CASE.removesuffix("_new"), CASE.endswith("_new")               # _new: with the other DiPO.exe that is known, 0F5D5C05
+STORY, NEW, OLD = CASE.removesuffix("_new").removesuffix("_30"), CASE.endswith("_new"), CASE.endswith("_30")      # _new: with the other DiPO.exe of a 3.2 that is known, 0F5D5C05; _30: with a 3.0's
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PKG = os.path.abspath(os.environ.get("APP_PKG") or os.path.join(ROOT, "build", "pkg"))      # another app on this core: its build/pkg
+if OLD:
+    PKG = os.path.join(os.path.dirname(PKG), "fake30", "pkg")
+    if not os.path.isdir(PKG): sys.exit("FAILED %s: there is no %s, run build.py --fake30 first" % (CASE, PKG))
 UNIT = os.path.join(os.path.dirname(PKG), "test", CASE)
 MANIFEST = open(os.path.join(PKG, "ManifestFile.ini"), "rb").read().decode("utf-16")
 EXE, APP_ID = re.search(r'ViewProcessName\s*= "([^"]+)"', MANIFEST).group(1), re.search(r"PackageID\s*= (0x\w+)", MANIFEST).group(1)
@@ -53,7 +59,7 @@ shutil.copytree(PKG, real(HOME + "app"))
 
 # ---- the processor and its memory ----
 uc = Uc(UC_ARCH_ARM, UC_MODE_THUMB)
-uc.ctl_set_cpu_model(UC_CPU_ARM_CORTEX_A15)
+uc.ctl_set_cpu_model(UC_CPU_ARM_CORTEX_A9 if OLD else UC_CPU_ARM_CORTEX_A15)      # a 3.0's refuses sdiv, udiv and vfma
 uc.reg_write(UC_ARM_REG_C1_C0_2, uc.reg_read(UC_ARM_REG_C1_C0_2) | (0xF << 20))
 uc.reg_write(UC_ARM_REG_FPEXC, 0x40000000)
 u32 = lambda a: struct.unpack("<I", uc.mem_read(a, 4))[0]
@@ -185,6 +191,7 @@ def call(fn, *args):
 # ---- the stand-ins ----
 work = dict.fromkeys(("wakes", "calls", "gl", "written", "uploaded", "looks", "log", "code", "redraws"), 0)      # what the program did, for speed()
 files, events, next_handle, locks, last_error, held, soon_done = {}, {}, 100, {}, 0, [], []
+abandoned = set()                       # locks that a program of the car's had when it ended
 props, links, timers, drawn, updates, tiles = {}, {}, {}, {}, 0, []
 came, out_at, late, rows = 0, None, [], []                                   # signals on their way to the window's thread; when a picture was decoded; how long each took to be drawn
 layout = (0, 0, 0, 0, 0, 0, 0)
@@ -296,7 +303,7 @@ def on_call(_uc, at, _size, _):
         if files[e] == "mutex UI_FUNCDB_QUEUE_SYNC_FUNCTION_07" and Car.locked:
             def ours(): held.append(files[e]); return 0
             return pause("Wait", now + ms, lambda: not Car.locked, lambda: 258 if Car.locked else ours())
-        if files[e][:5] == "mutex": held.append(files[e]); uc.reg_write(R[0], 0); return      # pause() sees to it that none is held in sleep
+        if files[e][:5] == "mutex": held.append(files[e]); uc.reg_write(R[0], 0x80 if any(files[e].endswith(n) for n in abandoned) else 0); return      # pause() sees to it that none is held in sleep
 
         def end():
             if events.get(e): events[e] = False; return 0
@@ -375,9 +382,11 @@ def on_call(_uc, at, _size, _):
         if a >= Dim.LIB:
             assert Dim.may_write(a, size), "it writes to %x, %d bytes" % (a, size)
             uc.mem_write(a, bytes(uc.mem_read(arg(2), size))); w32(arg(4), size); uc.reg_write(R[0], 1); return
+        assert not OLD or a != Car.INPUT + 0x40, "nobody has read what that place is on a 3.0"
         assert a >= Car.CLIENT or (a, size) in ((Car.STATUS, 4), (Car.ASK_KIND, 4), (Car.ASK, 1), (Car.ASK_NOT, 1)), "it writes to %x, %d bytes" % (a, size)
         if a == Car.STATUS and Car.between and u32(arg(2)) != 3: Car.between.pop()()
         if Car.lives and STORY != "refused": Car.mem[a:a + size] = uc.mem_read(arg(2), size); Car.written.append((a, size)); w32(arg(4), size); r = 1
+        if Car.camera_at and Car.camera_at == {(Car.STATUS, 3): "poked", (Car.ASK, 1): "asked"}.get((a, Car.mem[a])): Car.camera_at = None; Car.event(lambda: Car.said(0))
     elif n == "?NotifyTouchEvent@IPI_DiPO@@SA?AW4IPI_RESULT@@EPAKK@Z":
         assert Car.interface, "IPILib without its object: the program would end here"
         Car.name_finger(arg(0), u32(arg(1)), arg(2))
@@ -427,7 +436,7 @@ def on_call(_uc, at, _size, _):
     elif n == "??0QVariant@@QAA@ABVQString@@@Z": w32(arg(0), u32(arg(1))); r = arg(0)
     # the unit's network framework
     elif n.startswith("?GetInstance@QVICIF"): r = 0x7000F100
-    elif n.startswith("?setProperty"): props[cstr(arg(1))] = i32(arg(2)); r = 1
+    elif n.startswith("?setProperty"): props[cstr(arg(1))] = i32(arg(2)); r = int(b"property int " + cstr(arg(1)).encode() + b":" in QML)
     elif n.startswith("?rootObject"): r = 0x7000F000
     elif n.startswith("?connect@"): links[cstr(arg(2))[1:]] = (arg(3), cstr(arg(4))[1:], arg(5)); w32(arg(0), 1); r = arg(0)
     elif n.startswith("?startTimer"): timers[len(timers) + 1] = [arg(1), now + arg(1), arg(0)]; r = len(timers)
@@ -494,12 +503,18 @@ def settings(w, h):
     return [b"\x27" + re.sub(b"\0\0(?=[\0-\3])", b"\0\0\3", raw), b"\x28\xee\x3c\x80"]
 
 
+QML = open(os.path.join(PKG, "qml", "main.qml"), "rb").read()
+
+
 class Car:
-    SUM, PLACES = (0x0F5D5C05, [0xC2ACC, 0xD037C, 0xD0380, 0xD0388, 0xD0398, 0xD039C, 0xD03A9, 0xD03AC, 0xD03DD]) if NEW else (0x4971FD1F, [0xC2ADC, 0xD038C, 0xD0390, 0xD0398, 0xD03A8, 0xD03AC, 0xD03B9, 0xD03BC, 0xD03ED])
+    SUM, PLACES = (0xD9E75D0D, [0xBBA60, 0xC9150, 0xC9154, 0xC915C, 0xC916C, 0xC9170, 0xC917D, 0xC9180, 0xC91B1]) if OLD else (0x0F5D5C05, [0xC2ACC, 0xD037C, 0xD0380, 0xD0388, 0xD0398, 0xD039C, 0xD03A9, 0xD03AC, 0xD03DD]) if NEW else (0x4971FD1F, [0xC2ADC, 0xD038C, 0xD0390, 0xD0398, 0xD03A8, 0xD03AC, 0xD03B9, 0xD03BC, 0xD03ED])
     STATUS, AT_CLIENT, SESSION, ASK_KIND, AT_SCREEN, AT_INPUT, ASK, ASK_NOT, STREAM = PLACES
+    AT_TOLD, AT_SETTINGS, OTHER, RATE = (0x24, 0x34, 4, 30) if OLD else (0x2C, 0x3C, 6, 60)       # OTHER: "something else is on the screen", as the menu says it
+    camera_at = None                                                # when the menu says that the camera is on: see camerafirst()
+    never, relaxed, IN_LIBRARY, LIBRARY, LISTED_TOLD = False, 0, 0xB810C, 0x220000, 0x206000       # a 3.0: the phone may not take the screen; how often the car has allowed it, unasked by the menu; where its library lists what its iPhones were told
     LOW, HIGH, ID, RING = 0x10000, 0x300000, 0x102, 0x70800
     CLIENT, SCREEN, INPUT, THREAD, LIST, TOLD = 0x200000, 0x201000, 0x202000, 0x203000, 0x204000, 0x205000
-    UNIT, OURS = (748, 480, 134, 86, 8, 60), (748, 856, 134, 153, 8, 60)
+    UNIT, OURS = (748, 480, 134, 86, 8, 60), (748, 856, 134, 153, 8, RATE)
     mem, lives, written, says, asked_menu, asked_phone, fingers, sent, lost = bytearray(HIGH), True, [], [], [], [], [], [], 0
     whole = False                                                            # a whole picture is sent next
     signalled, woken, locked, waits, todo, busy, slow = False, False, False, False, [], 0, 0
@@ -516,8 +531,9 @@ class Car:
         c.put(0x1E100, *c.PLACES[:-1], 0 if STORY == "wrongplaces" else c.PLACES[-1])                 # its code is zeros here, the places that it uses, and a last word that makes the sum right
         for i in range(0x1A000 // 4 - 1): total = (total ^ c.get(0x1E000 + 4 * i)) * 0x01000193 & 0xFFFFFFFF
         c.put(0x38000 - 4, total ^ (c.SUM * pow(0x01000193, -1, 1 << 32) & 0xFFFFFFFF) if STORY != "other" else 1)
-        c.put(Car.STATUS, 6); c.put(Car.AT_CLIENT, c.CLIENT); c.put(Car.SESSION, 1); c.put(Car.AT_SCREEN, c.SCREEN, c.INPUT); c.mem[Car.ASK_NOT] = 1
-        c.put(c.CLIENT + 0x2C, 0); c.put(c.CLIENT + 0x3C, c.CLIENT + 0x100); c.put(c.CLIENT + 0x160, *c.UNIT); c.put(c.INPUT + 0xC, 10, 424, 748, 480)
+        c.put(Car.STATUS, c.OTHER); c.put(Car.AT_CLIENT, c.CLIENT); c.put(Car.SESSION, 1); c.put(Car.AT_SCREEN, c.SCREEN, c.INPUT); c.mem[Car.ASK_NOT] = 1
+        if OLD: c.put(c.IN_LIBRARY, c.LIBRARY); c.put(c.LIBRARY + 0x1E8E8, 0)
+        c.put(c.CLIENT + c.AT_TOLD, 0); c.put(c.CLIENT + c.AT_SETTINGS, c.CLIENT + 0x100); c.put(c.CLIENT + 0x160, *c.UNIT); c.put(c.INPUT + 0xC, 10, 424, 748, 480)
         c.locked, c.waits, c.todo = False, False, []; c.hum()
         w32(c.LISTED + 0x80, 9)
         for i in range(9): wput(c.LISTED + 0x88 + 128 * i, "DIPO" if i == 7 else "PROGRAM%d" % i); wput(c.LISTED + 0x1488 + 128 * i, "EVHANDLER_EVNAME_%d" % i); w32(c.LISTED + 0x2888 + 4 * i, c.ID if i == 7 else 0x200 + i)
@@ -527,7 +543,12 @@ class Car:
     def connect():
         """the first iPhone is told what the settings say; that is noted down (_SetupAirPlay), and all that follow are told what is noted"""
         c = Car
-        if not c.get(c.CLIENT + 0x2C): w, h, wm, hm, _, rate = struct.unpack_from("<6I", c.mem, c.CLIENT + 0x160); c.put(c.TOLD + 0xC, 8, rate, 0, w, h, wm, hm); c.put(c.CLIENT + 0x2C, c.TOLD)
+        n = OLD and c.get(c.LIBRARY + 0x1E8E8) and c.get(c.LISTED_TOLD + 0x1C)      # a 3.0 adds one for each connection, and uses the first
+        if OLD or not c.get(c.CLIENT + c.AT_TOLD):
+            to = c.TOLD + 0x100 * n
+            w, h, wm, hm, _, rate = struct.unpack_from("<6I", c.mem, c.CLIENT + 0x160); c.put(to + 0xC, 8, rate, 0, w, h, wm, hm); c.put(c.CLIENT + c.AT_TOLD, to)
+            if OLD: c.put(c.LIBRARY + 0x1E8E8, c.LISTED_TOLD); c.put(c.LISTED_TOLD, 0x156); c.put(c.LISTED_TOLD + 0x1C, n + 1, c.LISTED_TOLD + 0x100); c.put(c.LISTED_TOLD + 0x100 + 4 * n, to)
+        if OLD: c.never = True; c.put(c.SCREEN + 8, 1, 500, 1000, 500, 0)      # getInitialModeParam: the car has the screen, and the phone may never take it
         c.size = struct.unpack_from("<2I", c.mem, c.TOLD + 0x18); c.put(Car.SESSION, 2)
         soon_done.append((now + 300, lambda: c.put(Car.SESSION, 4))); soon_done.append((now + 300 + c.word_after, c.first_word))
     word_after = 60
@@ -538,7 +559,7 @@ class Car:
         if not c.phone(): return
         c.put(c.INPUT + 0x40, 1)
         if c.get(c.SCREEN + 0x1C) in (3, 4): c.put(c.SCREEN + 0x1C, 0)
-    def unplug(): Car.put(Car.SESSION, 1); Car.put(Car.SCREEN + 0x1C, 0); Car.stop()
+    def unplug(): OLD and Car.put(Car.CLIENT + Car.AT_TOLD, 0); Car.put(Car.SESSION, 1); Car.put(Car.SCREEN + 0x1C, 0); Car.stop()
     def phone(): return Car.get(Car.SESSION) in (3, 4)
 
     def round():
@@ -552,7 +573,10 @@ class Car:
         if not c.woken: return
         if u32(q + 16):
             assert u32(q + 16) == 1 and (u32(q + 8), u32(q + 12), u32(q + 20)) == (8, 0, 0), "another function: %s" % [u32(q + 4 * i) for i in range(7)]
-            v = u32(q + 24); c.says.append(v); slow, c.slow = c.slow, 0
+            v = u32(q + 24); slow, c.slow = c.slow, 0
+            if c.never and v == c.OTHER: c.relaxed += 1
+            else: c.says.append(v)
+            if c.camera_at == v: c.camera_at = None; c.todo.append(lambda: c.said(0))
             c.todo += [lambda: setattr(c, "busy", now + slow), lambda: c.said(v)]; w32(q + 8, 0, 0); w32(q + 16, 4)
             c.locked = True; soon_done.append((now + 2, c.answered)); return
         c.woken = False
@@ -567,14 +591,19 @@ class Car:
     def said(v):
         """notifyApplicationScreenStatus"""
         c, before = Car, Car.get(Car.STATUS)
+        if OLD and v > 4: return                                    # "invalid number": it drops it
         if v != before:
             owner, popup = c.get(c.SCREEN + 0x1C), c.get(c.SCREEN + 0x58) == 3 and v == 5
             if popup: pass
-            elif v in (2, 6): c.car_takes(0)
+            elif v in (2, 6) or OLD and v == 4:
+                if OLD and owner in (2, 3): c.never = False; c.put(c.SCREEN + 8, 1, 500, 500, 100, 0)      # the phone may take it if the user wants it
+                c.car_takes(0)
             elif v in (4, 5): c.car_takes(1)
-            elif v in (0, 1): c.car_takes(2)
-            elif v == 3 and owner in (1, 2): c.put(c.SCREEN + 0x1C, 0); c.phone_takes()      # lent before: given back. The phone answers at once here, so that nobody can be quicker
-            elif v == 3 and owner != 3: c.mem[Car.ASK] = 1
+            elif v in (0, 1): c.car_takes(1 if OLD else 2)
+            elif v == 3 and owner in (1, 2) and not OLD: c.put(c.SCREEN + 0x1C, 0); c.phone_takes()      # lent before: given back. The phone answers at once here, so that nobody can be quicker
+            elif v == 3 and owner != 3:
+                c.mem[Car.ASK] = 1
+                if OLD: c.never = False; c.put(c.SCREEN + 8, 2, 0, 0, 0, 0)      # it gives the screen up
             if not popup: c.put(c.SCREEN + 0x58, v)
             c.put(Car.STATUS, v)
         if not c.phone(): return
@@ -592,6 +621,9 @@ class Car:
         """notifyModesChanged: the phone has the screen"""
         c = Car
         if not c.phone(): return
+        if c.never:                                                 # seen in a car: the phone says that the car has it
+            if c.get(c.SCREEN + 0x1C) in (2, 3): c.put(c.SCREEN + 0x1C, 0); c.put(c.SCREEN + 8, 3, 500, 0, 0, 500)
+            return
         if c.get(c.SCREEN + 0x1C) in (0, 1): c.asked_menu.append(True); c.put(c.SCREEN + 0x1C, 3)      # the menu would switch to the unit's own CarPlay view
         if not c.phone_sends or c.stream: return
         c.stream, c.mem[Car.STREAM], c.player = True, 1, "waits"
@@ -868,6 +900,59 @@ Dim.CALLS = {k: getattr(v, "__func__", v) for k, v in Dim.CALLS.items()}
 uc.hook_add(UC_HOOK_CODE, on_call, begin=STUBS, end=STUBS + 0xEFFF)
 
 
+class Plane:
+    """an IHU 3.0's filters and its video plane, as far as core/graph30.h promises: tests/fake_graph30.c. What it is given and shows is noted where the
+    stories look for it on a 3.2: Decoder.given, Decoder.freed, drawn"""
+    BOX, NONE, READY, PICTURE, FAILED = 0x71000000, 0, 2, 3, 4
+    state, opened, place, places, shown, waiting, begun, settings, checked, tidied, ended = 0, [], None, [], 0, 0, False, b"", 0, 0, 0
+    due, early, anew = None, [], 0                    # the size that is expected, and what of it came before the filters were joined
+    joins, busy_until, covered, gone, wants_key, alone, deaf = True, 0, False, False, False, False, False      # what the stories set
+
+    def open(*a):
+        p = Plane; assert p.state == p.NONE and not p.ended, "it is open"
+        if p.covered or now < p.busy_until: return -1
+        assert a[0] <= 748 and a[2:] == (0, a[0], 748, 856), "opened for %s" % (a,)
+        p.opened.append(a); p.shown, p.waiting, p.begun, p.settings, p.gone, p.state = 0, 0, False, b"", False, p.READY if p.joins else p.FAILED
+        assert p.due == a[:2], "opened for %s, and %s is expected" % (a[:2], p.due)
+        early, p.early = p.early, []
+        if p.joins: [p.take(b) for b in early]
+        return int(p.joins)
+    def give(at, n, *_):
+        p, b = Plane, bytes(uc.mem_read(at, n)); assert p.due, "nothing is expected"
+        if p.state == p.NONE or p.old: p.early.append(b)
+        else: p.take(b)
+        return 0
+    old = False                                       # the filters that are there are those of the last stream
+    def expect(w, h, *_): p = Plane; p.due, p.early, p.old = (w, h) if w else None, [], p.state != p.NONE; return 0
+    def fresh(*_): Plane.anew += 1; return 0
+    def take(b):
+        p = Plane; kinds = [b[i + 4] & 31 for i in range(len(b) - 4) if b[i:i + 4] == b"\0\0\0\1"]
+        assert p.state in (p.READY, p.PICTURE), "nothing is open"
+        if not {1, 5} & set(kinds): p.settings += b; return 0
+        Decoder.given.append(p.settings + b); p.settings = b""
+        p.begun |= 5 in kinds; p.waiting += p.begun; p.show(); return 0
+    def show():                                                              # what came before there was a place for it is kept
+        p = Plane
+        if p.covered and p.state != p.NONE: p.gone = True                                            # it steps aside, and what is made anew begins with a whole picture
+        if p.waiting and p.place and not p.deaf and not p.gone: p.shown += p.waiting; p.waiting, p.state = 0, p.PICTURE; drawn["at"] = place_of(*p.place); drawn["n"] = p.shown
+    def close(*_):
+        p = Plane
+        if p.state != p.NONE: p.state, p.gone, p.old = p.NONE, False, False; Decoder.freed += 1; p.at_close = p.place
+        return 1
+    def put(x, y, w, h, *_): Plane.place = (x, y, w, h) if w else None; Plane.places.append(Plane.place); Plane.show(); return 0
+    def tidy(*_): Plane.tidied += 1; return 0
+    def check(*_): Plane.checked += 1; return 0
+    def end(*_): Plane.ended += 1; Plane.size_then = picture_size(), told(); assert Plane.state == Plane.NONE, "the decoder is still open"; return 1
+    CALLS = [open, give, close, lambda *_: Plane.state, lambda *_: Plane.shown, lambda *_: Plane.alone, lambda *_: len(Plane.early) or Plane.waiting, lambda *_: 120 - len(Plane.early), lambda *_: Plane.wants_key or Plane.gone and not Plane.covered, put, tidy, lambda *_: Plane.covered, check, end, expect, fresh]
+
+    def called(_uc, _kind, _at, _size, what, _): w32(Plane.BOX, int(Plane.CALLS[what - 1](*struct.unpack("<6i", uc.mem_read(Plane.BOX + 4, 24)))))
+
+
+if OLD:
+    uc.mem_map(Plane.BOX, 0x1000)
+    uc.hook_add(UC_HOOK_MEM_WRITE, Plane.called, begin=Plane.BOX + 28, end=Plane.BOX + 28)
+
+
 def decode(d_):
     global out_at
     while d_.state == 3 and d_.inputs and d_.free_out and now >= d_.ready:
@@ -985,6 +1070,192 @@ def live(where=(10, 56, 748, 856)):
     check("the picture comes, in its place", until(lambda: "at" in drawn, 5000) and drawn["at"] == place_of(*where) and now_is("live", "pictureHeight") == (2, where[3]), (drawn, props))
 
 
+def end_it(): timers.clear(); threads.append(gui); gui.wake, gui.then = now, lambda: 0; advance(3000)
+
+
+def plane():
+    """the whole way on an IHU 3.0"""
+    connected()
+    check("shown on the page: size and iPhone, and that the picture is under it", now_is("car", "size", "live", "under") == (2, 2, 0, 1), props)
+    check("what a run that died may have left on the display is looked after, once", Plane.checked == 1, Plane.checked)
+    check("nothing is said to the unit unasked", not Car.says and not Car.relaxed and not any(a < 0x200000 for a, n in Car.written), (Car.says, Car.written))
+    live(); advance(20000)
+    check("the car allowed the phone to take the screen, then is told once that CarPlay is on it; its menu is not asked to switch", Car.relaxed == 1 and Car.says == [3] and not Car.asked_menu, (Car.relaxed, Car.says, Car.asked_menu))
+    check("and still knows what the menu itself said", Car.get(Car.STATUS) == Car.OTHER)
+    check("the filters are joined once, for the picture as it is", Plane.opened == [(748, 856, 0, 748, 748, 856)], Plane.opened)
+    check("the picture has its place before the page says that it is there", [x for x in Plane.places if x] == [(10, 56, 748, 856)], Plane.places)
+    check("the unit's player gets none of the large pictures, and goes on waiting", Car.played == 0 and Car.player == "waits" and Car.lost == 0, (Car.played, Car.player, Car.lost))
+    n = len(Decoder.given)
+    check("every picture reaches the filters, whole and in order, also over the end of the ring", n > 550 and Decoder.given == Car.sent[:n] and len(Car.sent) - n < 4, (n, len(Car.sent)))
+    check("30 a second", re.findall(r"a second: (\d+) came, (\d+) decoded, (\d+) drawn", the_log())[-1] in (("29", "29", "29"), ("30", "30", "30")), re.findall(r"\[speed\].*", the_log()))
+    check("OpenGL draws nothing of it, and OpenMAX is not asked for", not work["gl"] and Decoder.comp == 0 and "libomxr" not in the_log(), (work, Decoder.comp))
+    area = (10, 56, 748, 856)
+    check("touches are taken where the picture is", struct.unpack_from("<4I", Car.mem, Car.INPUT + 0xC) == area == struct.unpack_from("<4I", Car.mem, Car.THREAD + 0xF0))
+    check("a tap", tap())
+    place(3); advance(1500)
+    check("away from full view the picture goes, and the car takes the screen back", Plane.place is None and Car.says == [3, Car.OTHER] and Car.get(Car.SCREEN + 0x1C) == 0 and not Car.stream and Car.get(Car.STATUS) == Car.OTHER, (Plane.place, Car.says))
+    check("the touches' place is as before, and the filters are let go", struct.unpack_from("<4I", Car.mem, Car.INPUT + 0xC) == (10, 424, 748, 480) and Decoder.freed == 1 and now_is("live", "pictureHeight") == (0, 0), props)
+    place(4); check("back in full view it goes on by itself", until(lambda: props["live"] == 2, 5000) and Car.says == [3, Car.OTHER, 3] and len(Plane.opened) == 2)
+    advance(1000); end_it()
+    check("the app ends: the screen and the display are the car's again before the program is gone", Car.says[-1] == Car.OTHER and Plane.ended == 1 and Plane.place is None and Decoder.freed == 2 and "exit 0" in the_log(), (Car.says, Plane.ended, Plane.place, Decoder.freed))
+    Car.unplug(); advance(600); check("the unit's player was let go", Car.player == "none")
+
+
+def covered():
+    """the display goes to something else, the camera for one, and the menu says nothing of it"""
+    connected(); live(); advance(1000)
+    n, freed = len(Car.says), Decoder.freed; Plane.covered = True; advance(25000)
+    check("the menu and the phone are left alone, however long it takes", len(Car.says) == n and len(Plane.opened) == 1 and Decoder.freed == freed and props["live"] == 2 and Car.get(Car.STATUS) == Car.OTHER, (Car.says[n:], Plane.opened, props))
+    Plane.covered = False
+    check("it is over: the filters are let go", until(lambda: Decoder.freed == freed + 1, 3000), Decoder.freed)
+    check("and with new ones CarPlay is back by itself", until(lambda: len(Plane.opened) == 2 and props["live"] == 2, 8000), (props, Car.says[n:]))
+    check("what may have been left on the display is looked after", Plane.tidied > 100)
+
+
+def camerastream():
+    """the camera is on, and the iPhone goes on sending, whole pictures too"""
+    connected(); live(); advance(1000); n, sent = len(Plane.opened), len(Car.sent); Car.put(Car.STATUS, 0)
+    for _ in range(12): Car.whole = True; advance(250)
+    check("no filters are opened beside the camera", len(Car.sent) > sent + 60 and len(Plane.opened) == n and Plane.state == Plane.NONE and Plane.place is None, (len(Car.sent) - sent, Plane.opened))
+    Car.menu(Car.OTHER); check("after it CarPlay is back", until(lambda: len(Plane.opened) == n + 1 and props["live"] == 2, 8000), props)
+
+
+def cameratwice():
+    """the camera comes on once more, at every moment around the one when CarPlay is asked for again"""
+    connected(); live(); bad = []
+    for ms in range(480, 580, 4):
+        Car.menu(0); advance(300); Car.menu(Car.OTHER); advance(ms); Car.menu(0); n = len(Plane.opened); advance(400)
+        if Plane.place or len(Plane.opened) > n or Car.get(Car.STATUS) != 0: bad.append((ms, "beside the camera", Plane.place, Car.get(Car.STATUS)))
+        Car.menu(Car.OTHER)
+        if not until(lambda: props["live"] == 2, 6000): bad.append((ms, "CarPlay does not come back", props["live"])); live()
+    check("no picture is up beside it, and CarPlay always comes back by itself", not bad, bad)
+
+
+def camerafirst():
+    """the camera's word reaches DiPO.exe right before one of the app's, which wipes it out: at each of the four moments when that can be"""
+    connected()
+    for moment, when in (("poked", "after the app has made it news that something else is on the screen"), (Car.OTHER, "together with the app's word for that"),
+                         ("asked", "after the phone is to be asked"), (3, "together with the app's word that CarPlay is on the screen")):
+        press(2, 1); Car.unplug(); advance(1500); Car.connect(); Car.camera_at, n = moment, len(Plane.opened); advance(4000)
+        check(when + ": no picture is opened beside the camera", Car.camera_at is None and len(Plane.opened) == n and Plane.place is None, (Car.camera_at, Plane.opened[n:], Plane.place))
+        if moment == Car.OTHER: check("that it is on is lost, so the app has stopped asking", props["live"] == -2, props); press(2, 1); advance(100)
+        else: check("DiPO.exe still knows that it is on", Car.get(Car.STATUS) == 0, Car.get(Car.STATUS))
+        Car.menu(Car.OTHER); check("after it CarPlay comes", until(lambda: len(Plane.opened) == n + 1 and props["live"] == 2, 9000), props)
+
+
+def camerarace():
+    """the camera comes on at every moment around the one when a new iPhone is asked for its screen"""
+    connected(); bad, noted = [], 0
+    for ms in list(range(1200, 1700, 25)) + list(range(1290, 1310, 3)):
+        press(2, 1); Car.unplug(); advance(1500); Car.connect(); advance(ms); Car.menu(0); n = len(Plane.opened); advance(1500)
+        knows = Car.get(Car.STATUS) == 0; noted += knows
+        if Plane.place or len(Plane.opened) > n or not (knows or props["live"] == -2): bad.append((ms, Car.get(Car.STATUS), Plane.place, props["live"]))
+        Car.menu(Car.OTHER)
+        if knows and not until(lambda: props["live"] == 2, 6000): bad.append((ms, "CarPlay does not come back", props["live"]))
+    check("no picture is opened beside it, and either DiPO.exe still knows of the camera and CarPlay comes by itself after it, or the app has stopped asking", not bad, bad)
+    check("nearly always the first", noted >= 24, noted)
+
+
+def coveredlong():
+    """the menu says that the camera is over, and the display is not given back yet"""
+    connected(); live(); advance(1000)
+    n = len(Car.says); Car.menu(0); Plane.covered = True; advance(3000); Car.menu(Car.OTHER); advance(6000)
+    check("nothing is asked and nothing is opened, whatever the menu says", len(Car.says) == n and len(Plane.opened) == 1 and props["live"] == 1, (Car.says[n:], props))
+    Plane.covered = False
+    check("the display is given back: CarPlay comes by itself", until(lambda: len(Plane.opened) == 2 and props["live"] == 2, 8000) and Car.says[n:] == [3], (props, Car.says[n:]))
+
+
+def notjoined():
+    Plane.joins = False; connected(); press(2, 1)
+    check("the filters do not join: said on the page, and not tried again by itself", until(lambda: props["live"] == -4, 8000) and len(Plane.opened) == 1, (props, Plane.opened)); advance(9000)
+    check("the car has its screen back, and nothing stays open", Car.says == [3, Car.OTHER] and Car.get(Car.SCREEN + 0x1C) == 0 and Plane.state == Plane.NONE and len(Plane.opened) == 1, (Car.says, Plane.state))
+    Plane.joins = True; live()
+
+
+def nokey():
+    connected(); live(); advance(2000); n = len(Car.says); Plane.wants_key = True; Plane.deaf = True
+    check("the renderer waits for a whole picture: the phone is asked again, as it sends one only at the start", until(lambda: len(Car.says) > n, 3000) and Car.says[n:n + 2] == [Car.OTHER, 3][:len(Car.says) - n], Car.says)
+    Plane.wants_key = Plane.deaf = False; check("and it is back", until(lambda: props["live"] == 2 and len(Plane.opened) == 2, 6000), props)
+
+
+def opening():
+    connected(); Plane.busy_until = now + 5000; press(2, 1); advance(4000)
+    check("a picture of the car's own is up: what comes meanwhile waits", not Plane.opened and props["live"] == 1 and len(Car.says) == 1 and Car.lost == 0, (Plane.opened, props, Car.says, Car.lost))
+    check("then nothing is missing", until(lambda: props["live"] == 2, 6000) and Decoder.given == Car.sent[:len(Decoder.given)] and Car.says == [3], (props, len(Decoder.given), Car.says))
+
+
+def playerless():
+    """the unit's own player has been ended for our picture, and pictures of its own size come"""
+    Plane.alone = True; Car.plays = False; connected(first_size=False); live((10, 56 + 188, 748, 480)); before = Car.lost; advance(9000)
+    check("the ring is emptied before it is full: the phone's stream never waits", Car.lost == before == 0 and Decoder.given == Car.sent[:len(Decoder.given)] and len(Decoder.given) > 280, (before, Car.lost, len(Decoder.given)))
+
+
+def nextphone():
+    start(before=lambda: (Car.connect(), Car.unplug())); place(4); press(1, 1); advance(900)
+    check("an iPhone was there and went before the app was started: the size is set all the same", told() == Car.OURS[:4] and picture_size() == Car.OURS, (told(), picture_size()))
+    press(2, 1)
+    for i in range(3):
+        if i: Car.unplug(); advance(1500)
+        Car.connect(); check("it gets the full size, and is shown", Car.size == (748, 856) and until(lambda: props["live"] == 2 and props["pictureHeight"] == 856, 6000), (Car.size, props))
+    end_it(); check("the page is ended: the next iPhone gets the car's own size", picture_size() == Car.UNIT and told() == Car.UNIT[:4], (picture_size(), told()))
+
+
+def away():
+    """the app is closed while no iPhone is there: the next one must not be told our size, which the unit's own player cannot show"""
+    start(before=Car.connect); place(4); advance(900); press(1, 1); advance(500)
+    check("the next iPhone is to get the full size", told() == Car.OURS[:4], told())
+    Car.unplug(); Car.put(Car.AT_CLIENT, 0); advance(1500); end_it()      # not even a client
+    check("closed without an iPhone: the car's own size is noted again", told() == Car.UNIT[:4], told())
+
+
+def strange():
+    start(before=lambda: (Car.connect(), struct.pack_into("<4I", Car.mem, Car.TOLD + 0x18, 960, 540, 1, 2))); place(4); advance(900); press(1, 1); advance(900)
+    check("what iPhones are told is not a size we know: nothing is written, and the page does not promise the full size", told() == (960, 540, 1, 2) and picture_size() == Car.UNIT and props["size"] == 0, (told(), picture_size(), props["size"]))
+
+
+def handed():
+    connected(); live(); Car.put(Car.SCREEN + 0x1C, 2); place(2); advance(1500)      # a 3.0 has 2 for the phone too
+    check("the screen is given back however the phone has it", Car.says == [3, Car.OTHER] and Car.get(Car.SCREEN + 0x1C) == 0, Car.says)
+
+
+def nolist():
+    start(before=lambda: Car.put(Car.IN_LIBRARY, 0x7FFF0000)); place(4); advance(900); Car.connect(); advance(1200); live()
+    check("a list out of reach is said, and the first iPhone still gets the full size", Car.size == (748, 856) and "cannot be read (7fff0000" in the_log())
+
+
+def toolate():
+    connected(); Car.slow = 4000; press(2, 1)
+    check("DiPO.exe is late when the phone is to be allowed: it is not asked, as it would refuse", until(lambda: props["live"] == -2, 8000) and not Car.asked_phone and not Car.asked_menu, (props, Car.asked_phone))
+    advance(5000); check("the car has the screen, and the menu's word is as it was", Car.get(Car.SCREEN + 0x1C) == 0 and Car.get(Car.STATUS) == Car.OTHER)
+    live(); place(3); advance(1500); Car.never = True; Car.put(Car.SCREEN + 8, 3, 500, 0, 0, 500)      # as a refusal leaves it
+    place(4); check("after a refusal the phone is allowed again", until(lambda: props["live"] == 2, 5000), props)
+
+
+def slow():
+    connected(); live(); advance(1500); Car.slow = 4000; place(3); advance(12000)
+    check("DiPO.exe is late when the screen is given back: it is given back all the same", Car.get(Car.SCREEN + 0x1C) == 0 and not Car.stream, (Car.get(Car.SCREEN + 0x1C), Car.get(Car.STATUS), Car.stream))
+
+
+def menu_interrupts(at, when):
+    """the menu says "camera" right after we have said `at`"""
+    said = Car.said
+    def both(v):
+        said(v)
+        if v == at and Car.said is both: Car.said = said; said(0)
+    Car.said = both; when()
+
+
+def race():
+    connected(); live(); advance(1500); menu_interrupts(Car.OTHER, lambda: place(2)); advance(5000)
+    check("the camera comes just as the screen is given back: the menu's word stays", Car.get(Car.STATUS) == 0 and Car.get(Car.SCREEN + 0x1C) in (1, 2), (Car.get(Car.STATUS), Car.says))
+
+
+def race2():
+    connected(); menu_interrupts(Car.OTHER if OLD else 3, lambda: press(2, 1)); advance(5000)
+    check("the camera comes just as the phone is to be asked: CarPlay does not come over it", Car.get(Car.STATUS) == (0 if OLD else 3) and Car.get(Car.SCREEN + 0x1C) in (1, 2) and not (OLD and Car.asked_phone) and props["live"] == 1, (Car.get(Car.STATUS), props))
+    n = len(Car.says); Car.menu(Car.OTHER); check("after it CarPlay comes by itself", until(lambda: props["live"] == 2, 5000) and Car.says[n:] == [3], (props, Car.says[n:]))
+
+
 def show():
     connected()
     check("shown on the page: size and iPhone", now_is("car", "size", "live") == (2, 2, 0), props)
@@ -1027,7 +1298,7 @@ def show():
 def small():
     connected(first_size=False)
     check("an iPhone that was there before keeps its size, touches with it, and that is said", now_is("car", "size") == (2, 1) and picture_size() == Car.UNIT and told() == Car.OURS[:4], (props, told()))
-    live((10, 56 + 188, 748, 480))
+    live((10, 56 + 188, 748, 480)); advance(200 * OLD)      # until there is a picture, touches are looked for five times a second
     Car.touch(9, (10, 244), (757, 723)); advance(3); press(3, 1); advance(200)
     check("touches count from the small picture's corner", Car.touches == [(1, 0, 0), (0, 747, 479)], Car.touches)
     check("the unit's player gets every picture of its own size", len(Car.sent) - Car.played < 2 and Car.player in ("waits", "reads"), (Car.played, len(Car.sent)))
@@ -1040,13 +1311,16 @@ def menu():
     connected()
     w32(Car.QUEUE + 8, 4, 0, 0); soon_done.append((now + 40, lambda: w32(Car.QUEUE + 8, 8, 0, 2))); soon_done.append((now + 90, lambda: w32(Car.QUEUE + 8, 0, 0, 0)))
     live(); advance(1000)
-    for name, first, wait in (("the reversing camera", 0, 5000), ("a call", 1, 3000), ("a message over the picture", 5, 2000)):
-        n = len(Car.says); Car.menu(first); advance(wait)
-        check(name + ": nothing is said, only \"CarPlay\" is noted", len(Car.says) == n and Car.get(Car.STATUS) == (5 if first == 5 else 3), (Car.says, Car.get(Car.STATUS)))
-        Car.menu(6); given = len(Decoder.given); advance(4000)
+    for name, first, wait in (("the reversing camera", 0, 5000), ("a call", 1, 3000), ("a message over the picture", 5, 2000))[:2 if OLD else 3]:      # a 3.0 has no number for a message
+        n, freed = len(Car.says), Decoder.freed; Car.menu(first)
+        if OLD: check(name + ": our picture is away at once, and the filters with it", until(lambda: Decoder.freed == freed + 1, 400), Decoder.freed)
+        advance(wait)
+        if OLD: check(name + ": left alone", len(Car.says) == n and Car.get(Car.STATUS) == first, Car.says)
+        else: check(name + ": nothing is said, only \"CarPlay\" is noted", len(Car.says) == n and Car.get(Car.STATUS) == (5 if first == 5 else 3), (Car.says, Car.get(Car.STATUS)))
+        Car.menu(Car.OTHER); given = len(Decoder.given); advance(4000)
         check("and after it the picture comes back", Car.says[n:] == [3] and len(Decoder.given) > given + 60 and Decoder.given[-1] in Car.sent[-3:], (Car.says[n:], len(Decoder.given) - given))
     Car.car_takes(0); advance(1500)
-    check("the phone gives the screen back: the page is there again", props["live"] == 0 and Car.says[-1] == 3 and Decoder.freed == 1, (props, Car.says))
+    check("the phone gives the screen back: the page is there again", props["live"] == 0 and Car.says[-1] == 3 and Decoder.freed == (3 if OLD else 1), (props, Car.says))
     advance(5000); check("and it stays", props["live"] == 0 and not Car.stream)
     live(); Car.menu(3); place(2); advance(1500)
     check("the unit's own CarPlay view comes: nothing is said against it", Car.says[-1] == 3 and Car.get(Car.STATUS) == 3 and Car.stream, Car.says)
@@ -1065,19 +1339,20 @@ def silent():
     connected(); press(2, 1)
     check("DiPO.exe does not answer", until(lambda: props["live"] == -2, 8000), props)
     check("the screen's owner is as before, and the queue is free", Car.get(Car.SCREEN + 0x1C) == 0 and u32(Car.QUEUE + 16) == 0)
-    advance(5000); check("it is not tried again by itself", the_log().count("asking the phone") == 1)
+    advance(5000); check("it is not tried again by itself", the_log().count("the car has the screen: " if OLD else "asking the phone") == 1)      # a 3.0 is not even asked, as DiPO.exe did not take the first call
 
 
 def nothing():
     Car.phone_sends = False
     connected(); press(2, 1)
-    check("the phone sends nothing: three tries, then it is said", until(lambda: props["live"] == -3, 60000) and Car.says == [3, 6] * 3, (props, Car.says))
+    check("the phone sends nothing: three tries, then it is said", until(lambda: props["live"] == -3, 60000) and Car.says == [3, Car.OTHER] * 3, (props, Car.says))
     check("no decoder was asked for", Decoder.comp == 0)
 
 
 def gone():
     connected(); live(); Car.lives = False; running.remove("DiPO.exe"); advance(3000)
     check("DiPO.exe ends", now_is("car", "live") == (0, 0) and Decoder.freed == 1, props)
+    if OLD: check("the picture has lost its place before the filters go", Plane.at_close is None, Plane.at_close)
     Car.lives = True; running.insert(2, "DiPO.exe"); Car.stop(); Car.begin(); Car.connect()
     check("and is found again", until(lambda: props["car"] == 2 and props["size"] == 0, 5000), props)
 
@@ -1086,7 +1361,7 @@ def stale():
     connected(); Car.mem[Car.ASK_NOT] = 0; Car.menu(3); advance(2000)
     check("the unit's own CarPlay view has the picture", Car.stream and Car.asked_menu)
     n = len(Car.says); press(2, 1)
-    check("the menu never said that it is gone: the picture is asked for anew, as it has no beginning", until(lambda: props["live"] == 2, 40000) and Car.says[n:] == [3, 6, 3], (props, Car.says))
+    check("the menu never said that it is gone: the picture is asked for anew, as it has no beginning", until(lambda: props["live"] == 2, 40000) and Car.says[n:] == [3, Car.OTHER, 3], (props, Car.says))
 
 
 def back():
@@ -1103,8 +1378,15 @@ def busy():
     check("late as it is, it does not ask the phone any more, and the unit's own CarPlay does not come up", not Car.asked_phone and not Car.asked_menu and Car.get(Car.SCREEN + 0x1C) == 0, (Car.asked_phone, Car.says))
     Car.busy = now + 9000; press(2, 1)
     check("nor when it does not even take the call", until(lambda: props["live"] == -2, 8000), props)
-    advance(9000); Car.menu(6); advance(3000); check("again nothing comes up", not Car.asked_phone and not Car.asked_menu)
+    advance(9000); Car.menu(Car.OTHER); advance(3000); check("again nothing comes up", not Car.asked_phone and not Car.asked_menu)
     live()
+
+
+def lateend():
+    """DiPO.exe has much to do as the app is closed, and takes in late that something else is on the screen"""
+    connected(); live(); advance(1000); Car.slow = 600
+    timers.clear(); threads.append(gui); gui.wake, gui.then = now, lambda: 0
+    check("the program ends", until(lambda: "exit 0" in the_log(), 5000), the_log()[-300:]); check("but only once the decoder is closed", Decoder.freed == 1, the_log()[-600:])
 
 
 def leave():
@@ -1143,7 +1425,7 @@ def clock():
     for wait in (1, 30000, 34000, 40000, 66000, 100, 20000, 131000): now += wait; advance(300); got.append(tap())      # skipped, not run through
     check("taps arrive at any time, though the unit's touch times begin anew every 65.5 seconds", all(got), got)
     place(3); advance(1500); place(4); until(lambda: props["live"] == 2, 5000); advance(100); check("and after the home screen", tap())
-    Car.unplug(); advance(1500); Car.connect(); advance(1500); press(2, 1); until(lambda: props["live"] == 2, 5000); check("and after the iPhone was unplugged", tap())
+    Car.unplug(); advance(1500); Car.connect(); advance(1500); press(2, 1); until(lambda: props["live"] == 2, 5000); advance(200 * OLD); check("and after the iPhone was unplugged", tap())
 
 
 def swipes():
@@ -1194,7 +1476,7 @@ def tile():
     check("no touch there is passed on: the unit turns its pages with them", len(Car.fingers) == fingers and not Car.touches, Car.touches)
     place(4); advance(1000); check("nor in full view later", len(Car.fingers) == fingers, Car.touches)
     check("full view has the full size, and touches", drawn["at"] == place_of(10, 56, 748, 856) and drawn["part"] == (1, 1) and tap() and Car.says == [3], (drawn["at"], Car.says))
-    Car.menu(0); place(3); advance(2000); Car.menu(6); check("after the reversing camera it comes back in the tile too", until(lambda: Car.says == [3, 3], 5000), Car.says)
+    Car.menu(0); place(3); advance(2000); Car.menu(Car.OTHER); check("after the reversing camera it comes back in the tile too", until(lambda: Car.says == [3, 3], 5000), Car.says)
     place(2); advance(1500); check("closed, the car has its screen back", props["live"] == 0 and Car.says[-1] == 6 and Decoder.freed == 1, Car.says)
     place(3); advance(1500); Car.menu(3); advance(600); place(3); n = len(Car.says); advance(6000)
     check("in the tile nothing is said against the unit's own CarPlay view", len(Car.says) == n, Car.says[n:])
@@ -1206,7 +1488,7 @@ def smalltile():
 
 
 def connecting():
-    connected(first_size=False); Car.unplug(); advance(1500); place(3); press(2, 1); n = len(Car.says)
+    connected(first_size=False); Car.unplug(); advance(1500); place(4 if OLD else 3); press(2, 1); n = len(Car.says)
     Car.connect(); soon_done.clear(); Car.hum(); Car.put(Car.SESSION, 3); advance(2000)
     check("an iPhone that is still connecting is not asked for its screen yet, and the page says that it is coming", len(Car.says) == n and now_is("car", "live") == (2, 1), (Car.says, props))
     Car.put(Car.SESSION, 4); Car.first_word(); check("once it is connected, it is", until(lambda: props["live"] == 2, 6000) and Car.says[n:] == [3] and not Car.asked_menu, (Car.says, props))
@@ -1423,9 +1705,6 @@ def maptries():
 
 marks = lambda: sorted(f for f in os.listdir(real(HOME + "data")) if f.startswith("share"))
 good_rows = lambda: all(row in {bytes((7 * i + k) % 251 for i in range(748)) for k in range(251)} for row in rows)
-def end_it(): timers.clear(); threads.append(gui); gui.wake, gui.then = now, lambda: 0; advance(3000)
-
-
 def share():
     connected(); live(); advance(16000)
     check("without handing over it is faster, so it stays", drawn["shared"] and re.search(r"shared memory: 0\.\d ms for each picture, it was \d\.\d: used from now on", the_log()) and marks() == ["share-good"], (marks(), re.findall(r".*\[(?:shared|draw)\].*", the_log())))
@@ -1472,7 +1751,7 @@ def direct():
     place(4); check("back again: the new decoder's buffers", until(lambda: props["live"] == 2, 6000) and (advance(2500), seen())[1] and the_log().count("read as they should be") == 2, re.findall(r".*\[shared\].*", the_log()))
     check("and no mark while it is used again: the power may go at any time", "direct-try" not in marks(), marks())
     Car.unplug(); advance(2000); Car.connect(); check("and after the iPhone was unplugged", until(lambda: props["live"] == 2, 9000) and (advance(3500), seen())[1], props)
-    for _ in range(3): Car.menu(0); advance(1500); Car.menu(6); advance(4000)
+    for _ in range(3): Car.menu(0); advance(1500); Car.menu(Car.OTHER); advance(4000)
     check("and after the camera, three times", props["live"] == 2 and good_rows() and not Share.failed, (props, Share.failed[:5]))
     end_it(); check("the app ends while it is so: all is given back", not Share.pieces and not Share.images and "exit 0" in the_log() and marks() == ["share-good"] and "direct-try" not in os.listdir(real(HOME + "data")), (Share.pieces, Share.images))
 
@@ -1520,6 +1799,37 @@ def reverse_end():
     Car.menu(0); advance(2000); press(2, 0); advance(1000); check("ended meanwhile: the note is as it was", Car.get(Car.STATUS) == 0 and props["lent"] == 0, (Car.get(Car.STATUS), props))
 
 
+def camera_twice(word):
+    """the camera comes on once more, at every moment around the one when the phone is asked for its screen again"""
+    connected(); live(); bad = []
+    for ms in range(476, 520, 4):
+        Car.menu(0); advance(300); Car.menu(Car.OTHER); advance(ms); Car.menu(0); advance(60)
+        for _ in range(30):
+            advance(20)
+            if Car.get(Car.SCREEN + 0x1C) not in ((1,) if OLD else (1, 2)): bad.append((ms, "the phone has the screen beside the camera", Car.get(Car.SCREEN + 0x1C))); break
+        Car.menu(word)
+        if not until(lambda: props["live"] == 2 and Car.stream, 6000): bad.append((ms, "CarPlay does not come back", props["live"])); live()
+        if Car.asked_menu: bad.append((ms, "the menu is asked for the car's own page, which ends the app")); Car.asked_menu.clear()
+    check("the camera keeps the screen, and CarPlay comes back by itself after it", not bad, bad)
+
+
+def twice(): camera_twice(Car.OTHER)
+def twice_word(): camera_twice(3)
+
+
+def queuelock():
+    """a program of the car's ended while it had the lock of DiPO.exe's queue, another while it had the ring's"""
+    connected(); abandoned.update(("UI_FUNCDB_QUEUE_SYNC_FUNCTION_07", "DIPOQUEUELOCK")); live(); advance(3000)
+    check("the phone is asked all the same, and the locks are given back", Car.stream and not held, held)
+
+
+def notmade():
+    """a unit whose picture lies under the window, and an app whose page is not made for that"""
+    global QML
+    QML = b""; start(); place(4); advance(1500); Car.connect(); advance(3000)
+    check("it is told as another unit, and nothing is changed", props["car"] == -2 and not Car.written and not Plane.opened and not Plane.checked and "not made for that" in the_log(), (props, Car.written))
+
+
 def early4():
     put(HOME + "data\\dim-60"); put(HOME + "data\\dim-chip"); put(HOME + "data\\map-try"); Dim.begin(); start(); place(3); press(2, 1); advance(500); Dim.server(); advance(500)
     Car.connect(); soon_done.clear(); Car.hum(); Car.put(Car.SESSION, 3); Dim.connect(); advance(400); Car.put(Car.SESSION, 4); Car.first_word(); then = now
@@ -1557,5 +1867,5 @@ broken = [hex(a) for a, n in sizes.items() if bytes(uc.mem_read(a + n, 16)) != b
 check("no write behind a block of memory", not broken, broken)
 errors = [x for x in the_log().splitlines() if "ERROR" in x or " there is no " in x]
 if VERBOSE: print(the_log())
-check("no errors in the log but those expected", STORY in ("mapslow", "mapwrong", "mapdeaf", "mapother", "mapdown", "maptries", "sharedown", "sharetwice", "directstart", "broken", "silent", "busy", "nothing", "gone", "stale", "other", "wrongplaces", "closed", "refused") or CASE == "map_new" or not errors, errors)
+check("no errors in the log but those expected", STORY in ("mapslow", "mapwrong", "mapdeaf", "mapother", "mapdown", "maptries", "sharedown", "sharetwice", "directstart", "broken", "silent", "busy", "nothing", "gone", "stale", "other", "wrongplaces", "closed", "refused", "race", "race2", "toolate", "slow", "strange", "nolist", "notjoined", "nokey", "camerafirst", "covered", "notmade") or CASE == "map_new" or not errors, errors)
 sys.exit(1 if fails else 0)

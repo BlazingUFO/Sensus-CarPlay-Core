@@ -4,6 +4,8 @@
   python build.py [--app FOLDER]                    build/pkg: the app folder as it sits on the unit
   python build.py [--app FOLDER] usb <XX> [part]    the same, then build/usb: the VBF for a USB stick. XX: two capital letters, higher than
                                                     any that were installed before. part: the 8-digit part number it rides on
+  python build.py --fake30                          build/fake30/pkg, for the stories of an IHU 3.0 in tests/test_unit.py: a stand-in takes the place of
+                                                    the unit's filters
 
 FOLDER has app.conf, icon.png and qml/, as example/ does. Its build/ goes there too. If it has *.cpp or *.c files, they are the program's
 window in place of the example's.
@@ -53,7 +55,7 @@ def decoder(tc, flags, out):
                        + "-w -std=c11 -fno-math-errno -ffunction-sections -fdata-sections -DHAVE_AV_CONFIG_H -mfpu=neon".split(), sources + [os.path.join(soft, "decoder.c"), os.path.join(soft, "back.S")], objdir)
 
 
-def program(app, conf, out):
+def program(app, conf, out, fake30=False):
     """the core and the app's own sources, in one program"""
     tc = toolchain.Ihu(SDK, out)
     more = [f for f in (os.path.join(CORE, "coredll_more.spec"), os.path.join(app, "coredll_more.spec")) if os.path.exists(f)]
@@ -69,7 +71,9 @@ def program(app, conf, out):
         shutil.rmtree(objdir, ignore_errors=True)
         os.makedirs(objdir)
         neon = os.path.join(CORE, "convert.c")               # it alone uses the processor's vector unit
-        objs += compile_all(tc.cc, flags, sorted(set(glob.glob(folder + "/*.c")) - {neon}), objdir)
+        sources = set(glob.glob(folder + "/*.c")) - {neon}
+        if fake30 and folder == CORE: sources = sources - {os.path.join(CORE, "graph30.c")} | {os.path.join(HERE, "tests", "fake_graph30.c")}
+        objs += compile_all(tc.cc, flags, sorted(sources), objdir)
         if folder == CORE: objs += compile_all(tc.cc, flags + ["-mfpu=neon"], [neon], objdir)
         objs += compile_all(tc.cxx, flags + tc.cxxflags, sorted(glob.glob(folder + "/*.cpp")), objdir)
     return tc.link(conf["ViewProcess"], objs, ["coredll", "qt"])
@@ -83,8 +87,8 @@ def icon(picture, side, share):
     return canvas
 
 
-def package(app, conf, out):
-    exe, pkg = program(app, conf, out), os.path.join(out, "pkg")
+def package(app, conf, out, fake30=False):
+    exe, pkg = program(app, conf, out, fake30), os.path.join(out, "pkg")
     shutil.rmtree(pkg, ignore_errors=True)
     shutil.copytree(os.path.join(app, "qml"), os.path.join(pkg, "qml"))
     picture = Image.open(os.path.join(app, "icon.png")).convert("RGBA")
@@ -105,13 +109,14 @@ def package(app, conf, out):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--app", default=EXAMPLE)
+    ap.add_argument("--fake30", action="store_true")
     ap.add_argument("usb", nargs="*", help="usb <XX> [part]")
     a = ap.parse_args()
-    if a.usb and not re.fullmatch(r"usb [A-Z]{2}( \d{8})?", " ".join(a.usb)): sys.exit(__doc__)
+    if a.usb and (a.fake30 or not re.fullmatch(r"usb [A-Z]{2}( \d{8})?", " ".join(a.usb))): sys.exit(__doc__)
     app = os.path.abspath(a.app)
-    out = os.path.join(HERE if app == EXAMPLE else app, "build")
+    out = os.path.join(HERE if app == EXAMPLE else app, "build", *(["fake30"] if a.fake30 else []))
     conf = manifest.read_conf(os.path.join(app, "app.conf"))
-    pkg = package(app, conf, out)
+    pkg = package(app, conf, out, a.fake30)
     if a.usb:
         to = os.path.join(out, "usb")
         shutil.rmtree(to, ignore_errors=True)
