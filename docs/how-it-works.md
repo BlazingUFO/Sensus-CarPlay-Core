@@ -61,6 +61,10 @@ the car's, asks the iPhone, and has the menu switch to the car's own CarPlay pag
 times in a car. It cannot be put right after that word without a race against the iPhone's answer. So it is done before: `DiPO.exe` passes over
 a word that equals the one at `STATUS`, and the core notes "CarPlay" there while the camera still has the screen. The menu's "CarPlay" then
 does nothing but set the mark at `INPUT + 0x38`. The core sees the mark, says "other", which gives the screen to the car, and asks as ever.
+The same goes for a camera that comes on again before the phone has been asked: `WAITING` → `LENT`.
+
+The camera can also come on at the very moment of our own call. So `take_notes()` looks at `STATUS`, the owner and the menu's last word in the queue once more, and writes its own
+notes, while it holds the queue's lock and right in front of our word. If the menu was quicker, nothing is written, and its word is looked at first.
 
 ## 3. The ring
 
@@ -193,8 +197,14 @@ before the first question the car is made to take it back once: `let_go()`. That
 The last two rows are what this core did for both before. The newer way writes to `INPUT + 0x40`, and relies on what `DiPO.exe` does with a word that it has noted already. For an IHU 3.0
 neither has been read out of the program yet, so it is not done there.
 
-The rest is [core/graph30.c](../core/graph30.c). `video.c` gives it the pictures in place of the OpenMAX decoder. The tile and the map on the driver display are not there: the
+In the code, what is done differently is in files of its own, and `carplay.c` does not ask which unit it is on: [core/car30.c](../core/car30.c) has what differs in talking with
+`DiPO.exe` (`car` in [core/car.h](../core/car.h)), and [core/plane.c](../core/plane.c) with [core/graph30.c](../core/graph30.c) what differs in decoding and showing (`picture_way` in
+[core/internal.h](../core/internal.h)). Places and numbers are in `BUILDS`. The tile and the map on the driver display are not there: the
 video plane is used in full view only, and the place of `ui` is not known.
+
+What is on the display is one state, `display` in `graph30.c`: `OFF` → `RISING` → `UP` → `LEAVING` → `OFF`, and `COVERED` from any of them when something else takes the display. The display
+tells nobody that its mode has changed, as far as we know, so that is read ten times a second. A mode that is neither ours nor the one from before counts as somebody else's for as long as it stays.
+Only when CarPlay is asked for from the beginning does the mode that is there then count as the car's own.
 
 ### The order that worked
 
