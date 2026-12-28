@@ -30,6 +30,9 @@ These are the app's own pages, rendered on a PC. While CarPlay runs, its picture
 > 0.5.1 ran for a minute and a half, standing still, with one iPhone connection and the reversing camera twice; 0.5.0 before it with the
 > camera four times. The fix for the car's own CarPlay page after the camera has only run in the emulator so far, as the car did not
 > open that page in those runs.
+>
+> **0.6.0-beta, on the branch `testing`, has not run in a car yet.** It is on a rebuilt CarPlay Core, which has been tested in an emulator only.
+> New in it: CarPlay also comes back if the camera comes on again before it was back, which could close the app before.
 
 > [!IMPORTANT]
 > **This project is not affiliated with Volvo or Apple in any way**, and **no Volvo VBF files or firmware are included or will be
@@ -56,7 +59,7 @@ pip install ziglang pillow
 python carplay-core/build.py --app . usb AA
 ```
 
-This makes one file, `build/usb/CarPlayF_v0.5.1.vbf`.
+This makes one file, `build/usb/CarPlayF_v0.6.0-beta.vbf`.
 
 `AA` are the version letters: two capital letters. The car skips a file whose letters it already has, so **use higher ones for
 every new file** (`AB`, `AC`, ... `BA`). Other community apps installed from USB can use the same part number (31667039), so also
