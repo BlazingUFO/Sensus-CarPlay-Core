@@ -199,7 +199,8 @@ neither has been read out of the program yet, so it is not done there.
 
 In the code, what is done differently is in files of its own, and `carplay.c` does not ask which unit it is on: [core/car30.c](../core/car30.c) has what differs in talking with
 `DiPO.exe` (`car` in [core/car.h](../core/car.h)), and [core/plane.c](../core/plane.c) with [core/graph30.c](../core/graph30.c) what differs in decoding and showing (`picture_way` in
-[core/internal.h](../core/internal.h)). Places and numbers are in `BUILDS`. The tile and the map on the driver display are not there: the
+[core/internal.h](../core/internal.h)). The main loop, `run()`, is compiled once for each of the two ways from the same source, and which one runs is chosen once, when
+`DiPO.exe` has been recognised. So a 3.2 does no work for a 3.0 in it. Places and numbers are in `BUILDS`. The tile and the map on the driver display are not there: the
 video plane is used in full view only, and the place of `ui` is not known.
 
 What is on the display is one state, `display` in `graph30.c`: `OFF` → `RISING` → `UP` → `LEAVING` → `OFF`, and `COVERED` from any of them when something else takes the display. The display

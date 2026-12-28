@@ -28,7 +28,10 @@ static const places BUILDS[] = {
   { 0xD9E75D0D, 0xBBA60, 0xC9150, 0xC9154, 0xC915C, 0xC916C, 0xC9170, 0xC917D, 0xC9180, 0xC91B1, 0, 0x34, 0x24, 4, 2, 30, &car_30 },      /* an IHU 3.0, found by kaamo5 */
 };
 const places *build = BUILDS;                          /* the right one from known() on */
-static const picture_way *way = &video_way;            /* and its way, which is needed all the time */
+static unsigned drawn(void) { return screen_drawn; }
+/* video.c and screen.c: an IHU 3.2. It stands here for the compiler to see what is in it, see run() */
+static const picture_way video_way = { 0, 15, 3000, 0, 100, video_start, video_push, video_room, video_stop, video_closed, drawn, 0, 0, 0, 0, 0, 0, 0, 0 };
+static const picture_way *its_way = &video_way;        /* the one of the unit that runs */
 static const u32 unit_size[6] = { 748, 480, 134, 86, 8, 60 };
 static u32 our_size[6] = { FULL_W, FULL_H, 134, 153, 8, 60 };      /* 748 pixels are 134 mm. The last one becomes places.fps */
 static HANDLE dipo;
@@ -140,9 +143,9 @@ static int known(void)
   const picture_way *its = b->kind->way;
   LOG("[car] an %s", b->kind->name);
   if (its->under && !may_under) { LOGE("[car] its picture lies under the window, and this app's page is not made for that. Nothing is changed"); return LINK_OTHER; }
-  build = b; dipo_ui = b->ui; our_size[5] = b->fps; way = its;
-  if (way->found) way->found();
-  carplay_plane = way->under;
+  build = b; dipo_ui = b->ui; our_size[5] = b->fps; its_way = its;
+  if (its->found) its->found();
+  carplay_plane = its->under;
   return LINK_READY;
 }
 
@@ -584,7 +587,9 @@ void set_start_codes(u8 *p, u32 n)
   for (i = 0; i < n; i += 4 + k) { UNIT_BYTES; memcpy(p + i, code, 4); }
 }
 
-static void show_picture(u32 n, u32 now)
+/* what is done for each picture or in each round is given its way by run() */
+#define IN_RUN static inline __attribute__((always_inline))
+IN_RUN void show_picture(const picture_way *way, u32 n, u32 now)
 {
   static int odd;
   h264_info i;
@@ -615,7 +620,7 @@ static void show_picture(u32 n, u32 now)
 /* How long the unit's player has to have left the ring alone before it is emptied. Once is enough to know it, or if it has been ended by us: a moving
  * map fills the ring within a second on a 3.0 (96 % were seen), so there it is way->again_ms from then on. */
 enum { IDLE_MS = 1000 };
-static void read_ring(u32 now)
+IN_RUN void read_ring(const picture_way *way, u32 now)
 {
   u32 end = seen, behind = (ring->put - at + RING) % RING;
   seen = ring->put;
@@ -641,7 +646,7 @@ static void read_ring(u32 now)
     if ((ring->put - at + RING) % RING < behind) { LOGE("[ring] overtaken by the writer while reading"); at = ring->put; lost = 1; break; }
     behind = (ring->put - next + RING) % RING;
     at = next;
-    if (n != 8) show_picture(n, now);
+    if (n != 8) show_picture(way, n, now);
   }
   was_behind = (ring->put - at + RING) % RING;
   if (ring->used > RING / 2 && now - got_moved > (way->under && (count.freed || way->alone()) ? way->again_ms : IDLE_MS) && was_behind < RING / 4 && locked(ring_lock, 20)) {
@@ -711,30 +716,30 @@ static lock placing;
 static void place_under(void)
 {
   static int x, y, w, h;
-  if (!way->under) return;
+  if (!its_way->under) return;
   lock_in(&placing);
   int to_w = full == PLACE_FULL && carplay_live > 0 && !ending ? carplay_w : 0, to_h = to_w ? carplay_h : 0, to_x = to_w ? carplay_x : 0, to_y = to_w ? carplay_y : 0;
-  if (to_x != x || to_y != y || to_w != w || to_h != h) way->place(x = to_x, y = to_y, w = to_w, h = to_h);
+  if (to_x != x || to_y != y || to_w != w || to_h != h) its_way->place(x = to_x, y = to_y, w = to_w, h = to_h);
   lock_out(&placing);
 }
 
 /* ---- the thread that does all this ---- */
-static void end_live(int how)
+static __attribute__((noinline)) void end_live(int how)
 {
-  LOG("[car] end (%d): %u pictures, %u key pictures, %u kB, the largest %u bytes, emptied %u times; decoded %u, drawn %u", how, count.pictures, count.keys, count.bytes >> 10, count.most, count.freed, video_pictures, way->shown());
+  LOG("[car] end (%d): %u pictures, %u key pictures, %u kB, the largest %u bytes, emptied %u times; decoded %u, drawn %u", how, count.pictures, count.keys, count.bytes >> 10, count.most, count.freed, video_pictures, its_way->shown());
   if (gate.hidden) LOG("[ring] the unit's player: %u pictures kept from it, %u times it was faster", gate.hidden, gate.slipped);
   gate.hidden = gate.slipped = 0;
   lent_end(); give_back();
   if (area_was[2]) place_touches(area_was);
-  if (way->under) { carplay_w = 0; place_under(); }      /* before the filters go: an opening one would still put the picture up */
-  way->stop();
+  if (its_way->under) { carplay_w = 0; place_under(); }  /* before the filters go: an opening one would still put the picture up */
+  its_way->stop();
   carplay_w = 0; memset(&stream_is, 0, sizeof stream_is); memset(&count, 0, sizeof count);
   turn_to(IDLE);
   carplay_live = how;
 }
 
 /* how many pictures a second come, are decoded and are drawn, every five seconds: whether the decoder and the screen keep up */
-static void speed(u32 now)
+IN_RUN void speed(const picture_way *way, u32 now)
 {
   static u32 from, came_then, decoded_then, drawn_then;
   static int least;
@@ -760,7 +765,7 @@ static int menu_news(u32 now)
 }
 
 enum { SILENT_MS = 3000, OPENING_MOST_MS = 30000 };    /* pictures come and none is decoded (the first one: way->first_ms); one that is opening is waited for */
-static __attribute__((noinline)) void put_back(void)   /* the app ends: the unit gets its own size. noinline: in worker() it would cost each round something */
+static __attribute__((noinline)) void put_back(void)   /* the app ends: the unit gets its own size. noinline: it is rare */
 {
   int size = carplay_size, late = build->kind->told_late;
   if ((!size && !late) || !look()) return;
@@ -769,55 +774,52 @@ static __attribute__((noinline)) void put_back(void)   /* the app ends: the unit
   log_sync();
 }
 
-static DWORD worker(void *unused)
+/* 1: DiPO.exe has been found, and is one that is known */
+static int find(u32 now)
 {
-  u32 looked = 0, listed = 0, changed = 0, since = 0, tries = 0, decoded = 0, decoded_at = 0, given = 0, reported = 0;
+  static u32 searched;
+  static int may;                                      /* the page may come after us */
+  int retry = may != may_under;
+  if (!retry && searched && now - searched < 2000) return 0;
+  may = may_under;
+  searched = now | 1;
+  if ((carplay_link < 0 && carplay_link != LINK_RIVAL && !retry) || !(dipo_id = programs())) return 0;
+  if (rival || !alone()) { if (carplay_link != LINK_RIVAL) LOG("[car] another app shows CarPlay in this way already: nothing is changed"); carplay_link = LINK_RIVAL; return 0; }
+  dipo = open_process(0, 0, dipo_id);
+  if (!dipo) dipo = open_process(0x1F0FFF, 0, dipo_id);
+  LOG("[car] DiPO.exe is process %x, handle %x, error %u", dipo_id, (u32)dipo, dipo ? 0 : GetLastError());
+  carplay_link = dipo ? known() : LINK_CLOSED;
+  return carplay_link > 0;
+}
+
+static void settle(u32 now) { if (ending || (int)(now - trying) > SETTLE_MS) { trying = 0; no_mark(L"full-try"); } }
+
+/* All that is done while DiPO.exe is there, every 4 ms. 1: the app ends; 0: DiPO.exe has ended.
+ * It is in the program twice, from this one source: worker() gives each its `way` as a constant, so the compiler leaves out of the one for a 3.2 all
+ * that asks for way->under, and calls the decoder directly: a round costs a 3.2 no more than without a 3.0. */
+IN_RUN int run(const picture_way *way, u32 looked)
+{
+  u32 listed = 0, changed = 0, since = 0, tries = 0, decoded = 0, decoded_at = 0, given = 0, reported = 0;
   static u32 asked_at;                                 /* static: rarely needed, and the loop is short of registers */
-  int ready = 0;
-  (void)unused;
-  touch_stack(8);
-  for (;; Sleep(ready ? 4 : 100)) {
+  for (;; Sleep(4)) {
     u32 now = GetTickCount();
-    if (trying && (ending || (int)(now - trying) > SETTLE_MS)) { trying = 0; no_mark(L"full-try"); }
-    if (ending) {                                      /* the unit's own CarPlay page comes next, perhaps: it needs the unit's size */
-      if (ready) put_back();
-      map_trying(0); map_asking(0);                    /* an orderly end: the unit did not go down */
-      if (phase >= WAITING) end_live(LIVE_NO);
-      ending = 2;                                      /* not before: carplay_end() then waits for the decoder, which end_live() stops */
-      return 0;
-    }
-    if (ready && now - listed > 2000) { listed = now; programs(); }
+    if (trying) settle(now);
+    if (ending) return 1;
+    if (now - listed > 2000) { listed = now; programs(); }
     int go = full && wanted && (full == PLACE_FULL || !way->under);
     if (phase && way->under) { way->round(0); place_under(); }
-    int news = phase >= OURS && ready && menu_news(now);
-    if (news || now - looked >= (phase || !ready ? 40u : 250u)) {
+    int news = phase >= OURS && menu_news(now);
+    if (news || now - looked >= (phase ? 40u : 250u)) {
       looked = now;
       if (way->under) way->round(1);
-      static u32 searched;
-      if (!ready) {
-        static int may;                                /* the page may come after us */
-        int retry = may != may_under;
-        if (!retry && searched && now - searched < 2000) continue;
-        may = may_under;
-        searched = now | 1;
-        if ((carplay_link < 0 && carplay_link != LINK_RIVAL && !retry) || !(dipo_id = programs())) continue;
-        if (rival || !alone()) { if (carplay_link != LINK_RIVAL) LOG("[car] another app shows CarPlay in this way already: nothing is changed"); carplay_link = LINK_RIVAL; continue; }
-        dipo = open_process(0, 0, dipo_id);
-        if (!dipo) dipo = open_process(0x1F0FFF, 0, dipo_id);
-        LOG("[car] DiPO.exe is process %x, handle %x, error %u", dipo_id, (u32)dipo, dipo ? 0 : GetLastError());
-        carplay_link = dipo ? known() : LINK_CLOSED;
-        ready = carplay_link > 0;
-        continue;
-      }
       if (!look()) {
         LOGE("[car] DiPO.exe has ended");
         map_gone();
-        calls = 0; ready = 0; area_was[2] = 0; player_gets = ALL; carplay_link = LINK_NONE; carplay_size = 0;      /* its handle stays open: the other thread may be using it */
+        calls = 0; area_was[2] = 0; player_gets = ALL; carplay_link = LINK_NONE; carplay_size = 0;      /* its handle stays open: the other thread may be using it */
         if (phase >= WAITING) { turn_to(WAITING); end_live(LIVE_NO); }      /* there is nobody to give it back to */
-        continue;
+        return 0;
       }
     }
-    if (!ready) continue;
     map_beat(now, (int)is.session);
     static int opened;
     if (!opened && carplay_link == LINK_PHONE) { opened = 1; open_ring(); }
@@ -871,11 +873,11 @@ static DWORD worker(void *unused)
       continue;
     }
     if (is.status == SAID_CAMERA || is.status == SAID_CALL) changed = now;      /* half a second after it ends */
-    read_ring(now);
+    read_ring(way, now);
     if (phase != OURS) continue;
     if (covered) { since = decoded_at = now; decoded = video_pictures; given = count.pictures; continue; }
     if (way->under && way->opening() && now - asked_at < OPENING_MOST_MS) { since = decoded_at = now; given = count.pictures; }
-    speed(now);
+    speed(way, now);
 
     if (video_pictures != decoded) { decoded = video_pictures; decoded_at = now; given = count.pictures; carplay_live = LIVE_YES; if (now - since > 20000) tries = 0; }
     if (carplay_w) {
@@ -899,6 +901,28 @@ static DWORD worker(void *unused)
       give_back(); changed = now; carplay_w = 0; carplay_live = LIVE_ASKED;
     }
   }
+}
+
+static __attribute__((noinline)) int run_32(u32 now) { return run(&video_way, now); }
+static __attribute__((noinline)) int run_30(u32 now) { return run(&plane_way, now); }
+
+static DWORD worker(void *unused)
+{
+  int ready = 0;
+  (void)unused;
+  touch_stack(8);
+  for (;; Sleep(100)) {
+    u32 now = GetTickCount();
+    if (trying) settle(now);
+    if (ending) break;
+    if (its_way->under) its_way->round(1);             /* DiPO.exe has ended, and the display may not be as it was yet */
+    if (find(now) && (ready = its_way->under ? run_30(now) : run_32(now))) break;
+  }
+  /* the unit's own CarPlay page comes next, perhaps: it needs the unit's size */
+  if (ready) put_back();
+  map_trying(0); map_asking(0);                        /* an orderly end: the unit did not go down */
+  if (phase >= WAITING) end_live(LIVE_NO);
+  ending = 2;                                          /* not before: carplay_end() then waits for the decoder, which end_live() stops */
   return 0;
 }
 
@@ -988,7 +1012,7 @@ void carplay_end(void)
   display_show(0);                                     /* the driver display is the car's again */
   ending = 1;
   place_under();                                       /* the picture goes at once */
-  for (int i = 0; i < way->end_rounds && (ending != 2 || display_state > 0); i++) Sleep(20);
+  for (int i = 0; i < its_way->end_rounds && (ending != 2 || display_state > 0); i++) Sleep(20);
   screen_end();
-  way->closed(); map_closed();                         /* not before the car's decoder is free again, and its display as it was */
+  its_way->closed(); map_closed();                     /* not before the car's decoder is free again, and its display as it was */
 }

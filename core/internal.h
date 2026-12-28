@@ -92,7 +92,7 @@ typedef struct {
   int (*wants_key)(void);
   int (*alone)(void);                                  /* the unit's own player has been ended */
 } picture_way;
-extern const picture_way video_way, plane_way;         /* video.c and screen.c: an IHU 3.2; plane.c and graph30.c: a 3.0 */
+extern const picture_way plane_way;                    /* plane.c and graph30.c: an IHU 3.0. That of a 3.2 is in carplay.c */
 void copy_large(u8 *to, const u8 *from, u32 n);        /* memory that is not cached, a multiple of 4 */
 void video_drawn(void);                                /* the picture that video_take gave has been drawn: for the log */
 u32 video_waited(void);                                /* how long ago, in ms, that picture came out of the decoder and was copied */

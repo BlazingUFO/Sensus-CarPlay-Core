@@ -731,8 +731,3 @@ void video_closed(void)                                /* after video_stop: come
   if (shut_for != asked) LOGE("[video] the decoder does not close");
   else LOG("[video] closed, waited for %u ms", GetTickCount() - t);
 }
-
-#ifndef SECOND
-static unsigned drawn(void) { return screen_drawn; }
-const picture_way video_way = { 0, 15, 3000, 0, 100, video_start, video_push, video_room, video_stop, video_closed, drawn, 0, 0, 0, 0, 0, 0, 0, 0 };
-#endif
