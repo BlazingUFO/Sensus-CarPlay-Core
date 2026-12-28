@@ -8,8 +8,9 @@
 #define QT                                             /* how a method is called: on ARM as any function. The test on a PC has its own */
 #endif
 typedef struct { u32 at[16]; } object;                 /* room for any of the classes below */
-typedef struct { u8 shade[WORDS_H][WORDS_W]; char text[170]; int size, stands, wide; volatile int state; } slot;     /* asked for by the one thread (state SOON), answered by the other */
-static slot slots[4];
+typedef struct { u8 shade[2][WORDS_H][WORDS_W]; char of[2][170], text[170]; int size, stands, wide; volatile int state, last; } slot;     /* asked for by the one thread (state SOON), answered by the other */
+static slot slots[4];                                  /* two pictures each: the last one can be shown while the next is drawn */
+static volatile int cannot;                            /* this unit's Qt lacks something */
 enum { LARGER = 3 };                                  /* so that all are above 64 points, from where on Qt fills outlines */
 static struct {
   void *(*string)(void *, const char *, int); QT void (*string_end)(void *);
@@ -36,7 +37,7 @@ static int ready(void)
   GET(painter, g, "??0QPainter@@QAA@PAVQPaintDevice@@@Z"); GET(painter_end, g, "??1QPainter@@QAA@XZ"); GET(set_font, g, "?setFont@QPainter@@QAAXABVQFont@@@Z");
   GET(set_pen, g, "?setPen@QPainter@@QAAXABVQColor@@@Z"); GET(draw, g, "?drawText@QPainter@@QAAXHHABVQString@@@Z");
 #undef GET
-  is = all ? 1 : -1;
+  is = all ? 1 : -1; cannot = !all;
   if (!all) LOG("[words] the unit's Qt cannot draw them");
   return all;
 }
@@ -56,13 +57,14 @@ static int paint(slot *s)
   q.set_font(&painter, &font); q.set_pen(&painter, &pen); q.draw(&painter, 0, s->stands * LARGER, &cut);
   q.painter_end(&painter);
   const u8 *from = q.bits(&image);
-  int row = q.row(&image), ok = from && row >= WORDS_W * LARGER * 4;
+  int next = !s->last, row = q.row(&image), ok = from && row >= WORDS_W * LARGER * 4;
   if (ok) for (int y = 0; y < WORDS_H; y++, from += row * LARGER) for (int x = 0; x < WORDS_W; x++) {
     u32 sum = 0;
     for (int k = 0; k < LARGER * LARGER; k++) sum += from[k / LARGER * row + (x * LARGER + k % LARGER) * 4 + 3];
-    s->shade[y][x] = (u8)(sum / (LARGER * LARGER));
+    s->shade[next][y][x] = (u8)(sum / (LARGER * LARGER));
   }
   q.measure_end(&measure); q.font_end(&font); q.string_end(&cut); q.string_end(&text); q.string_end(&name); q.image_end(&image);
+  if (ok) { fmt(s->of[next], sizeof s->of[next], "%s", s->text); __sync_synchronize(); s->last = next; }
   return ok;
 }
 
@@ -75,12 +77,14 @@ void words_beat(void)
     int ok = paint(s);
     __sync_synchronize();
     s->state = ok ? WORDS_DONE : WORDS_NEVER;
+    return;                                            /* one at a time: this thread draws the phone's picture too */
   }
 }
 
 int words_ask(int line, const char *text, int size, int stands, int wide)
 {
   slot *s = &slots[line];
+  if (cannot) return WORDS_NEVER;
   if (wide > WORDS_W) wide = WORDS_W;
   int state = s->state;
   __sync_synchronize();
@@ -91,4 +95,10 @@ int words_ask(int line, const char *text, int size, int stands, int wide)
   s->state = WORDS_SOON;
   return WORDS_SOON;
 }
-const u8 *words_shade(int line) { return slots[line].shade[0]; }
+const u8 *words_shade(int line, const char **of)
+{
+  int k = slots[line].last;
+  __sync_synchronize();
+  *of = slots[line].of[k];
+  return slots[line].shade[k][0];
+}

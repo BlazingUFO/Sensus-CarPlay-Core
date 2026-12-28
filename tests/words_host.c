@@ -1,6 +1,6 @@
 /* words_host.c - src/words.c and src/strip.c on the PC, against a real Qt 5.1 (32 bits, made with MSVC). Run by tests/words.py.
  *
- *   words_host <folder with Qt5Gui.dll> <result file> <font file or -> <what: beat, late, lacks> @<file with sign, distance, road, song, ... with a 0 between; a song that begins with "lanes " is lanes>
+ *   words_host <folder with Qt5Gui.dll> <result file> <font file or -> <what: beat, late, hurry, lacks> @<file with sign, distance, road, song, ... with a 0 between; a song that begins with "lanes " is lanes>
  *
  * The names on the unit are the ones MSVC gives for ARM; here they are changed to those for x86. */
 #include <stdio.h>
@@ -50,7 +50,8 @@ int main(int n, char **a)
   f = fopen(a[2], "wb");
   for (line = part; line + 3 < part + parts; line += 4) {
     printf("strip %d\n", says(line)); put(f);      /* before the page's thread has been there */
-    if (beat) words_beat();
+    if (!strcmp(a[4], "hurry") && line + 7 >= part + parts) for (int i = 0; i < 12; i++) { words_beat(); says(line); }      /* the page's thread was busy until the last */
+    if (beat) for (int i = 0; i < 8; i++) words_beat();
     printf("strip %d\n", says(line)); put(f);
   }
   fclose(f); printf("sheets %d\n", sheet); fflush(stdout);
