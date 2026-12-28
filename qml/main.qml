@@ -74,6 +74,7 @@ Item {
     property int transparency: 20                  // of the card with the next turn on that live map, in percent
     property int mapWidth: 0                        // the live map's picture in a size of its own, for a driver display theme that shows more; 0: 640x480
     property int mapHeight: 0
+    property int mapFill: 0                         // 1: that picture over all of the plane, for a driver display that stretches it to its own shape
     property int mapArea: 0                         // how much of the live map the driver display's theme leaves free: 0 as the car's own, 1 larger, 2 all of it
     property int picturesAhead: 4                   // how many pictures the phone sends over a cable before an answer; fewer is quicker to the touch
     property int pages: 0                          // 1: these pages although the phone's picture could be shown, from the small view's gear
@@ -412,10 +413,14 @@ Item {
                 Text { x: 24; y: 88; width: parent.width - 48; wrapMode: Text.WordWrap; color: plane.soft; font.pixelSize: 21
                        text: "How much of the live map shows on the driver display. Standard is the car's own look. Larger and Full are for a driver display theme with a bigger opening for the map: the phone then spreads its map and signs over it. It takes hold when the phone next connects" }
             }
-            Step { objectName: "mapWidth"; width: parent.width; height: 116; name: "Live map picture: width"; hint: "For a driver display theme of its own: the size of the picture the phone draws for it, up to 1920x1080, to the point. Auto is 640x480. A larger one is more work for the unit; at the next connection"
-                   now: plane.mapWidth; lo: 0; hi: 1920; by: 20; zero: "Auto"; onPicked: plane.command(19, now === 0 ? 640 : value < 200 ? 0 : value) }
+            Step { objectName: "mapWidth"; width: parent.width; height: 116; name: "Live map picture: width"; hint: "For a driver display theme of its own: the size of its opening for the map, to the point. More than 1920x1080 is asked for smaller in the same shape. Auto is 640x480. A larger one is more work for the unit; at the next connection"
+                   now: plane.mapWidth; lo: 0; hi: 3840; by: 20; zero: "Auto"; onPicked: plane.command(19, now === 0 ? 640 : value < 200 ? 0 : value) }
             Step { objectName: "mapHeight"; width: parent.width; height: 116; name: "Live map picture: height"; hint: "Width and height go together: with either on Auto the picture is 640x480"
-                   now: plane.mapHeight; lo: 0; hi: 1920; by: 20; zero: "Auto"; onPicked: plane.command(20, now === 0 ? 480 : value < 200 ? 0 : value) }
+                   now: plane.mapHeight; lo: 0; hi: 3840; by: 20; zero: "Auto"; onPicked: plane.command(20, now === 0 ? 480 : value < 200 ? 0 : value) }
+            Card {
+                objectName: "mapFill"; width: parent.width; height: 88
+                Choice { width: parent.width; height: 88; name: "Live map picture: on the display"; values: [0, 1]; texts: ["Keep shape", "Fill"]; now: plane.mapFill; onPicked: plane.command(21, value) }
+            }
         }
     }
 }

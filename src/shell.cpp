@@ -190,10 +190,11 @@ public:
     case 16: if (v < 0 || v > 100) return; g_set.card_transparency = v; break;
     case 17: if (v < 1 || v > 12) return; g_set.unacked = v; break;
     case 19: case 20: {                                  /* the live map's picture in a size of its own; 0: 640x480 again. One alone is nothing, so the other comes with it */
-      if (v < 0 || v > 1920) return;
+      if (v < 0 || v > 3840) return;
       if (!v) g_set.live_w = g_set.live_h = 0;
       else { if (what == 19) g_set.live_w = v; else g_set.live_h = v; if (!g_set.live_w) g_set.live_w = 640; if (!g_set.live_h) g_set.live_h = 480; }
       break; }
+    case 21: g_set.live_fill = v != 0; break;           /* a picture of a size of its own over all of the plane */
     case 18: if (v < 0 || v > 2) return; g_set.live_area = v; g_set.live_edge_x = g_set.live_edge_top = g_set.live_edge_y = -1; break;      /* how much of the live map the driver display's theme leaves free; exact numbers from the file give way to it; at the next connection */      /* pictures the phone sends ahead over a cable; it takes hold at the next connection */
     case 15: if (v < 60 || v > 400) return; g_set.dpi = v; break;
     case 13: if (pages != (v != 0)) { pages = v != 0; LOG("[view] %s", pages ? "the pages, with the phone's picture put away" : "back to the phone's picture"); set("pages", pages); show(); } return;
@@ -441,7 +442,7 @@ private:
   void showSettings()
   {
     told_size = resolution();
-    set("resolution", resolution()); set("fps", g_set.fps); set("size", g_set.size); set("dpi", g_set.dpi); set("dpiNormal", session_dpi_normal()); set("oldUnit", ihu30()); set("mapHeld", plane_held() || (old_unit() && clusterout_held())); set("night0", g_set.night); set("mic", g_set.mic); set("wireless", g_set.wireless); set("display", g_set.display); set("map", g_set.map); set("fullScreen", g_set.full); set("transparency", g_set.card_transparency); set("picturesAhead", g_set.unacked); set("mapArea", g_set.live_area); set("mapWidth", g_set.live_w); set("mapHeight", g_set.live_h);
+    set("resolution", resolution()); set("fps", g_set.fps); set("size", g_set.size); set("dpi", g_set.dpi); set("dpiNormal", session_dpi_normal()); set("oldUnit", ihu30()); set("mapHeld", plane_held() || (old_unit() && clusterout_held())); set("night0", g_set.night); set("mic", g_set.mic); set("wireless", g_set.wireless); set("display", g_set.display); set("map", g_set.map); set("fullScreen", g_set.full); set("transparency", g_set.card_transparency); set("picturesAhead", g_set.unacked); set("mapArea", g_set.live_area); set("mapWidth", g_set.live_w); set("mapHeight", g_set.live_h); set("mapFill", g_set.live_fill);
     set("version", APP_VERSION);
   }
 

@@ -62,6 +62,8 @@ typedef struct {
                                                           1: a theme with a larger opening; 2: all of the plane. The phone lays its map and signs out for it */
   int live_w, live_h;                                  /* 0: the live map is asked for as 640x480, the size of the plane. Else a picture of this size, for a driver display that
                                                           shows more; it is fitted into the plane, see plane.c. Not on an IHU 3.0 */
+  int live_fill;                                       /* 1: a picture of a size of its own fills the whole plane, whatever its shape, for a driver display that stretches the
+                                                          plane over an opening of that shape. 0: it keeps its shape on the plane, with black beside it */
   int live_edge_x, live_edge_top, live_edge_y;         /* -1: by live_area. Else what the theme covers at each side, above and below, in points of the plane of 640x480 */
   int touch_micros;                                    /* 1: touches timed in microseconds as up to 3.3.0, should a phone want that; 0: nanoseconds */
   int map_theme;                                       /* an override of how the driver display's map is drawn. 0: follow the app's Theme (day and night as the car, like the big picture); 1 light; 2 dark. Was settings.txt onlyas the car, 1: light, 2: dark. A Pixel 10 does it; not seen in a car */
@@ -124,8 +126,9 @@ void session_map_over(void);                           /* it cannot be shown: th
 int ihu30(void);                                       /* 1: an IHU 3.0, whose driver display maps are off until they are asked for */
 int old_unit(void);                                    /* 1: an IHU 3.0 */
 int session_map_size(int *w, int *h);                  /* 1: this session's live map was asked for in a size of its own, and which */
-static inline void live_fit(int w, int h, int *dw, int *dh)      /* a picture of w x h on the plane of 640x480: as large as it goes in its own shape */
+static inline void live_fit(int w, int h, int fill, int *dw, int *dh)      /* a picture of w x h on the plane of 640x480: as large as it goes in its own shape, or over all of it */
 {
+  if (fill) { *dw = 640; *dh = 480; return; }
   if (w * 480 >= h * 640) { *dw = 640; *dh = (h * 640 / w) & ~1; } else { *dh = 480; *dw = (w * 480 / h) & ~1; }
   if (*dw < 2) *dw = 2;
   if (*dh < 2) *dh = 2;

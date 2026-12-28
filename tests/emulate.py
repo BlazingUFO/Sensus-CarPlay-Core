@@ -1770,12 +1770,18 @@ def live_map(part):
         emit("command(int,int)", 19, 401); emit("command(int,int)", 20, 399); unplug(); advance(2500); p = connect(); a = seen(still())
         spots = [(x, y) for x in range(79, 561, 7) for y in range(0, 480, 7)]; off = [(x, y) for x, y in spots if a(x, y) != usual(199 + (x - 79) * 401 // 482 - 80, 40 + y * 399 // 480)]
         check("odd numbers too, to the point: 401x399 with 399 and 81 left empty", (offer()[1], offer()[3], offer()[4]) == (1, 399, 81) and not off and a(78, 240) == (0, 0, 0) and a(561, 240) == (0, 0, 0), (offer(), off[:5]))
+        emit("command(int,int)", 19, 400); emit("command(int,int)", 20, 400); emit("command(int,int)", 21, 1); unplug(); advance(2500); p = connect(); a = seen(still())
+        spots = [(x, y) for x in range(0, 640, 7) for y in range(0, 480, 7)]; off = [(x, y) for x, y in spots if a(x, y) != usual(200 + x * 400 // 640 - 80, 40 + y * 400 // 480)]
+        check("Fill: the same 400x400 over all of the plane, for a display that stretches it back", not off and "all of it, whatever its shape" in the_log(), off[:5])
+        emit("command(int,int)", 19, 2400); emit("command(int,int)", 20, 700); unplug(); advance(2500); p = connect()
+        check("a display of 2400x700: half of it in the same shape, 1200x350, the middle of 1280x720", (offer()[1], offer()[3], offer()[4]) == (2, 80, 370) and "1/2 of it is asked for" in the_log(), offer())
+        emit("command(int,int)", 21, 0)
         emit("command(int,int)", 19, 900); emit("command(int,int)", 20, 909); unplug(); advance(2500); p = connect()
         check("900x909 is the middle of 1920x1080", (offer()[1], offer()[3], offer()[4]) == (3, 1020, 171) and "asked for in 900x909" in the_log(), offer())
         emit("command(int,int)", 19, 1000); emit("command(int,int)", 20, 600); unplug(); advance(2500); p = connect()
         check("1000x600 the middle of 1280x720", (offer()[1], offer()[3], offer()[4]) == (2, 280, 120), offer())
-        emit("command(int,int)", 19, 1900); emit("command(int,int)", 20, 1900); unplug(); advance(2500); p = connect()
-        check("a size no phone sends: 640x480 as ever, and the log says why", (offer()[1], offer()[3]) == (1, 160) and "is not asked for" in the_log(), offer())
+        emit("command(int,int)", 19, 150); emit("command(int,int)", 20, 150); unplug(); advance(2500); p = connect()
+        check("too small to be a picture: 640x480 as ever, and the log says why", (offer()[1], offer()[3]) == (1, 160) and "is not asked for" in the_log(), offer())
         emit("command(int,int)", 20, 0); check("Auto puts both back", props["mapWidth"] == 0 and props["mapHeight"] == 0 and "live_map_width = 0" in open(os.path.join(DATA, "settings.txt")).read())
         return
     if part == 0:

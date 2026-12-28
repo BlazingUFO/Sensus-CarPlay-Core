@@ -430,7 +430,7 @@ static void paint(int k, const cluster_picture *p, int turn)       /* the W x H 
   static u32 line[W] __attribute__((aligned(64)));     /* the memory is slow to write in small pieces */
   static u32 wide_row[1920 + 16] __attribute__((aligned(64)));      /* a row of a picture of another size, before it is fitted */
   static u16 from_x[W];                                /* which of its points each point of the plane shows */
-  static int fit_w, fit_h, fit_dw, fit_dh;
+  static int fit_w, fit_h, fit_fill, fit_dw, fit_dh;
   int left = ((p->w - W) / 2) & ~1, top = ((p->h - H) / 2) & ~1;
   int pw, ph, sized = session_map_size(&pw, &ph), ox = 0, oy = 0, n = W, odd = 0;
   if (sized) {                                         /* the middle of what came, fitted into the plane in its own shape, black beside it. The nearest point is taken */
@@ -439,8 +439,8 @@ static void paint(int k, const cluster_picture *p, int turn)       /* the W x H 
     if (pw > 1920) pw = 1920;
     left = (p->w - pw) / 2; top = (p->h - ph) / 2;     /* to the point, odd too: where the phone puts it */
     odd = left & 1; left -= odd;                       /* a row is converted from an even point on, two of them share their colour */
-    if (pw != fit_w || ph != fit_h) {
-      fit_w = pw; fit_h = ph; live_fit(pw, ph, &fit_dw, &fit_dh);
+    if (pw != fit_w || ph != fit_h || fit_fill != g_set.live_fill) {
+      fit_w = pw; fit_h = ph; fit_fill = g_set.live_fill; live_fit(pw, ph, fit_fill, &fit_dw, &fit_dh);
       for (int i = 0; i < fit_dw; i++) from_x[i] = (u16)(i * pw / fit_dw);
     }
     ox = (W - fit_dw) / 2; oy = (H - fit_dh) / 2;

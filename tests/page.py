@@ -115,7 +115,8 @@ check("then twenty at a time, up and down", commands == [(19, 920), (19, 880)], 
 _f = _w.mapToScene(QPointF(_w.width() - 124, _w.height() / 2)); _g = _w.mapToScene(QPointF(_w.width() - 322, _w.height() / 2)); commands.clear(); tap(int(_f.x()), int(_f.y())); tap(int(_g.x()), int(_g.y()))
 check("and one at a time, for a number like 909", commands == [(19, 901), (19, 899)], commands)
 root.setProperty("mapWidth", 200); commands.clear(); tap(int(_c2.x()), int(_c2.y())); check("below 200 it is Auto again", commands == [(19, 0)], commands); root.setProperty("mapWidth", 0)
-_card = root.findChild(QObject, "mapHeight"); check("the advanced screen fits", _card.mapToScene(QPointF(0, _card.height())).y() <= 56 + 856, _card.mapToScene(QPointF(0, _card.height())).y())
+commands.clear(); tap(*find("Fill")); check("Fill sends command 21", commands == [(21, 1)], commands)
+_card = root.findChild(QObject, "mapFill"); check("the advanced screen fits", _card.mapToScene(QPointF(0, _card.height())).y() <= 56 + 856, _card.mapToScene(QPointF(0, _card.height())).y())
 tap(*find("Back")); check("back closes the advanced screen", root.property("advanced") is False)
 
 for label, want in (("1080p", (3, 1080)), ("60", (4, 60)), ("Dark", (6, 2))):

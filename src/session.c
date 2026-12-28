@@ -298,11 +298,16 @@ void session_open(int wireless)
     t_ours = !g_set.map_card && !turn_refused;
     int pw = g_set.live_w, ph = g_set.live_h, coded_w = 0, coded_h = 0, card = STRIP_Y + STRIP_H + 6;      /* card: the lowest that leaves our card out, in rows of the plane */
     if (g_set.live_w || g_set.live_h) {                /* a picture of another size, for a driver display that shows more than the car's own theme does */
+      for (int k = 2; k <= 8 && pw >= 200 && ph >= 200 && !aa_map_coded(pw, ph, 0, 0); k++) {      /* larger than a phone sends, as a display of 2400x700: the same shape, a half, a third... of it */
+        if (!aa_map_coded(g_set.live_w / k, g_set.live_h / k, 0, 0)) continue;
+        pw = g_set.live_w / k; ph = g_set.live_h / k;
+        LOG("[session] the live map in %dx%d is more than a phone sends: 1/%d of it is asked for, the same shape", g_set.live_w, g_set.live_h, k);
+      }
       if (old_unit() || pw < 200 || ph < 200 || !aa_map_coded(pw, ph, &coded_w, &coded_h))
-        LOG("[session] the live map in %dx%d is not asked for: %s. It stays 640x480", g_set.live_w, g_set.live_h, old_unit() ? "an IHU 3.0 draws it another way" : "from 200x200 up to 1920x1080 or 1080x1920 is what a phone sends");
+        LOG("[session] the live map in %dx%d is not asked for: %s. It stays 640x480", g_set.live_w, g_set.live_h, old_unit() ? "an IHU 3.0 draws it another way" : "from 200x200 on, and a shape that fits 1920x1080 or 1080x1920 when made smaller, is what a phone sends");
       else {
         int dw, dh;
-        live_fit(pw, ph, &dw, &dh);
+        live_fit(pw, ph, g_set.live_fill, &dw, &dh);
         c.map_pic_w = pw; c.map_pic_h = ph;
         if (g_set.live_edge_x < 0) c.map_edge_x = c.map_edge_x * pw / dw;      /* the three choices are in points of the plane; numbers from the file are in points of this picture */
         if (g_set.live_edge_top < 0) c.map_edge_top = c.map_edge_top * ph / dh;
@@ -310,7 +315,7 @@ void session_open(int wireless)
         if (c.map_edge_x > pw * 2 / 5) c.map_edge_x = pw * 2 / 5;
         if (c.map_edge_top + c.map_edge_y > ph * 4 / 5) c.map_edge_top = c.map_edge_y = 0;
         card = card > (H_PLANE - dh) / 2 ? (card - (H_PLANE - dh) / 2) * ph / dh : 0;
-        LOG("[session] the live map is asked for in %dx%d, the middle of a picture of %dx%d, and shown as %dx%d on the plane of 640x480; covered: %d at each side, %d above, %d below", pw, ph, coded_w, coded_h, dw, dh, c.map_edge_x, c.map_edge_top, c.map_edge_y);
+        LOG("[session] the live map is asked for in %dx%d, the middle of a picture of %dx%d, and shown as %dx%d on the plane of 640x480 (%s); covered: %d at each side, %d above, %d below", pw, ph, coded_w, coded_h, dw, dh, g_set.live_fill ? "all of it, whatever its shape" : "in its own shape", c.map_edge_x, c.map_edge_top, c.map_edge_y);
       }
     }
     if (t_ours) { if (c.map_edge_top < card) c.map_edge_top = card; c.protocol = 43; }      /* the lowest that leaves the card out. From 5.0 on other things change as well */
