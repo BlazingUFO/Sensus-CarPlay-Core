@@ -412,7 +412,7 @@ Item {
                 Text { x: 24; y: 88; width: parent.width - 48; wrapMode: Text.WordWrap; color: plane.soft; font.pixelSize: 21
                        text: "How much of the live map shows on the driver display. Standard is the car's own look. Larger and Full are for a driver display theme with a bigger opening for the map: the phone then spreads its map and signs over it. It takes hold when the phone next connects" }
             }
-            Step { objectName: "mapWidth"; width: parent.width; height: 116; name: "Live map picture: width"; hint: "For a driver display theme of its own: the size of the picture the phone draws for it, up to 1920x1080. Auto is 640x480. A larger one is more work for the unit; at the next connection"
+            Step { objectName: "mapWidth"; width: parent.width; height: 116; name: "Live map picture: width"; hint: "For a driver display theme of its own: the size of the picture the phone draws for it, up to 1920x1080, to the point. Auto is 640x480. A larger one is more work for the unit; at the next connection"
                    now: plane.mapWidth; lo: 0; hi: 1920; by: 20; zero: "Auto"; onPicked: plane.command(19, now === 0 ? 640 : value < 200 ? 0 : value) }
             Step { objectName: "mapHeight"; width: parent.width; height: 116; name: "Live map picture: height"; hint: "Width and height go together: with either on Auto the picture is 640x480"
                    now: plane.mapHeight; lo: 0; hi: 1920; by: 20; zero: "Auto"; onPicked: plane.command(20, now === 0 ? 480 : value < 200 ? 0 : value) }

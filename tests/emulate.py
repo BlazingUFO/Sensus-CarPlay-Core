@@ -1767,8 +1767,11 @@ def live_map(part):
         check("black beside it on the display", all(a(x, y) == (0, 0, 0) for x in (0, 40, 79, 560, 600, 639) for y in (0, 240, 479)))
         spots = [(x, y) for x in range(80, 560, 7) for y in range(0, 480, 7)]; off = [(x, y) for x, y in spots if a(x, y) != usual(200 + (x - 80) * 400 // 480 - 80, 40 + y * 400 // 480)]
         check("and its middle 400x400 fills the 480x480 between: every point is the one of the picture it stands for", not off and len({a(x, y) for x, y in spots}) > 8, off[:5])
-        emit("command(int,int)", 19, 900); emit("command(int,int)", 20, 900); unplug(); advance(2500); p = connect()
-        check("900x900 is the middle of 1920x1080", (offer()[1], offer()[3], offer()[4]) == (3, 1020, 180), offer())
+        emit("command(int,int)", 19, 401); emit("command(int,int)", 20, 399); unplug(); advance(2500); p = connect(); a = seen(still())
+        spots = [(x, y) for x in range(79, 561, 7) for y in range(0, 480, 7)]; off = [(x, y) for x, y in spots if a(x, y) != usual(199 + (x - 79) * 401 // 482 - 80, 40 + y * 399 // 480)]
+        check("odd numbers too, to the point: 401x399 with 399 and 81 left empty", (offer()[1], offer()[3], offer()[4]) == (1, 399, 81) and not off and a(78, 240) == (0, 0, 0) and a(561, 240) == (0, 0, 0), (offer(), off[:5]))
+        emit("command(int,int)", 19, 900); emit("command(int,int)", 20, 909); unplug(); advance(2500); p = connect()
+        check("900x909 is the middle of 1920x1080", (offer()[1], offer()[3], offer()[4]) == (3, 1020, 171) and "asked for in 900x909" in the_log(), offer())
         emit("command(int,int)", 19, 1000); emit("command(int,int)", 20, 600); unplug(); advance(2500); p = connect()
         check("1000x600 the middle of 1280x720", (offer()[1], offer()[3], offer()[4]) == (2, 280, 120), offer())
         emit("command(int,int)", 19, 1900); emit("command(int,int)", 20, 1900); unplug(); advance(2500); p = connect()

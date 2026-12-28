@@ -296,7 +296,7 @@ void session_open(int wireless)
     if (c.map_edge_top + c.map_edge_y > 400) { c.map_edge_top = 44; c.map_edge_y = 72; }
     LOG("[session] the live map: the phone is told that %d points at each side, %d above and %d below are covered on the driver display (area %d)", c.map_edge_x, c.map_edge_top, c.map_edge_y, g_set.live_area);
     t_ours = !g_set.map_card && !turn_refused;
-    int pw = g_set.live_w & ~1, ph = g_set.live_h & ~1, coded_w = 0, coded_h = 0, card = STRIP_Y + STRIP_H + 6;      /* card: the lowest that leaves our card out, in rows of the plane */
+    int pw = g_set.live_w, ph = g_set.live_h, coded_w = 0, coded_h = 0, card = STRIP_Y + STRIP_H + 6;      /* card: the lowest that leaves our card out, in rows of the plane */
     if (g_set.live_w || g_set.live_h) {                /* a picture of another size, for a driver display that shows more than the car's own theme does */
       if (old_unit() || pw < 200 || ph < 200 || !aa_map_coded(pw, ph, &coded_w, &coded_h))
         LOG("[session] the live map in %dx%d is not asked for: %s. It stays 640x480", g_set.live_w, g_set.live_h, old_unit() ? "an IHU 3.0 draws it another way" : "from 200x200 up to 1920x1080 or 1080x1920 is what a phone sends");

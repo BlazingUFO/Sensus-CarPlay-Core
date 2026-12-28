@@ -432,18 +432,19 @@ static void paint(int k, const cluster_picture *p, int turn)       /* the W x H 
   static u16 from_x[W];                                /* which of its points each point of the plane shows */
   static int fit_w, fit_h, fit_dw, fit_dh;
   int left = ((p->w - W) / 2) & ~1, top = ((p->h - H) / 2) & ~1;
-  int pw, ph, sized = session_map_size(&pw, &ph), ox = 0, oy = 0, n = W;
+  int pw, ph, sized = session_map_size(&pw, &ph), ox = 0, oy = 0, n = W, odd = 0;
   if (sized) {                                         /* the middle of what came, fitted into the plane in its own shape, black beside it. The nearest point is taken */
     if (pw > p->w) pw = p->w;
     if (ph > p->h) ph = p->h;
     if (pw > 1920) pw = 1920;
-    left = ((p->w - pw) / 2) & ~1; top = ((p->h - ph) / 2) & ~1;
+    left = (p->w - pw) / 2; top = (p->h - ph) / 2;     /* to the point, odd too: where the phone puts it */
+    odd = left & 1; left -= odd;                       /* a row is converted from an even point on, two of them share their colour */
     if (pw != fit_w || ph != fit_h) {
       fit_w = pw; fit_h = ph; live_fit(pw, ph, &fit_dw, &fit_dh);
       for (int i = 0; i < fit_dw; i++) from_x[i] = (u16)(i * pw / fit_dw);
     }
     ox = (W - fit_dw) / 2; oy = (H - fit_dh) / 2;
-    n = (pw + 15) & ~15;                               /* rows are converted sixteen points at a time */
+    n = (pw + odd + 15) & ~15;                         /* rows are converted sixteen points at a time */
     if (left + n > p->w) n = (p->w - left) & ~15;
   }
   u8 *to = mem[k];
@@ -462,7 +463,7 @@ static void paint(int k, const cluster_picture *p, int turn)       /* the W x H 
       int row = top + (r - oy) * ph / fit_dh, c = row / 2 * p->uv_row + left / 2;
       row_to_bgra(wide_row, p->y + row * p->y_row + left, p->u + c, p->v + c, n);
       for (int i = 0; i < ox; i++) line[i] = line[W - 1 - i] = 0xFF000000u;
-      for (int i = 0; i < fit_dw; i++) line[ox + i] = wide_row[from_x[i] < n ? from_x[i] : n - 1];
+      for (int i = 0; i < fit_dw; i++) line[ox + i] = wide_row[from_x[i] + odd < n ? from_x[i] + odd : n - 1];
     }
     if (turn) strip_row(r, line, 0, W);
     if (dim < 256) for (int i = 0; i < W; i++) { u32 x = line[i]; line[i] = 0xFF000000u | ((x & 0xFF) * dim >> 8) | ((((x >> 8) & 0xFF) * dim >> 8) << 8) | ((((x >> 16) & 0xFF) * dim >> 8) << 16); }
