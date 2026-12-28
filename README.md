@@ -13,7 +13,8 @@ What is different from Lysview:
 * **CarPlay in the tile.** After the home button CarPlay goes on in the tile on the home screen, in landscape and as wide as the tile. A tap on
   it leads back to full view.
 * The browser, news, Wikipedia, the game and the YouTube tile are gone, and with them the second program and its firewall rules.
-* The iPhone is asked for up to 60 pictures a second, and each is drawn as soon as it is decoded.
+* The iPhone is asked for up to 60 pictures a second. New in 0.4.0: they go from the video decoder to the screen without a copy, and none waits for the
+  next one. In our car a picture was on the screen about 18 ms after it came, down from about 70 ms.
 
 | Opening | When CarPlay has given the screen back | Tile, no iPhone yet |
 |---|---|---|
@@ -25,7 +26,8 @@ These are the app's own pages, rendered on a PC. While CarPlay runs, its picture
 > **Installing unofficial software can permanently damage your car's head unit.** This software is provided as is, with no
 > warranty. You use it entirely at your own risk, and the authors accept no responsibility for any damage.
 >
-> It has run in **one car**, an XC40 with an IHU 3.2. 0.3.1 is the last version that was tried there, with the map on the driver display.
+> It has run in **one car**, an XC40 with an IHU 3.2. The code of 0.4.0 ran there for nine minutes, as 0.3.6 and with the map on the
+> driver display.
 
 > [!IMPORTANT]
 > **This project is not affiliated with Volvo or Apple in any way**, and **no Volvo VBF files or firmware are included or will be
@@ -52,7 +54,7 @@ pip install ziglang pillow
 python carplay-core/build.py --app . usb AA
 ```
 
-This makes one file, `build/usb/CarPlayF_v0.3.6.vbf`.
+This makes one file, `build/usb/CarPlayF_v0.4.0.vbf`.
 
 `AA` are the version letters: two capital letters. The car skips a file whose letters it already has, so **use higher ones for
 every new file** (`AB`, `AC`, ... `BA`). Other community apps installed from USB can use the same part number (31667039), so also
