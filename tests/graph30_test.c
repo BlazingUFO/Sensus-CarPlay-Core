@@ -3,7 +3,6 @@
  * should with them, not that the unit behaves like them. Built and run by tests/test_graph30.py.
  *
  * By Salru13 and KxP, for Android Auto+ (https://github.com/aaayd/SensusAndroidAutoPlus), changed for CarPlay. */
-#define OTHER_MODE_MS 600u
 #include "../core/graph30.c"
 #include <stdio.h>
 #include <stdarg.h>
@@ -217,7 +216,7 @@ static void picture(int whole) { u8 p[300] = { 0, 0, 0, 1, (u8)(whole ? 0x65 : 0
 static int until(volatile int *what, int is_, int ms) { for (int t = 0; t < ms && *what != is_; t += 5) Sleep(5); return *what == is_; }
 static int until_state(int s, int ms) { for (int t = 0; t < ms && graph30_state() != s; t += 5) Sleep(5); return graph30_state() == s; }
 static int refs(void) { int n = 0; for (int i = 1; i < KINDS; i++) if (i != OUT_SAMPLE) n += things[i].refs; return n; }
-static int before_up(void) { return gate && !on; }
+static int before_up(void) { return gate && display == OFF; }
 static int untouched(void) { return !strstr(calls, "show") && !strstr(calls, "disp") && !strstr(calls, "hide"); }
 static void up(void) { graph30_open(1280, 720, 320, 640, 748, 856); graph30_give(stream, (u32)settings_of(1280, 720)); graph30_place(10, 56, 748, 856); picture(1); until_state(G30_PICTURE, 3000); }
 static void fresh(void) { for (int i = 0; i < KINDS; i++) things[i].vt = table, things[i].refs = 0; HANDLE e = W.events; memset(&W, 0, sizeof W); W.events = e; calls[0] = said[0] = 0; }
@@ -295,7 +294,7 @@ int main(void)
   for (n = 0; n < 400 && !graph30_wants_key(); n++) Sleep(10);
   check("and the picture can begin anew", n < 400); graph30_close(); up(); check("which it does", graph30_state() == G30_PICTURE);
   the_mode = 7; until_state(G30_READY, 1000); until(&file_there, 0, 1000); graph30_close(); calls[0] = 0; W.made = 0;
-  for (n = 0; n < 3; n++) { if (graph30_open(1280, 720, 320, 640, 748, 856) != -1) break; graph30_tidy(); Sleep(OTHER_MODE_MS / 2); }
+  for (n = 0; n < 3; n++) { if (graph30_open(1280, 720, 320, 640, 748, 856) != -1) break; graph30_tidy(); graph30_anew(); Sleep(300); }
   check("asked to open while the camera is up: it waits however long that takes, and the camera's mode is not taken for the car's own", n == 3 && !W.made && untouched() && the_mode == 7 && graph30_covered());
   the_mode = 2; graph30_tidy(); up(); check("and opens after it", graph30_state() == G30_PICTURE && !graph30_covered());
   the_mode = 7; until_state(G30_READY, 1000); until(&file_there, 0, 1000); graph30_give(stream, (u32)settings_of(800, 480));
@@ -303,10 +302,9 @@ int main(void)
   the_mode = 2; graph30_tidy(); check("and that is seen once the display is given back", !graph30_covered());
   graph30_close(); up(); graph30_close(); the_mode = 7; calls[0] = 0;
   check("closed in time, before the camera came: opening waits as well", graph30_open(1280, 720, 320, 640, 748, 856) == -1 && untouched());
-  Sleep(OTHER_MODE_MS + 100); check("asked again much later it counts anew: it may be the camera once more", graph30_open(1280, 720, 320, 640, 748, 856) == -1 && untouched());
-  for (n = 0; n < 8 && graph30_open(1280, 720, 320, 640, 748, 856) != 1; n++) Sleep(OTHER_MODE_MS / 4);
-  check("but a mode that stays is the car's own in the end", n >= 3 && n < 8 && graph30_state() == G30_READY);
-  graph30_close(); the_mode = 2; Sleep(50); graph30_open(1280, 720, 320, 640, 748, 856); graph30_close(); Sleep(OTHER_MODE_MS + 100); up();
+  Sleep(1500); check("asked again much later it still does: it may be the camera for all that time", graph30_open(1280, 720, 320, 640, 748, 856) == -1 && untouched());
+  graph30_anew(); check("CarPlay is asked for from the beginning: a mode that is there then is the car's own", graph30_open(1280, 720, 320, 640, 748, 856) == 1 && graph30_state() == G30_READY);
+  graph30_close(); the_mode = 2; Sleep(50); graph30_anew(); up();
   check("and all is as before", graph30_state() == G30_PICTURE && the_mode == 12);
 
   calls[0] = 0; graph30_place(0, 0, 0, 0);
@@ -323,11 +321,11 @@ int main(void)
   HANDLE holder = CreateThread(0, 0, hold_renderer_lock, 0, 0, 0);
   check("a second thread holds the renderer lock", holder && WaitForSingleObject(pm_held, 1000) == 0);
   calls[0] = 0;
-  check("a busy renderer lock is not touched", !hide() && !strstr(calls, "hide 1;") && !strstr(calls, "disp 0;") && on);
+  check("a busy renderer lock is not touched", !hide() && !strstr(calls, "hide 1;") && !strstr(calls, "disp 0;") && ours());
   SetEvent(pm_release);
   if (holder) WaitForSingleObject(holder, INFINITE);
   CloseHandle(holder); CloseHandle(pm_held); CloseHandle(pm_release);
-  check("hide retries after the renderer lock is released", hide() && the_mode == 2 && !on);
+  check("hide retries after the renderer lock is released", hide() && the_mode == 2 && !ours());
   calls[0] = 0;
   check("closes", graph30_close() && graph30_state() == G30_NONE);
   check("the display is as it was (hidden just before), the renderer was stopped before the decoder", the_mode == 2 && !strcmp(calls, "stop 3;stop 2;"));
@@ -428,6 +426,16 @@ int main(void)
   check("and some of those that follow, while it catches up", I.drawn >= 3 && I.drawn < I.decoded / 4 && whole > BEHIND && graph30_state() == G30_PICTURE);
   check("letting go is on the disk before it is done", graph30_close() && !W.unsynced && strstr(said, "[step] letting the filters go"));
 
+  /* the queue takes pictures before the filters are there, and while those of the last stream are still in use */
+  fresh(); graph30_expect(748, 856); n = settings_of(748, 856); graph30_give(stream, (u32)n); picture(1); picture(0); picture(0);
+  check("what comes before the filters are joined is kept", graph30_waiting() == 3);
+  graph30_place(10, 56, 748, 856);
+  check("and shown from its beginning", CARPLAY() == 1 && until_state(G30_PICTURE, 3000) && until(&W.got, 3, 1000) && !W.order_bad && !graph30_wants_key());
+  graph30_expect(748, 480); graph30_give(stream, (u32)settings_of(748, 480)); picture(1); picture(0); Sleep(300);
+  check("the next stream comes while the old filters run: they get nothing of it", W.got == 3 && graph30_waiting() == 2 && graph30_state() == G30_PICTURE);
+  check("and letting them go loses nothing of it", graph30_close() && graph30_waiting() == 2 && graph30_open(748, 480, 0, 748, 748, 856) == 1 && until_state(G30_PICTURE, 3000) && until(&W.got, 5, 1000) && W.in_h == 480 && !W.order_bad);
+  graph30_expect(0, 0); picture(1); check("none is expected: nothing is taken", !graph30_waiting() && graph30_close() && !refs() && !blocks);
+
   /* 5: a filter that never answers */
   fresh(); W.hang = REN;
   graph30_open(1280, 720, 320, 640, 748, 856); graph30_place(10, 56, 748, 856); n = settings_of(1280, 720); graph30_give(stream, (u32)n); picture(1);
@@ -436,7 +444,7 @@ int main(void)
   check("closing gives up after a while, and the file stays: the decoder may still be open", !graph30_close() && file_there && graph30_open(1280, 720, 320, 640, 748, 856) != 1);
   check("but the picture is away", the_mode == 2);
 
-  graph30_place(0, 0, 0, 0); state = G30_NONE; thread = 0; on = 0; file_there = 0; the_mode = 2;     /* that thread hangs for good; the rest of this goes on without it */
+  graph30_place(0, 0, 0, 0); state = G30_NONE; thread = 0; display = OFF; file_there = 0; the_mode = 2;     /* that thread hangs for good; the rest of this goes on without it */
   fresh(); PLAYER(); W.stop_hangs = 1;
   DWORD t = GetTickCount();
   check("a Stop that does not come back: given up in time, and nothing is made", CARPLAY() == 0 && GetTickCount() - t < STOP_MS + 1000 && !W.made && strstr(graph30_error(), "does not end"));

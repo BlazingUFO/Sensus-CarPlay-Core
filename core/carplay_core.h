@@ -50,6 +50,7 @@ extern volatile int carplay_plane;
 
 /* ---- CarPlay ---- */
 void carplay_start(void);
+void carplay_under(void);                              /* once: your page is made for a picture that lies under it, see carplay_plane. Without it an IHU 3.0 is LINK_OTHER, and nothing is changed there */
 void carplay_resize(void);                             /* the large size from the next connection on. carplay_start does it too, unless the last start ended badly */
 void carplay_show(int on);                             /* 1: shown whenever your app is on the screen, until 0 or until it fails */
 void carplay_end(void);

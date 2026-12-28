@@ -178,6 +178,7 @@ public:
   void start()
   {
     loaded = true;
+    if (root() && root()->setProperty("under", QVariant(0))) carplay_under();      /* only a page that declares it is made for a picture that lies under it */
     beat = startTimer(10, Qt::CoarseTimer);
     if (!sysui) {                                      /* no way to ask the unit: just show it */
       last.x = 10; last.y = 56; last.width = 748; last.height = 856; last.layoutState = 4;

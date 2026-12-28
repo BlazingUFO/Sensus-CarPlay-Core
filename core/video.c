@@ -6,13 +6,8 @@
  * The map for the driver display (map_video.c) goes another way: the decoder thread decodes it on the processor (../h264), so that the unit's
  * decoder is the middle screen's alone. If that cannot be, or is not wanted (dim_chip), it goes the way above too.
  *
- * An IHU 3.0 has no OpenMAX: there the decoder thread gives the pictures to graph30.c, which shows them too.
- *
  * The parameter numbers and structures were read out of the unit's DLLs. Structures are arrays of 32-bit words here. */
 #include "internal.h"
-#ifndef SECOND
-#include "graph30.h"
-#endif
 
 enum { STATE_LOADED = 1, STATE_IDLE = 2, STATE_RUN = 3, CMD_STATE = 0 };
 enum { P_VIDEO_INIT = 0x01000004, P_PORT = 0x02000001, P_FORMAT = 0x06000001, P_STORE_UNIT = 0x7F005000, P_REORDER = 0x7F004000 };
@@ -44,18 +39,7 @@ void (*volatile video_came)(void);
 volatile int video_failed;
 
 /* ---- the queue from carplay.c ---- */
-#ifndef SECOND
-#define SLOTS 96                                       /* three seconds of a 3.0's 30 a second: ending the unit's own player and joining the filters takes a while */
-volatile int video_plane, video_opening;
-static volatile int plane_open;                        /* the filters are joined */
-static unsigned plane_seen;
-static int slots(void) { return video_plane ? SLOTS : 24; }
-static u32 slot_step(void) { return video_plane ? 16384 : 65536; }      /* most pictures are far smaller */
-#else
 #define SLOTS 24
-static int slots(void) { return SLOTS; }
-static u32 slot_step(void) { return 65536; }
-#endif
 static struct { u8 *p; u32 n, cap, ts; int config; } slot[SLOTS];
 static u32 slot_in, slot_out, slots_full;
 
@@ -84,14 +68,14 @@ static void forget(void)
 void video_push(const u8 *p, u32 n, u32 ts, int config)
 {
   lock_in(&lk);
-  if (slot_in - slot_out >= (u32)slots() || !wanted) {
+  if (slot_in - slot_out >= SLOTS || !wanted) {
     if (slots_full++ < 5) LOGE("[video] a picture is lost: %s", wanted ? "the decoder does not keep up" : "nothing is started");
     lock_out(&lk);
     return;
   }
-  u32 i = slot_in % (u32)slots();
+  u32 i = slot_in % SLOTS;
   if (slot[i].cap < n) {
-    u32 step = slot_step(), cap = (n + step) & ~(step - 1);
+    u32 cap = (n + 65536) & ~65535u;
     if (slot[i].p) ihu_free(slot[i].p);
     slot[i].p = ihu_alloc(cap);
     slot[i].cap = slot[i].p ? cap : 0;
@@ -102,48 +86,7 @@ void video_push(const u8 *p, u32 n, u32 ts, int config)
   SetEvent(work);
 }
 
-int video_room(void)
-{
-  int room = slots() - (int)(slot_in - slot_out);
-#ifndef SECOND
-  if (plane_open) { int there = graph30_room(); if (there < room) room = there; }
-#endif
-  return room;
-}
-
-#ifndef SECOND
-/* ---- an IHU 3.0: graph30.c does it all ---- */
-static int open_plane(void)                            /* 1: the filters are joined; 0: they cannot be; -1: the car has a picture of its own up, the camera's for one */
-{
-  u32 t = GetTickCount();
-  video_opening = 1;
-  int r = graph30_open(now.w, now.h, now.x, now.cw, FULL_W, FULL_H);
-  lock_in(&lk); plane_seen = 0; plane_open = r > 0; lock_out(&lk);
-  video_opening = 0;
-  if (r > 0) LOG("[video] joining the unit's filters took %u ms; %u pictures wait", GetTickCount() - t, slot_in - slot_out);
-  if (!r) { LOGE("[video] the unit's filters do not join: %s", graph30_error()); graph30_close(); }      /* what was made of them goes */
-  return r;
-}
-static void shut_plane(void)
-{
-  if (!plane_open) return;
-  video_beat();                                        /* the last ones count too */
-  lock_in(&lk); plane_open = 0; lock_out(&lk);
-  if (!graph30_close()) { LOGE("[video] the unit's filters do not let go: %s", graph30_error()); video_failed = 1; }
-}
-void video_beat(void)
-{
-  if (!plane_open) return;
-  lock_in(&lk);
-  if (plane_open) {
-    unsigned shown = graph30_shown();
-    int state = graph30_state();
-    video_pictures += shown - plane_seen; plane_seen = shown;
-    if ((state == G30_FAILED || state == G30_HUNG) && !video_failed) { video_failed = 1; LOGE("[video] there will be no picture: %s", graph30_error()); }
-  }
-  lock_out(&lk);
-}
-#endif
+int video_room(void) { return SLOTS - (int)(slot_in - slot_out); }
 
 /* ---- the decoder ---- */
 static struct {
@@ -253,8 +196,6 @@ static int shut(void)
 {
 #ifdef SECOND
   if (soft.on) soft_end();
-#else
-  shut_plane();
 #endif
   if (!dec) return 0;
 #ifndef SECOND
@@ -432,8 +373,6 @@ static int give(const u8 *a, u32 an, const u8 *b, u32 bn, u32 ts)
 {
 #ifdef SECOND
   if (soft.on) return soft_give(a, an, b, bn, ts);
-#else
-  if (plane_open) { if (an) graph30_give(a, an); graph30_give(b, bn); return 1; }
 #endif
   u32 at = 0, all = an + bn;
   u64 us = (u64)ts * 1000u;
@@ -492,7 +431,7 @@ static DWORD decoder(void *unused)
     }
     while (wanted && seen == asked) {
       u32 i, have;
-      lock_in(&lk); have = slot_in - slot_out; i = slot_out % (u32)slots(); lock_out(&lk);
+      lock_in(&lk); have = slot_in - slot_out; i = slot_out % SLOTS; lock_out(&lk);
       if (!have) break;
       /* the slot is ours until slot_out moves on */
       if (!open) {
@@ -500,12 +439,8 @@ static DWORD decoder(void *unused)
 #ifdef SECOND
         open = soft_begin() || open_decoder(now.w, now.h) ? 1 : -1;
 #else
-        if (video_plane) {
-          int r = open_plane();
-          if (r < 0) { Sleep(1000); continue; }        /* what has come waits, and so does the ring */
-          open = r ? 1 : -1;
-        } else open = open_decoder(now.w, now.h) ? 1 : -1;
-        if (open < 0 && !video_plane && (more || unsorted)) { LOGE("[video] not with more buffers and unsorted: once more, as ever"); shut(); video_more = 0; video_sorted = 1; open = open_decoder(now.w, now.h) ? 1 : -1; }
+        open = open_decoder(now.w, now.h) ? 1 : -1;
+        if (open < 0 && (more || unsorted)) { LOGE("[video] not with more buffers and unsorted: once more, as ever"); shut(); video_more = 0; video_sorted = 1; open = open_decoder(now.w, now.h) ? 1 : -1; }
 #endif
         if (open < 0) { LOGE("[video] there will be no picture"); video_failed = 1; shut(); }
       }
@@ -788,23 +723,16 @@ void video_stop(void)
   SetEvent(work);
 }
 
-static void closed(u32 most)
+void video_closed(void)                                /* after video_stop: comes back once the decoder is closed. The time is only for one that hangs */
 {
   if (!work) return;
   u32 t = GetTickCount();
-  while (shut_for != asked && GetTickCount() - t < most) WaitForSingleObject(shut_event, 50);
+  while (shut_for != asked && GetTickCount() - t < 3000) WaitForSingleObject(shut_event, 50);
   if (shut_for != asked) LOGE("[video] the decoder does not close");
   else LOG("[video] closed, waited for %u ms", GetTickCount() - t);
 }
 
-void video_closed(void)                                /* after video_stop: comes back once the decoder is closed. The time is only for one that hangs */
-{
 #ifndef SECOND
-  if (video_plane) {
-    video_stop(); closed(11000);                       /* opening is not broken off */
-    if (!graph30_end()) LOGE("[video] the display may not be as it was: %s", graph30_error());
-    return;
-  }
+static unsigned drawn(void) { return screen_drawn; }
+const picture_way video_way = { 0, 15, 3000, 0, 100, video_start, video_push, video_room, video_stop, video_closed, drawn, 0, 0, 0, 0, 0, 0, 0, 0 };
 #endif
-  closed(3000);
-}

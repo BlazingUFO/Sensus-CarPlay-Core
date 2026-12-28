@@ -18,9 +18,9 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 
 STORIES = ["show", "small", "menu", "jam", "silent", "nothing", "gone", "stale", "other", "closed", "refused", "back", "busy", "leave", "own", "faster", "clock", "swipes", "broken", "early", "again", "tile", "smalltile", "rival", "connecting", "wrongplaces", "show_new", "menu_new", "leave_new", "tile_new", "other_new", "connecting_new", "wrongplaces_new",
-           "map", "mapchip", "mapkeys", "mapslow", "mapother", "map_new", "mapdown", "maptries", "mapback", "mapwrong", "mapdeaf", "maptaken", "share", "shareknown", "shareother", "sharedown", "sharetwice", "early4", "direct", "directother", "directfew", "directstart", "sorting", "reverse", "reverse_call", "reverse_dark", "reverse_short", "reverse_end", "reverse_new", "lateword", "replug", "sametime", "lateend"]
+           "map", "mapchip", "mapkeys", "mapslow", "mapother", "map_new", "mapdown", "maptries", "mapback", "mapwrong", "mapdeaf", "maptaken", "share", "shareknown", "shareother", "sharedown", "sharetwice", "early4", "direct", "directother", "directfew", "directstart", "sorting", "reverse", "reverse_call", "reverse_dark", "reverse_short", "reverse_end", "reverse_new", "lateword", "replug", "sametime", "lateend", "twice", "twice_word", "queuelock"]
 STORIES += [s + "_30" for s in ("plane", "small", "menu", "jam", "playerless", "lateend", "silent", "nothing", "gone", "stale", "other", "wrongplaces", "closed", "refused", "back", "busy", "leave", "own", "faster", "clock", "swipes", "broken", "early", "again",
-                                "rival", "connecting", "nextphone", "away", "strange", "handed", "nolist", "toolate", "slow", "race", "race2", "covered", "coveredlong", "camerastream", "camerarace", "cameratwice", "camerafirst", "notjoined", "nokey", "opening")] + ["race", "race2"]
+                                "rival", "connecting", "nextphone", "away", "strange", "handed", "nolist", "toolate", "slow", "race", "race2", "covered", "coveredlong", "camerastream", "camerarace", "cameratwice", "camerafirst", "notjoined", "nokey", "opening", "twice", "notmade", "queuelock")] + ["race", "race2"]
 if len(sys.argv) < 2 or sys.argv[1] not in STORIES + ["speed"]:              # speed: for test_speed.py
     with ThreadPoolExecutor(min(len(STORIES), os.cpu_count() or 1)) as pool:       # each story is a program of its own
         done = list(pool.map(lambda s: subprocess.run([sys.executable, __file__, s] + sys.argv[1:], text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT), STORIES))
@@ -191,6 +191,7 @@ def call(fn, *args):
 # ---- the stand-ins ----
 work = dict.fromkeys(("wakes", "calls", "gl", "written", "uploaded", "looks", "log", "code", "redraws"), 0)      # what the program did, for speed()
 files, events, next_handle, locks, last_error, held, soon_done = {}, {}, 100, {}, 0, [], []
+abandoned = set()                       # locks that a program of the car's had when it ended
 props, links, timers, drawn, updates, tiles = {}, {}, {}, {}, 0, []
 came, out_at, late, rows = 0, None, [], []                                   # signals on their way to the window's thread; when a picture was decoded; how long each took to be drawn
 layout = (0, 0, 0, 0, 0, 0, 0)
@@ -302,7 +303,7 @@ def on_call(_uc, at, _size, _):
         if files[e] == "mutex UI_FUNCDB_QUEUE_SYNC_FUNCTION_07" and Car.locked:
             def ours(): held.append(files[e]); return 0
             return pause("Wait", now + ms, lambda: not Car.locked, lambda: 258 if Car.locked else ours())
-        if files[e][:5] == "mutex": held.append(files[e]); uc.reg_write(R[0], 0); return      # pause() sees to it that none is held in sleep
+        if files[e][:5] == "mutex": held.append(files[e]); uc.reg_write(R[0], 0x80 if any(files[e].endswith(n) for n in abandoned) else 0); return      # pause() sees to it that none is held in sleep
 
         def end():
             if events.get(e): events[e] = False; return 0
@@ -435,7 +436,7 @@ def on_call(_uc, at, _size, _):
     elif n == "??0QVariant@@QAA@ABVQString@@@Z": w32(arg(0), u32(arg(1))); r = arg(0)
     # the unit's network framework
     elif n.startswith("?GetInstance@QVICIF"): r = 0x7000F100
-    elif n.startswith("?setProperty"): props[cstr(arg(1))] = i32(arg(2)); r = 1
+    elif n.startswith("?setProperty"): props[cstr(arg(1))] = i32(arg(2)); r = int(b"property int " + cstr(arg(1)).encode() + b":" in QML)
     elif n.startswith("?rootObject"): r = 0x7000F000
     elif n.startswith("?connect@"): links[cstr(arg(2))[1:]] = (arg(3), cstr(arg(4))[1:], arg(5)); w32(arg(0), 1); r = arg(0)
     elif n.startswith("?startTimer"): timers[len(timers) + 1] = [arg(1), now + arg(1), arg(0)]; r = len(timers)
@@ -500,6 +501,9 @@ def settings(w, h):
     b += "0" * (-len(b) % 8)
     raw = bytes(int(b[i:i + 8], 2) for i in range(0, len(b), 8))
     return [b"\x27" + re.sub(b"\0\0(?=[\0-\3])", b"\0\0\3", raw), b"\x28\xee\x3c\x80"]
+
+
+QML = open(os.path.join(PKG, "qml", "main.qml"), "rb").read()
 
 
 class Car:
@@ -901,6 +905,7 @@ class Plane:
     stories look for it on a 3.2: Decoder.given, Decoder.freed, drawn"""
     BOX, NONE, READY, PICTURE, FAILED = 0x71000000, 0, 2, 3, 4
     state, opened, place, places, shown, waiting, begun, settings, checked, tidied, ended = 0, [], None, [], 0, 0, False, b"", 0, 0, 0
+    due, early, anew = None, [], 0                    # the size that is expected, and what of it came before the filters were joined
     joins, busy_until, covered, gone, wants_key, alone, deaf = True, 0, False, False, False, False, False      # what the stories set
 
     def open(*a):
@@ -908,9 +913,20 @@ class Plane:
         if p.covered or now < p.busy_until: return -1
         assert a[0] <= 748 and a[2:] == (0, a[0], 748, 856), "opened for %s" % (a,)
         p.opened.append(a); p.shown, p.waiting, p.begun, p.settings, p.gone, p.state = 0, 0, False, b"", False, p.READY if p.joins else p.FAILED
+        assert p.due == a[:2], "opened for %s, and %s is expected" % (a[:2], p.due)
+        early, p.early = p.early, []
+        if p.joins: [p.take(b) for b in early]
         return int(p.joins)
     def give(at, n, *_):
-        p, b = Plane, bytes(uc.mem_read(at, n)); kinds = [b[i + 4] & 31 for i in range(n - 4) if b[i:i + 4] == b"\0\0\0\1"]
+        p, b = Plane, bytes(uc.mem_read(at, n)); assert p.due, "nothing is expected"
+        if p.state == p.NONE or p.old: p.early.append(b)
+        else: p.take(b)
+        return 0
+    old = False                                       # the filters that are there are those of the last stream
+    def expect(w, h, *_): p = Plane; p.due, p.early, p.old = (w, h) if w else None, [], p.state != p.NONE; return 0
+    def fresh(*_): Plane.anew += 1; return 0
+    def take(b):
+        p = Plane; kinds = [b[i + 4] & 31 for i in range(len(b) - 4) if b[i:i + 4] == b"\0\0\0\1"]
         assert p.state in (p.READY, p.PICTURE), "nothing is open"
         if not {1, 5} & set(kinds): p.settings += b; return 0
         Decoder.given.append(p.settings + b); p.settings = b""
@@ -921,13 +937,13 @@ class Plane:
         if p.waiting and p.place and not p.deaf and not p.gone: p.shown += p.waiting; p.waiting, p.state = 0, p.PICTURE; drawn["at"] = place_of(*p.place); drawn["n"] = p.shown
     def close(*_):
         p = Plane
-        if p.state != p.NONE: p.state, p.gone = p.NONE, False; Decoder.freed += 1; p.at_close = p.place
+        if p.state != p.NONE: p.state, p.gone, p.old = p.NONE, False, False; Decoder.freed += 1; p.at_close = p.place
         return 1
     def put(x, y, w, h, *_): Plane.place = (x, y, w, h) if w else None; Plane.places.append(Plane.place); Plane.show(); return 0
     def tidy(*_): Plane.tidied += 1; return 0
     def check(*_): Plane.checked += 1; return 0
     def end(*_): Plane.ended += 1; Plane.size_then = picture_size(), told(); assert Plane.state == Plane.NONE, "the decoder is still open"; return 1
-    CALLS = [open, give, close, lambda *_: Plane.state, lambda *_: Plane.shown, lambda *_: Plane.alone, lambda *_: 0, lambda *_: 120, lambda *_: Plane.wants_key or Plane.gone and not Plane.covered, put, tidy, lambda *_: Plane.covered, check, end]
+    CALLS = [open, give, close, lambda *_: Plane.state, lambda *_: Plane.shown, lambda *_: Plane.alone, lambda *_: len(Plane.early) or Plane.waiting, lambda *_: 120 - len(Plane.early), lambda *_: Plane.wants_key or Plane.gone and not Plane.covered, put, tidy, lambda *_: Plane.covered, check, end, expect, fresh]
 
     def called(_uc, _kind, _at, _size, what, _): w32(Plane.BOX, int(Plane.CALLS[what - 1](*struct.unpack("<6i", uc.mem_read(Plane.BOX + 4, 24)))))
 
@@ -1783,6 +1799,37 @@ def reverse_end():
     Car.menu(0); advance(2000); press(2, 0); advance(1000); check("ended meanwhile: the note is as it was", Car.get(Car.STATUS) == 0 and props["lent"] == 0, (Car.get(Car.STATUS), props))
 
 
+def camera_twice(word):
+    """the camera comes on once more, at every moment around the one when the phone is asked for its screen again"""
+    connected(); live(); bad = []
+    for ms in range(476, 520, 4):
+        Car.menu(0); advance(300); Car.menu(Car.OTHER); advance(ms); Car.menu(0); advance(60)
+        for _ in range(30):
+            advance(20)
+            if Car.get(Car.SCREEN + 0x1C) not in ((1,) if OLD else (1, 2)): bad.append((ms, "the phone has the screen beside the camera", Car.get(Car.SCREEN + 0x1C))); break
+        Car.menu(word)
+        if not until(lambda: props["live"] == 2 and Car.stream, 6000): bad.append((ms, "CarPlay does not come back", props["live"])); live()
+        if Car.asked_menu: bad.append((ms, "the menu is asked for the car's own page, which ends the app")); Car.asked_menu.clear()
+    check("the camera keeps the screen, and CarPlay comes back by itself after it", not bad, bad)
+
+
+def twice(): camera_twice(Car.OTHER)
+def twice_word(): camera_twice(3)
+
+
+def queuelock():
+    """a program of the car's ended while it had the lock of DiPO.exe's queue, another while it had the ring's"""
+    connected(); abandoned.update(("UI_FUNCDB_QUEUE_SYNC_FUNCTION_07", "DIPOQUEUELOCK")); live(); advance(3000)
+    check("the phone is asked all the same, and the locks are given back", Car.stream and not held, held)
+
+
+def notmade():
+    """a unit whose picture lies under the window, and an app whose page is not made for that"""
+    global QML
+    QML = b""; start(); place(4); advance(1500); Car.connect(); advance(3000)
+    check("it is told as another unit, and nothing is changed", props["car"] == -2 and not Car.written and not Plane.opened and not Plane.checked and "not made for that" in the_log(), (props, Car.written))
+
+
 def early4():
     put(HOME + "data\\dim-60"); put(HOME + "data\\dim-chip"); put(HOME + "data\\map-try"); Dim.begin(); start(); place(3); press(2, 1); advance(500); Dim.server(); advance(500)
     Car.connect(); soon_done.clear(); Car.hum(); Car.put(Car.SESSION, 3); Dim.connect(); advance(400); Car.put(Car.SESSION, 4); Car.first_word(); then = now
@@ -1820,5 +1867,5 @@ broken = [hex(a) for a, n in sizes.items() if bytes(uc.mem_read(a + n, 16)) != b
 check("no write behind a block of memory", not broken, broken)
 errors = [x for x in the_log().splitlines() if "ERROR" in x or " there is no " in x]
 if VERBOSE: print(the_log())
-check("no errors in the log but those expected", STORY in ("mapslow", "mapwrong", "mapdeaf", "mapother", "mapdown", "maptries", "sharedown", "sharetwice", "directstart", "broken", "silent", "busy", "nothing", "gone", "stale", "other", "wrongplaces", "closed", "refused", "race", "race2", "toolate", "slow", "strange", "nolist", "notjoined", "nokey", "camerafirst", "covered") or CASE == "map_new" or not errors, errors)
+check("no errors in the log but those expected", STORY in ("mapslow", "mapwrong", "mapdeaf", "mapother", "mapdown", "maptries", "sharedown", "sharetwice", "directstart", "broken", "silent", "busy", "nothing", "gone", "stale", "other", "wrongplaces", "closed", "refused", "race", "race2", "toolate", "slow", "strange", "nolist", "notjoined", "nokey", "camerafirst", "covered", "notmade") or CASE == "map_new" or not errors, errors)
 sys.exit(1 if fails else 0)
