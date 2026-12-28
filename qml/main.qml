@@ -6,6 +6,9 @@
 // Opening the app is all there is to do: with an iPhone connected it asks for full view by itself, once for each opening. After the home button
 // the lower part of CarPlay goes on in the app's place on the home screen; a tap there leads back to full view.
 // Only the first start is different: it asks once whether the map is wanted on the driver display, as nobody would find that otherwise.
+//
+// On an IHU 3.0 (`under`) the picture lies under this page and only in full view. So the page is see-through there, the tile leads to full view, and
+// there is no map for the driver display, nor a question about it.
 import QtQuick 2.0
 import "Theme.js" as T
 
@@ -20,6 +23,8 @@ Item {
     property int freeY: 0                         // on the home screen the unit takes the touches above this
     property int layoutState: 0                   // 2: closed on the home screen, 3: open there, 4: full view
     property int car: 0                           // the car's CarPlay program. -3: another app shows CarPlay already, -2: another one than we know, -1: out of reach, 0: not found yet, 1: there, 2: with an iPhone
+    property int sum: 0                           // with car -2: the checksum of that program, to be reported
+    property int under: 0                         // 1: an IHU 3.0. It is told before `car` is
     property int size: 0                          // 0: the car's own, 1: full once the iPhone is unplugged, 2: full
     property int live: 0                          // 0: no, 1: the iPhone is asked, 2: its picture is there, below 0: why it ended
     property int pictureHeight: 0                 // of the iPhone's picture while it is on the screen
@@ -33,14 +38,15 @@ Item {
     property bool large: size === 1 || size === 2 // what is wanted
     property bool full: layoutState === 4
     property bool shown: layoutState === 3 || layoutState === 4      // not by way of `full`, which may be a moment behind
-    property bool showing: shown && live === 2
+    property bool showing: shown && live === 2 && (full || !under)
+    property bool away: under === 1 && !full && !opening      // on the home screen of an IHU 3.0, where there is no picture
 
     // ---- the first start: CarPlay waits for the answer, as this page is not to be seen beside it ----
     // That it was answered has to outlast the app, and only the core can keep something: dimChip, which means nothing while the map is off. So "off,
     // and the video chip" is an answer, and "off, and the processor" is how it is when nobody has been asked. dimBest() sets it right again.
     property bool answered: false                 // since the program started; the core tells of it a moment later
     property bool steps: false                    // the answer was yes: what is left to do is shown
-    property bool unasked: !answered && dim === 0 && dimRate === 0 && dimChip === 0
+    property bool unasked: !under && !answered && dim === 0 && dimRate === 0 && dimChip === 0
     property bool waits: unasked || steps
     property bool setup: waits && car > 0 && live < 1
     function dimOff() { answered = true; command(5, 1); command(4, 0) }
@@ -78,7 +84,7 @@ Item {
 
     property string says: {
         if (car === -3) return "Another CarPlay app is running, and only one can. Uninstall Lysview if you have it, then restart the screen."
-        if (car === -2) return "This car has another CarPlay program. Nothing was changed."
+        if (car === -2) return "This car's CarPlay program is not known yet, so nothing was changed. Please report its number, " + (sum >>> 0).toString(16).toUpperCase() + ", and your IHU version."
         if (car === -1) return "The car's CarPlay program is out of reach. Nothing was changed."
         if (car === 0) return "Looking for the car's CarPlay program."
         if (setup) return "One question before the first start."
@@ -87,6 +93,7 @@ Item {
         if (live === -2) return "The car's CarPlay program did not answer."
         if (live === -3) return "The iPhone sent no picture."
         if (live === -4) return "The car has no second video decoder free."
+        if (away) return "CarPlay is shown in full view."
         if (live === 1 || goLive.running || asked.running) return "Opening CarPlay."
         return "The iPhone is connected."
     }
@@ -123,7 +130,7 @@ Item {
         x: plane.safeX; y: plane.safeY
         width: plane.safeWidth; height: plane.safeHeight
         clip: true
-        color: T.surface
+        color: plane.showing && plane.under ? "transparent" : T.surface
 
         Column {
             id: middle
@@ -139,12 +146,13 @@ Item {
             }
             Key {                                  // only where it does not go on by itself
                 objectName: "again"
-                visible: plane.shown && !plane.setup && !asked.running && !goLive.running && (plane.car === 2 ? plane.live < 1 : plane.car === 1 && !plane.large)
+                visible: plane.shown && !plane.setup && (plane.away || !asked.running && !goLive.running) && (plane.car === 2 ? plane.live < 1 || plane.away : plane.car === 1 && !plane.large)
                 width: parent.width; height: 120
                 label: plane.car === 1 ? "Use the full size" : plane.live < 0 ? "Try again" : "CarPlay"
                 onTapped: {
                     if (!plane.large) plane.command(1, 1)
                     if (plane.car === 2) plane.show()
+                    if (plane.car === 2 && plane.away) plane.toFull()
                 }
             }
         }
@@ -180,7 +188,7 @@ Item {
         Column {
             id: dimPart
             objectName: "dimPart"
-            visible: plane.full && !plane.showing && !plane.setup && plane.car > 0 && plane.live !== 1 && !goLive.running && !asked.running
+            visible: plane.full && !plane.under && !plane.showing && !plane.setup && plane.car > 0 && plane.live !== 1 && !goLive.running && !asked.running
             x: 36; width: parent.width - 72
             anchors.bottom: parent.bottom; anchors.bottomMargin: 36
             spacing: 16
@@ -203,7 +211,7 @@ Item {
 
         Key {                                      // the way there from the home screen, where there is no room for it
             objectName: "toDim"
-            visible: plane.layoutState === 3 && !plane.showing && (plane.setup || plane.car === 1 && plane.large && !goLive.running && !asked.running)
+            visible: plane.layoutState === 3 && !plane.under && !plane.showing && (plane.setup || plane.car === 1 && plane.large && !goLive.running && !asked.running)
             x: 36; width: parent.width - 72; height: 72; size: 28
             anchors.bottom: parent.bottom; anchors.bottomMargin: 24
             on: plane.setup

@@ -31,8 +31,8 @@ These are the app's own pages, rendered on a PC. While CarPlay runs, its picture
 > camera four times. The fix for the car's own CarPlay page after the camera has only run in the emulator so far, as the car did not
 > open that page in those runs.
 >
-> **0.6.2-beta, on the branch `testing`, has not run in a car yet.** It is on a rebuilt CarPlay Core, which has been tested in an emulator only.
-> New in it: CarPlay also comes back if the camera comes on again before it was back, which could close the app before. The first start asks
+> **0.6.3-beta, on the branch `testing`, is for the IHU 3.0 too, and has not run in a car with one yet**, only in an emulator. On an IHU 3.2 it is as
+> 0.6.2-beta, which had one short drive. Both are on a rebuilt CarPlay Core. New in them: CarPlay also comes back if the camera comes on again before it was back, which could close the app before. The first start asks
 > whether you want the iPhone's map on the driver display. The processor has much less to do for each picture.
 
 > [!IMPORTANT]
@@ -41,8 +41,9 @@ These are the app's own pages, rendered on a PC. While CarPlay runs, its picture
 
 ## What you need
 
-* A Volvo with an **IHU 3.2** head unit, with CarPlay already enabled. Two builds of the car's CarPlay
-  program are known, `4971FD1F` and `0F5D5C05`; the second one has not been tried in a car with this app yet. With any other the app changes nothing and says so.
+* A Volvo with an **IHU 3.2** or **IHU 3.0** head unit, with CarPlay already enabled. Three builds of the car's CarPlay program are known:
+  `4971FD1F` and `0F5D5C05` of an IHU 3.2, and `D9E75D0D` of an IHU 3.0. Only the first has been tried in a car with this app. With any other the app
+  changes nothing and shows its number: please [report that](https://github.com/nis057489/Sensus_Fullscreen_Carplay/issues), with your IHU version. An IHU 3.1 is not known yet.
 * **Lysview must not be installed.** It writes the same places in the head unit's memory, and so do all apps that are made on CarPlay Core.
   Next to one of them this app does nothing and says so.
 * A USB stick formatted as **FAT32**.
@@ -60,7 +61,7 @@ pip install ziglang pillow
 python carplay-core/build.py --app . usb AA
 ```
 
-This makes one file, `build/usb/CarPlayF_v0.6.2-beta.vbf`.
+This makes one file, `build/usb/CarPlayF_v0.6.3-beta.vbf`.
 
 `AA` are the version letters: two capital letters. The car skips a file whose letters it already has, so **use higher ones for
 every new file** (`AB`, `AC`, ... `BA`). Other community apps installed from USB can use the same part number (31667039), so also
@@ -84,6 +85,12 @@ If the car says *"a newer version is installed"*, build the file again with high
    [the iPhone's map on the driver display](#the-map-on-the-driver-display-experiment). Answer, and connect the iPhone then. That gives it the full size.
 2. From then on, open the app. That is all.
 3. The home button leads out of full view. CarPlay goes on in the tile until you close the tile or open another app there.
+
+### On an IHU 3.0
+
+* CarPlay is shown **in full view only**. The home button ends it, and the button in the tile leads back.
+* There is no map on the driver display, so the first start does not ask about it.
+* After the reversing camera the car's own CarPlay page may come up and close the app. Open it again then. Please try that while parked.
 
 ### The map on the driver display (experiment)
 

@@ -176,9 +176,23 @@ place(2); commands.clear(); tell(car=1); place(3); wait(600); did("opened withou
 look("tile, no iPhone"); tell(car=2); wait(600); asked("until the iPhone is there", 1)
 commands.clear(); place(2); commands.clear(); place(3); place(2); wait(700); asked("closed at once: no full view", 0); did("and no CarPlay", (2, 0))
 place(4); tell(car=1, size=0); wait(1700); look("size left alone"); commands.clear(); tap("again"); did("after a bad start the size is set by a tap", (1, 1))
-for car, why in ((-1, "out of reach"), (-2, "another CarPlay program"), (-3, "Another CarPlay app"), (0, "Looking for")):
+for car, why in ((-1, "out of reach"), (-2, "not known yet"), (-3, "Another CarPlay app"), (0, "Looking for")):
     tell(car=car); look("car %d" % car); check(why, why in says() and not button(), (says(), button()))
-place(3); look("tile, Lysview"); 
+place(3); look("tile, Lysview")
+place(4); tell(car=-2, sum=0xD9E75D0D - (1 << 32)); look("unknown"); check("an unknown car: its number is there", "D9E75D0D" in says(), says()); place(3); look("tile, unknown"); check("in the tile too", "D9E75D0D" in says())
+
+# an IHU 3.0 at its first start: the picture is under the page and only in full view, and there is no map for the driver display
+clear = lambda: part("box").property("color").alpha() == 0
+place(2); tell(car=0, live=0, size=0, pictureHeight=0, dim=0, dimRate=0, dimChip=0, route=0); root.setProperty("answered", False); wait(1200); commands.clear(); full.clear()
+place(3); wait(600); commands.clear(); tell(under=1); tell(car=1, size=2); wait(700); look("3.0, tile, no iPhone"); check("a 3.0: no question, no map, no button", says() == "Connect the iPhone." and not shown("toDim") and not shown("ask") and not button(), (says(), button())); asked("and nothing leads anywhere yet", 0)
+tell(car=2); wait(700); asked("the iPhone comes: full view by itself", 1); did("and CarPlay, without a question", (2, 1)); place(4); check("neither a question nor the map in full view", not shown("ask") and not shown("dimPart"))
+tell(live=1); wait(1100); look("3.0, asking"); check("it says so, on a page that is not see-through", says() == "Opening CarPlay." and not clear(), says())
+tell(live=2, pictureHeight=856); look("3.0, live"); check("the page lets the picture through, with nothing over it", clear() and not says() and not button() and not shown("small") and not shown("dimPart")); tap("touch"); did("a finger on it is told", (3, 1))
+if SHOTS is None: view.setColor("#ff00ff"); wait(60); c = view.grabWindow().pixelColor(384, 500).name(); check("all the way, down to what is behind the window", c == "#ff00ff", c); view.setColor("#ffffff")
+place(3); look("3.0, home"); check("home: nothing shows through, though the core has not ended it yet", not clear() and button() == "CarPlay" and says() == "CarPlay is shown in full view.", (says(), button())); tell(live=0, pictureHeight=0); check("nor after that", not clear() and button() == "CarPlay"); asked("and it stays there", 0)
+tap("again"); asked("the button leads back", 1); did("and asks for CarPlay", (2, 1)); place(4); tell(live=1); tell(live=2, pictureHeight=480); wait(1100); look("3.0, small"); check("a small picture says how it gets large", shown("small") and clear())
+tell(live=-3, pictureHeight=0); look("3.0, ended"); check("it ended: the page is back", not clear() and "sent no picture" in says() and button() == "Try again" and not shown("dimPart"), says()); place(3); look("3.0, tile, ended"); tap("again"); asked("from the tile it is tried again in full view", 1); did("with CarPlay", (2, 1))
+place(4); tell(live=0, car=1); wait(1100); look("3.0, no iPhone"); check("no iPhone: no map to be turned on", says() == "Connect the iPhone." and not shown("dimPart")); tell(under=0); check("which a 3.2 has", shown("dimPart") or shown("ask"))
 warnings = [w for w in warnings if "Injection of parameters" not in w]      # Qt 6 wants another way to write it, which Qt 5.1 does not know
 check("no warnings from the page", not warnings, warnings)
 sys.exit(1 if failed else 0)
