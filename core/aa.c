@@ -234,6 +234,15 @@ static void audio_format(pbw *w, int field, int rate, int channels)
   pb_sub(w, field, &a);
 }
 
+/* A phone sends pictures in a few sizes only. Any other is the middle of one of them, with the rest left empty. By the number of points. */
+int aa_map_coded(int w, int h, int *coded_w, int *coded_h)
+{
+  static const struct { int id, w, h; } has[] = { { 1, 800, 480 }, { 2, 1280, 720 }, { 6, 720, 1280 }, { 3, 1920, 1080 }, { 7, 1080, 1920 } };
+  for (unsigned i = 0; i < sizeof has / sizeof *has; i++)
+    if (w > 0 && h > 0 && w <= has[i].w && h <= has[i].h) { if (coded_w) *coded_w = has[i].w; if (coded_h) *coded_h = has[i].h; return has[i].id; }
+  return 0;
+}
+
 /* What of a picture is not to be used, in the newer way. A phone that finds this no longer looks at the two margins beside it, so they are in it again. */
 static void more_of_it(pbw *v, int margin_w, int margin_h, int edge_x, int edge_top, int edge_y, int ours, int theme)     /* ours: what the phone leaves out as we show it. 1 the clock, 5 the next turn */
 {
@@ -277,14 +286,15 @@ static void send_services(aa *s)
 
   /* the map for the driver display: a second screen, of the kind "cluster", as LIVI offers it; with keys of its own, of which there are none */
   if (c->map_dpi) {
-    int side = (AA_MAP_W - c->map_w) / 2;
+    int cw = AA_MAP_W, ch = AA_MAP_H, size = c->map_pic_w ? aa_map_coded(c->map_pic_w, c->map_pic_h, &cw, &ch) : 0;
+    int beside = size ? cw - c->map_pic_w : AA_MAP_W - c->map_w, above = size ? ch - c->map_pic_h : 0;      /* what of it is left empty, both sides together */
     pb_init(&v, b2, sizeof b2);
-    pb_int(&v, 1, 1); pb_int(&v, 2, 2);                /* 800x480, 30 */
-    pb_int(&v, 3, 2 * side); pb_int(&v, 4, 0);
+    pb_int(&v, 1, size ? size : 1); pb_int(&v, 2, 2);  /* 800x480 unless another picture is asked for; 30 */
+    pb_int(&v, 3, beside); pb_int(&v, 4, above);
     pb_int(&v, 5, c->map_dpi);
     if (c->map_beside) { pb_int(&v, 7, 800); pb_int(&v, 9, c->map_dpi); } else pb_int(&v, 8, 10000);
     pb_int(&v, 10, 3);
-    more_of_it(&v, 2 * side, 0, c->map_edge_x, c->map_edge_top, c->map_edge_y, 5, c->map_theme);      /* the turns are shown by us: the phone need not draw them on it */
+    more_of_it(&v, beside, above, c->map_edge_x, c->map_edge_top, c->map_edge_y, 5, c->map_theme);      /* the turns are shown by us: the phone need not draw them on it */
     pb_init(&w, b, sizeof b);
     pb_int(&w, 1, 3);
     pb_sub(&w, 4, &v);

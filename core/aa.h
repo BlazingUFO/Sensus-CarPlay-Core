@@ -61,6 +61,8 @@ typedef struct {
   int hide_clock;
   int map_dpi;                                         /* 0: no second picture for a driver display is offered. Else AA_MAP_W x AA_MAP_H, of which the middle is used */
   int map_w;                                           /* how much of its width: AA_MAP_H for a square, AA_MAP_LIVE_W for the whole plane of a 12.3-inch display */
+  int map_pic_w, map_pic_h;                            /* 0: as map_w says. Else a picture of this size is asked for, in the middle of the smallest size Android Auto has that
+                                                          holds it, see aa_map_coded. Both even */
   int map_beside;                                       /* 1: it runs beside the big picture, from the start and during a call too, told to the phone as it was seen to work on an IHU 3.0 */
   int map_ahead;                                        /* so many of its pictures may be on their way unanswered; 0: one */
   int map_theme;                                       /* 0: by day and night as the big picture, 1: light, 2: dark, whatever the hour: the driver display is dark all day */
@@ -99,6 +101,7 @@ void aa_bye(aa *s);                                    /* says goodbye; the phon
 void aa_drop(aa *s, const char *why);                  /* the cable is gone */
 int aa_stage_of(const aa *s);
 
+int aa_map_coded(int w, int h, int *coded_w, int *coded_h);      /* the smallest size Android Auto has that holds w x h: its number, 0 if none does */
 void aa_touch(aa *s, int action, int index, const aa_point *p, int n);
 void aa_key(aa *s, int code, int down);
 int aa_voice(aa *s);                                   /* starts the assistant, as the voice button held in a car: 1 asked, -1 it listens already, 0 no phone */

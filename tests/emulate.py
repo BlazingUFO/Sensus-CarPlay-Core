@@ -1755,6 +1755,26 @@ def live_map(part):
     start(); place(4); advance(2500)
     own = os.path.join(DATA, "plane.own"); mine = lambda: Plane.whose() == "ours"; Plane.goes = True      # the navigation draws all the time
     given_back = lambda: Plane.whose() == "car" and [Plane.regs[0x1B6], Plane.regs[0x1B7]] == Plane.cars and not Plane.pieces and not os.path.exists(own)
+    if part == 11:                                           # a picture of a size of its own, for a driver display theme that shows more of it
+        offer = lambda: dict(unpb(one(p.services[11][1], 4)))
+        def still():                                         # the same picture of the phone each time
+            begin(); draw(700); state["i"] = 0; begin(); p.data(11, 0, frames[0]); state["sent"] += 1; advance(400); return Plane.frames[-1][1]
+        emit("command(int,int)", 12, 3); advance(200); p = connect(); usual = seen(still())
+        check("as it comes: 800x480 with 160 left empty beside it", (offer()[1], offer()[3], offer().get(4, 0)) == (1, 160, 0), offer())
+        emit("command(int,int)", 19, 400); check("a width alone brings the usual height", props["mapWidth"] == 400 and props["mapHeight"] == 480, (props["mapWidth"], props["mapHeight"]))
+        emit("command(int,int)", 20, 400); unplug(); advance(2500); p = connect(); a = seen(still())
+        check("400x400 is asked for as the middle of 800x480", (offer()[1], offer()[3], offer()[4]) == (1, 400, 80) and "asked for in 400x400, the middle of a picture of 800x480, and shown as 480x480" in the_log(), offer())
+        check("black beside it on the display", all(a(x, y) == (0, 0, 0) for x in (0, 40, 79, 560, 600, 639) for y in (0, 240, 479)))
+        spots = [(x, y) for x in range(80, 560, 7) for y in range(0, 480, 7)]; off = [(x, y) for x, y in spots if a(x, y) != usual(200 + (x - 80) * 400 // 480 - 80, 40 + y * 400 // 480)]
+        check("and its middle 400x400 fills the 480x480 between: every point is the one of the picture it stands for", not off and len({a(x, y) for x, y in spots}) > 8, off[:5])
+        emit("command(int,int)", 19, 900); emit("command(int,int)", 20, 900); unplug(); advance(2500); p = connect()
+        check("900x900 is the middle of 1920x1080", (offer()[1], offer()[3], offer()[4]) == (3, 1020, 180), offer())
+        emit("command(int,int)", 19, 1000); emit("command(int,int)", 20, 600); unplug(); advance(2500); p = connect()
+        check("1000x600 the middle of 1280x720", (offer()[1], offer()[3], offer()[4]) == (2, 280, 120), offer())
+        emit("command(int,int)", 19, 1900); emit("command(int,int)", 20, 1900); unplug(); advance(2500); p = connect()
+        check("a size no phone sends: 640x480 as ever, and the log says why", (offer()[1], offer()[3]) == (1, 160) and "is not asked for" in the_log(), offer())
+        emit("command(int,int)", 20, 0); check("Auto puts both back", props["mapWidth"] == 0 and props["mapHeight"] == 0 and "live_map_width = 0" in open(os.path.join(DATA, "settings.txt")).read())
+        return
     if part == 0:
         emit("command(int,int)", 12, 1); p = connect(); begin(); draw(1500)
         check("the small still map touches nothing of it", not Plane.calls and "dtd" not in files.values() and p.acks[11] > 1)
@@ -2222,6 +2242,11 @@ def story_38():
 def story_39():
     """the live map: the app is closed while the map is on the display"""
     live_map(6)
+
+
+def story_143():
+    """the live map in a picture of a size of its own"""
+    live_map(11)
 
 
 def story_40():

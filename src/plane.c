@@ -425,10 +425,27 @@ static int open_it(void)
  * The display's memory is slow to write, and most of a map is one colour: only the groups of 16 points that are not in this buffer yet are
  * written. A few rows are written in any case, others each time, so that nothing wrong could stay. */
 enum { GROUPS = W / 16, ANYWAY = 32 };
-static void paint(int k, const cluster_picture *p, int turn)       /* the W x H in the middle, point for point; turn: our card over it */
+static void paint(int k, const cluster_picture *p, int turn)       /* the W x H in the middle, point for point, or a picture of another size fitted in; turn: our card over it */
 {
   static u32 line[W] __attribute__((aligned(64)));     /* the memory is slow to write in small pieces */
+  static u32 wide_row[1920 + 16] __attribute__((aligned(64)));      /* a row of a picture of another size, before it is fitted */
+  static u16 from_x[W];                                /* which of its points each point of the plane shows */
+  static int fit_w, fit_h, fit_dw, fit_dh;
   int left = ((p->w - W) / 2) & ~1, top = ((p->h - H) / 2) & ~1;
+  int pw, ph, sized = session_map_size(&pw, &ph), ox = 0, oy = 0, n = W;
+  if (sized) {                                         /* the middle of what came, fitted into the plane in its own shape, black beside it. The nearest point is taken */
+    if (pw > p->w) pw = p->w;
+    if (ph > p->h) ph = p->h;
+    if (pw > 1920) pw = 1920;
+    left = ((p->w - pw) / 2) & ~1; top = ((p->h - ph) / 2) & ~1;
+    if (pw != fit_w || ph != fit_h) {
+      fit_w = pw; fit_h = ph; live_fit(pw, ph, &fit_dw, &fit_dh);
+      for (int i = 0; i < fit_dw; i++) from_x[i] = (u16)(i * pw / fit_dw);
+    }
+    ox = (W - fit_dw) / 2; oy = (H - fit_dh) / 2;
+    n = (pw + 15) & ~15;                               /* rows are converted sixteen points at a time */
+    if (left + n > p->w) n = (p->w - left) & ~15;
+  }
   u8 *to = mem[k];
   u32 *was = copy[k];
   int dim = 256;                                       /* day<->night: dip through black. 256: full, 0: black */
@@ -437,8 +454,16 @@ static void paint(int k, const cluster_picture *p, int turn)       /* the W x H 
     if (e >= FADE) fade_start = 0; else { int d = (int)e - half; dim = (d < 0 ? -d : d) * 256 / half; }
   }
   for (int r = 0; r < H; r++, to += W * 4) {
-    int c = (top + r) / 2 * p->uv_row + left / 2;
-    row_to_bgra(line, p->y + (top + r) * p->y_row + left, p->u + c, p->v + c, W);
+    if (!sized) {
+      int c = (top + r) / 2 * p->uv_row + left / 2;
+      row_to_bgra(line, p->y + (top + r) * p->y_row + left, p->u + c, p->v + c, W);
+    } else if (r < oy || r >= oy + fit_dh) for (int i = 0; i < W; i++) line[i] = 0xFF000000u;
+    else {
+      int row = top + (r - oy) * ph / fit_dh, c = row / 2 * p->uv_row + left / 2;
+      row_to_bgra(wide_row, p->y + row * p->y_row + left, p->u + c, p->v + c, n);
+      for (int i = 0; i < ox; i++) line[i] = line[W - 1 - i] = 0xFF000000u;
+      for (int i = 0; i < fit_dw; i++) line[ox + i] = wide_row[from_x[i] < n ? from_x[i] : n - 1];
+    }
     if (turn) strip_row(r, line, 0, W);
     if (dim < 256) for (int i = 0; i < W; i++) { u32 x = line[i]; line[i] = 0xFF000000u | ((x & 0xFF) * dim >> 8) | ((((x >> 8) & 0xFF) * dim >> 8) << 8) | ((((x >> 16) & 0xFF) * dim >> 8) << 16); }
     u64 other = dim < 256 || !was || !filled[k] || (r + frames / 2) % ANYWAY == 0 ? ~0ull : row_differs(was, line, W);
@@ -469,7 +494,7 @@ int plane_draw(const cluster_picture *p, int turn)     /* 0: it does not work, n
   u32 a = 0, b = 0, order = 0, t = GetTickCount();
   if (hold || state < 0) return 0;
   if (stop) return ours ? give_up("the program ends, or something in it has crashed", 0, 0) : 0;
-  if (p->w < W || p->h < H) return 0;
+  { int pw, ph; if (!session_map_size(&pw, &ph) && (p->w < W || p->h < H)) return 0; }
   if (!state) {
     state = open_it() ? 1 : -1;
     if (state < 0) { mark(0); if (on_30() && looked_ok) keep_library(); LOGE("[plane] no live map in memory of its own, so as before"); return 0; }

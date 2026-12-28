@@ -3,6 +3,7 @@
 #include "cluster.h"
 #include "round.h"
 #include "fingers.h"
+#define H_PLANE 480
 #include "strip.h"
 #include "graph30.h"
 
@@ -89,6 +90,7 @@ static void on_log(void *c, int level, const char *t) { (void)c; log_line(level,
 static u32 on_ms(void *c) { (void)c; return GetTickCount(); }
 static void on_wake(void *c) { (void)c; usb_wake(); }
 static void on_video(void *c, const u8 *p, u32 n, u32 ts, int config) { (void)c; video_push(p, n, ts, config); }
+static volatile int map_pic;                           /* this session's live map in a size of its own: width * 65536 + height, or 0 */
 static volatile int map_wide;                          /* this session's map has the live one's size */
 static void on_map(void *c, const u8 *p, u32 n, int config)
 {
@@ -294,7 +296,24 @@ void session_open(int wireless)
     if (c.map_edge_top + c.map_edge_y > 400) { c.map_edge_top = 44; c.map_edge_y = 72; }
     LOG("[session] the live map: the phone is told that %d points at each side, %d above and %d below are covered on the driver display (area %d)", c.map_edge_x, c.map_edge_top, c.map_edge_y, g_set.live_area);
     t_ours = !g_set.map_card && !turn_refused;
-    if (t_ours) { if (c.map_edge_top < STRIP_Y + STRIP_H + 6) c.map_edge_top = STRIP_Y + STRIP_H + 6; c.protocol = 43; }      /* the lowest that leaves the card out. From 5.0 on other things change as well */
+    int pw = g_set.live_w & ~1, ph = g_set.live_h & ~1, coded_w = 0, coded_h = 0, card = STRIP_Y + STRIP_H + 6;      /* card: the lowest that leaves our card out, in rows of the plane */
+    if (g_set.live_w || g_set.live_h) {                /* a picture of another size, for a driver display that shows more than the car's own theme does */
+      if (old_unit() || pw < 200 || ph < 200 || !aa_map_coded(pw, ph, &coded_w, &coded_h))
+        LOG("[session] the live map in %dx%d is not asked for: %s. It stays 640x480", g_set.live_w, g_set.live_h, old_unit() ? "an IHU 3.0 draws it another way" : "from 200x200 up to 1920x1080 or 1080x1920 is what a phone sends");
+      else {
+        int dw, dh;
+        live_fit(pw, ph, &dw, &dh);
+        c.map_pic_w = pw; c.map_pic_h = ph;
+        if (g_set.live_edge_x < 0) c.map_edge_x = c.map_edge_x * pw / dw;      /* the three choices are in points of the plane; numbers from the file are in points of this picture */
+        if (g_set.live_edge_top < 0) c.map_edge_top = c.map_edge_top * ph / dh;
+        if (g_set.live_edge_y < 0) c.map_edge_y = c.map_edge_y * ph / dh;
+        if (c.map_edge_x > pw * 2 / 5) c.map_edge_x = pw * 2 / 5;
+        if (c.map_edge_top + c.map_edge_y > ph * 4 / 5) c.map_edge_top = c.map_edge_y = 0;
+        card = card > (H_PLANE - dh) / 2 ? (card - (H_PLANE - dh) / 2) * ph / dh : 0;
+        LOG("[session] the live map is asked for in %dx%d, the middle of a picture of %dx%d, and shown as %dx%d on the plane of 640x480; covered: %d at each side, %d above, %d below", pw, ph, coded_w, coded_h, dw, dh, c.map_edge_x, c.map_edge_top, c.map_edge_y);
+      }
+    }
+    if (t_ours) { if (c.map_edge_top < card) c.map_edge_top = card; c.protocol = 43; }      /* the lowest that leaves the card out. From 5.0 on other things change as well */
     else if (c.protocol < 6) c.protocol = 6;           /* 1.1 knows nothing of displays; aasdk, which has their fields, asks for 1.6 */
   }
   aac_asked = c.aac = wireless && g_set.wifi_aac && !aac_refused;
@@ -314,6 +333,7 @@ void session_open(int wireless)
   by_air = wireless;
   used_w = uw; used_h = uh; crop_x = cx; crop_y = cy; part_h = uh * part / 10000 & ~1;
   map_ours = ours_map; map_over = 0; map_quiet = 0; turn_ours = t_ours;
+  __atomic_store_n(&map_pic, c.map_pic_w << 16 | c.map_pic_h, __ATOMIC_RELEASE);
   __atomic_store_n(&map_wide, wide, __ATOMIC_RELEASE);
   started_at = stats_at = GetTickCount();
   memset(&before, 0, sizeof before);
@@ -336,6 +356,7 @@ void session_bye(void) { cluster_stop(); lock_in(&lk); aa_bye(core); lock_out(&l
 int session_crossed(void) { aa_counts c; if (!core) return 0; lock_in(&lk); aa_get_counts(core, &c); lock_out(&lk); return c.foreign != 0; }
 int session_stage(void) { return core ? aa_stage_of(core) : AA_IDLE; }
 void session_video_done(int frames) { lock_in(&lk); aa_video_done(core, frames); lock_out(&lk); }
+int session_map_size(int *w, int *h) { int v = __atomic_load_n(&map_pic, __ATOMIC_ACQUIRE); *w = v >> 16; *h = v & 0xFFFF; return v != 0; }
 int session_map_wide(void) { return __atomic_load_n(&map_wide, __ATOMIC_ACQUIRE); }
 void session_map_done(int frames) { lock_in(&lk); aa_map_done(core, frames); lock_out(&lk); }
 void session_map(int on)
