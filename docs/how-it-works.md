@@ -42,17 +42,19 @@ The iPhone sends video only while CarPlay is on the screen. The menu says so wit
 (`UI_FUNCDB_QUEUE_FUNCTION_nn`, a lock and two events), and `say()` makes the same call. After its answer `DiPO.exe` waits for the first
 event once more, **without a limit**. Whoever makes this call has to set that event again, or the car has no CarPlay any more until it restarts.
 
-An iPhone that is still connecting (3 at `SESSION`, connected is 4) is not asked. Asked then, once in a car, the menu switched to the car's own CarPlay
-page all the same, which ended the app.
+An iPhone that is still connecting (3 at `SESSION`, connected is 4) is not asked. Even after that, its first word is that the car has the screen. If
+the core has asked before that, `DiPO.exe` takes back what the core has noted, and the menu switches to the car's own CarPlay page, which ends the
+app. `DiPO.exe` writes 0, 1 or 2 at `INPUT + 0x40` with each such word, so the core puts a 3 there while the iPhone connects, and asks once that is
+gone: not before one second, and after five in any case.
 
 Before the call, `take()` notes the screen as the phone's already. Then `DiPO.exe` asks the iPhone, but does not ask the menu to switch to
 the car's own CarPlay page, which would end the app.
 
 When the menu says something else (camera, call, message), the screen is the car's. The core waits, and asks again afterwards.
 
-Who has the screen is one state, `phase` in `core/carplay.c`: `IDLE` → `WAITING` → `OURS` → `LENT` → `WAITING`. `LENT` is the camera, a call or a
+Who has the screen is one state, `phase` in `core/carplay.c`: `IDLE` → `CONNECTING` → `WAITING` → `OURS` → `LENT` → `WAITING`. `LENT` is the camera, a call or a
 dark screen. What leads from one to the next is what `DiPO.exe` has noted, which stays until the menu's next word. `DiPO.exe` gives no signal that
-the core could wait for without taking it from the car, so the core compares one word every 4 ms; no step depends on how soon it sees it.
+the core could wait for without taking it from the car, so the core looks every 4 ms whether the menu has made a call, and then reads what is noted; no step depends on how soon it sees it.
 
 At the end of the camera or a call the menu sometimes says "CarPlay", though another app was there before. `DiPO.exe` then notes the screen as
 the car's, asks the iPhone, and has the menu switch to the car's own CarPlay page as soon as the iPhone answers. This ended the app in 2 of 5

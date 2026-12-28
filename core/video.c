@@ -32,7 +32,8 @@ typedef char omx_check[__builtin_offsetof(omx, command) == 0x14 && __builtin_off
 static struct { int w, h, x, y, cw, ch; } want, now;       /* now: what the open decoder was opened for */
 static volatile int asked, wanted;                     /* asked: counts video_start and video_stop; wanted: 1 after a start */
 static lock lk;
-static HANDLE work, room, state_event, filled_event;
+static HANDLE work, room, state_event, filled_event, shut_event;
+static volatile int shut_for;                          /* up to which of `asked` the decoder has been closed */
 volatile unsigned video_pictures;
 void (*volatile video_came)(void);
 volatile int video_failed;
@@ -426,6 +427,7 @@ static DWORD decoder(void *unused)
       lock_in(&lk);
       if (!wanted) { forget(); slot_out = slot_in; }
       lock_out(&lk);
+      shut_for = seen; SetEvent(shut_event);
     }
     while (wanted && seen == asked) {
       u32 i, have;
@@ -694,7 +696,7 @@ static void threads(void)
 {
   if (work) return;
   lock_init(&lk);
-  room = CreateEventW(0, 0, 0, 0); state_event = CreateEventW(0, 0, 0, 0); filled_event = CreateEventW(0, 0, 0, 0); work = CreateEventW(0, 0, 0, 0);
+  room = CreateEventW(0, 0, 0, 0); state_event = CreateEventW(0, 0, 0, 0); filled_event = CreateEventW(0, 0, 0, 0); shut_event = CreateEventW(0, 0, 0, 0); work = CreateEventW(0, 0, 0, 0);
 #ifdef SECOND
   thread_start("map decoder", decoder, 0, 256 * 1024, 252);      /* after all that the middle screen needs, Qt's drawing (251) too */
   thread_start("map pictures", taker, 0, 128 * 1024, 252);
@@ -719,4 +721,13 @@ void video_stop(void)
   if (!work) return;
   lock_in(&lk); wanted = 0; asked++; lock_out(&lk);
   SetEvent(work);
+}
+
+void video_closed(void)                                /* after video_stop: comes back once the decoder is closed. The time is only for one that hangs */
+{
+  if (!work) return;
+  u32 t = GetTickCount();
+  while (shut_for != asked && GetTickCount() - t < 3000) WaitForSingleObject(shut_event, 50);
+  if (shut_for != asked) LOGE("[video] the decoder does not close");
+  else LOG("[video] closed, waited for %u ms", GetTickCount() - t);
 }

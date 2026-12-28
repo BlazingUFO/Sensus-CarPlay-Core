@@ -59,6 +59,6 @@ extern "C" int ihu_main(void)
   int rc = QGuiApplication::exec();
   carplay_end();
   LOG("[view] exit %d", rc);
-  Sleep(400);
+  log_sync();                                          /* the decoders are closed by now; this is for the log only */
   return rc;
 }

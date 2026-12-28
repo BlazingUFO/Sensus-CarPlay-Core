@@ -5,6 +5,7 @@
 #define video_push map_push
 #define video_room map_room
 #define video_stop map_stop
+#define video_closed map_closed
 #define video_came map_came
 #define video_drawn map_drawn
 #define video_waited map_waited

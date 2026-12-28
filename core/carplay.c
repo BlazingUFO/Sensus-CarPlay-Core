@@ -283,6 +283,18 @@ enum { ALL, FIRST, NONE };                             /* what it gets of the st
 static volatile int player_gets;
 static const volatile u32 *guarded;                    /* once the guard runs: how much is in the ring */
 
+/* An iPhone that has connected tells DiPO.exe who has the screen: the car. Until that has come, nothing may be noted or asked: DiPO.exe would take our
+ * note back, and have the menu switch to its own CarPlay page at the phone's next word. DiPO.exe keeps something of each such word at input + 0x40: 0, 1
+ * or 2. Only its keys use it, and look for 1 and 2. So a 3 put there while the iPhone connects is gone once its first word has come. */
+#define NOT_YET 3u
+static void await_word(void)
+{
+  static int put;
+  if (is.session != 2 && is.session != 3) { if (is.session != 4) put = 0; return; }
+  if (!put && is.input) put = poke_word(is.input + 0x40, NOT_YET);
+}
+static int word_came(void) { return !is.input || word(is.input + 0x40) != NOT_YET; }
+
 static int look(void)                                  /* 0: DiPO.exe is not there any more */
 {
   static u32 told[4] = { 99, 99, 99, 99 };
@@ -300,6 +312,7 @@ static int look(void)                                  /* 0: DiPO.exe is not the
   if (guarded && !is.stream && (player_gets == ALL || !*guarded)) player_gets = FIRST;
   if (told[0] != is.session || told[1] != is.status || told[2] != is.owner || told[3] != is.stream)
     LOG("[car] iPhone %u, on the screen %u, owner %u, stream %u", told[0] = is.session, told[1] = is.status, told[2] = is.owner, told[3] = is.stream);
+  await_word();
   int phone = is.session == 3 || is.session == 4;
   static int refused;                                  /* then the page says that it is out of reach */
   int size = refused ? 0 : sizes();
@@ -326,16 +339,17 @@ static void place_touches(const u32 *a)
 /* ---- taking the screen for the phone, and giving it back ---- */
 /* Who has the screen, for us. One variable, and it changes only in turn_to():
  *   IDLE     not to be shown, or no iPhone
+ *   CONNECTING  to be shown, and the iPhone's connection is not complete yet
  *   WAITING  to be shown, and the car has the screen: the phone is asked as soon as the menu says something that allows it
  *   OURS     the phone has the screen and its picture is here
  *   LENT     it was ours, and the car has it for the camera, a call or while the screen is dark
- * IDLE -> WAITING -> OURS -> LENT -> WAITING; OURS -> WAITING where the menu takes the screen for good; from all to IDLE at the end.
+ * IDLE -> CONNECTING -> WAITING -> OURS -> LENT -> WAITING; OURS -> WAITING where the menu takes the screen for good; from all to IDLE at the end.
  * What leads from one to the next is what DiPO.exe has noted. That stays until the next word, so it does not matter when it is read. */
-enum { IDLE, WAITING, OURS, LENT };
+enum { IDLE, CONNECTING, WAITING, OURS, LENT };
 static int phase;
 static void turn_to(int next)
 {
-  static const char *const names[] = { "idle", "waiting", "ours", "lent" };
+  static const char *const names[] = { "idle", "connecting", "waiting", "ours", "lent" };
   if (next == phase) return;
   LOG("[car] the screen: %s -> %s", names[phase], names[next]);
   phase = next;
@@ -346,39 +360,9 @@ static u32 said;                                       /* what the menu itself s
 static int wait_status(u32 v)                          /* a call is only noted down; its one thread for all of this comes to it later */
 {
   u32 t = GetTickCount();
-  for (; GetTickCount() - t < 3000; Sleep(5)) if (word(build->status) == v) { LOG("[car] %u taken in after %u ms", v, GetTickCount() - t); return 1; }
+  for (; GetTickCount() - t < 3000 && (v != SAID_CARPLAY || word(is.screen + 0x1C) >= OWNER_PHONE); Sleep(5)) if (word(build->status) == v) { LOG("[car] %u taken in after %u ms", v, GetTickCount() - t); return 1; }
   LOGE("[car] %u is not taken in", v);
   return 0;
-}
-
-/* As the screen is already noted as the phone's, DiPO.exe asks the phone but does not ask the menu to switch to its own CarPlay page,
- * which would end this one. Then its note of what the menu said is put back, so that the menu's next word counts as news. */
-static int take(void)
-{
-  static const u8 yes = 1;
-  said = is.status;
-  LOG("[car] asking the phone for its screen; the menu said %u", said);
-  log_sync();
-  if (!is.screen || !poke_word(is.screen + 0x1C, OWNER_PHONE)) return 0;
-  if (!poke_word(build->ask_kind, 0) || !poke(build->ask_not, &no, 1) || !poke(build->ask, &yes, 1) || !say(SAID_CARPLAY)) { poke(build->ask, &no, 1); poke_word(is.screen + 0x1C, is.owner); return 0; }
-  turn_to(OURS);
-  if (!wait_status(SAID_CARPLAY)) return 0;
-  poke_word(build->status, said);
-  is.status = said;
-  return 1;
-}
-
-static void give_back(void)
-{
-  if (phase != OURS) return;
-  turn_to(WAITING);
-  is.status = word(build->status); is.owner = word(is.screen + 0x1C);
-  LOG("[car] giving the screen back; the menu said %u, owner %u", is.status, is.owner);
-  if (is.status != said) return;                       /* the menu has done it */
-  poke(build->ask, &no, 1);                                   /* if it has not asked yet, it must not: the phone's answer would bring up the unit's own CarPlay */
-  if (is.owner >= OWNER_PHONE && poke_word(build->status, SAID_CARPLAY)) {
-    if (say(SAID_OTHER) && wait_status(SAID_OTHER)) poke_word(build->status, said);
-  }
 }
 
 /* While the camera, a call or a dark screen has the screen that was ours, it is lent to the car. If the menu says "CarPlay" at the end, DiPO.exe asks
@@ -392,6 +376,43 @@ static void lend(void)
   turn_to(LENT); lent_word = is.status; carplay_lent = 1;
   if (is.input) poke_word(is.input + 0x38, 0);         /* DiPO.exe does the same, but only after it has noted the word: until then the mark is an old one */
   LOG("[car] the screen is lent; \"CarPlay\" is noted meanwhile: %d", poke_word(build->status, SAID_CARPLAY));
+}
+
+/* As the screen is already noted as the phone's, DiPO.exe asks the phone but does not ask the menu to switch to its own CarPlay page,
+ * which would end this one. Then its note of what the menu said is put back, so that the menu's next word counts as news. */
+static int take(void)
+{
+  static const u8 yes = 1;
+  said = is.status;
+  LOG("[car] asking the phone for its screen; the menu said %u", said);
+  log_sync();
+  if (!is.screen || !poke_word(is.screen + 0x1C, OWNER_PHONE)) return 0;
+  if (!poke_word(build->ask_kind, 0) || !poke(build->ask_not, &no, 1) || !poke(build->ask, &yes, 1) || !say(SAID_CARPLAY)) { poke(build->ask, &no, 1); poke_word(is.screen + 0x1C, is.owner); return 0; }
+  turn_to(OURS);
+  int in = wait_status(SAID_CARPLAY);
+  if (in) poke_word(build->status, said);
+  /* The camera or a call may have come in between. Its word may be the one that was just written over, but who has the screen was noted before that. */
+  is.status = word(build->status); is.owner = word(is.screen + 0x1C);
+  if (is_lent()) {
+    if (is.status == said || is.status == SAID_CARPLAY) is.status = is.owner == 2 ? SAID_CAMERA : SAID_OFF;
+    LOG("[car] the car took the screen at the same moment");
+    lend();
+    return 1;
+  }
+  return in;
+}
+
+static void give_back(void)
+{
+  if (phase != OURS) return;
+  turn_to(WAITING);
+  is.status = word(build->status); is.owner = word(is.screen + 0x1C);
+  LOG("[car] giving the screen back; the menu said %u, owner %u", is.status, is.owner);
+  if (is.status != said) return;                       /* the menu has done it */
+  poke(build->ask, &no, 1);                                   /* if it has not asked yet, it must not: the phone's answer would bring up the unit's own CarPlay */
+  if (is.owner >= OWNER_PHONE && poke_word(build->status, SAID_CARPLAY)) {
+    if (say(SAID_OTHER) && wait_status(SAID_OTHER)) poke_word(build->status, said);
+  }
 }
 
 /* LENT, after each look() */
@@ -650,6 +671,17 @@ static void speed(u32 now)
   from = now | 1; came_then = count.pictures; decoded_then = video_pictures; drawn_then = screen_drawn; least = room;
 }
 
+/* OURS and LENT: whether DiPO.exe has noted another word of the menu's; it does so after it has done what belongs to it. The menu's call goes through
+ * memory that is open here too: only after a call is there anything to read in DiPO.exe */
+static int menu_news(u32 now)
+{
+  static u32 last_call, called;
+  if (calls && calls->data[1] != last_call) { last_call = calls->data[1]; called = now | 1; }
+  if (!called) return 0;
+  if ((int)(now - called) > 100) called = 0;
+  return word(build->status) != (phase == OURS ? said : SAID_CARPLAY);
+}
+
 static DWORD worker(void *unused)
 {
   u32 looked = 0, listed = 0, changed = 0, since = 0, tries = 0, decoded = 0, decoded_at = 0, given = 0, reported = 0;
@@ -663,13 +695,12 @@ static DWORD worker(void *unused)
       if (ready && carplay_size && look()) { if (is.told) set_told(0); set_settings(0); log_sync(); }
       map_trying(0); map_asking(0);                    /* an orderly end: the unit did not go down */
       ending = 2;
-      if (phase) end_live(LIVE_NO);
+      if (phase >= WAITING) end_live(LIVE_NO);
       return 0;
     }
     if (ready && now - listed > 2000) { listed = now; programs(); }
     int go = wanted && full;
-    /* the menu's word, each round: DiPO.exe notes it after it has done what belongs to it */
-    int news = ready && (phase == OURS || phase == LENT) && word(build->status) != (phase == OURS ? said : SAID_CARPLAY);
+    int news = phase >= OURS && ready && menu_news(now);
     if (news || now - looked >= (phase || !ready ? 40u : 250u)) {
       looked = now;
       static u32 searched;
@@ -689,7 +720,7 @@ static DWORD worker(void *unused)
         LOGE("[car] DiPO.exe has ended");
         map_gone();
         calls = 0; ready = 0; area_was[2] = 0; player_gets = ALL; carplay_link = LINK_NONE; carplay_size = 0;      /* its handle stays open: the other thread may be using it */
-        if (phase) { turn_to(WAITING); end_live(LIVE_NO); }      /* there is nobody to give it back to */
+        if (phase >= WAITING) { turn_to(WAITING); end_live(LIVE_NO); }      /* there is nobody to give it back to */
         continue;
       }
     }
@@ -697,22 +728,27 @@ static DWORD worker(void *unused)
     map_beat(now, (int)is.session);
     static int opened;
     if (!opened && carplay_link == LINK_PHONE) { opened = 1; open_ring(); }
-    if (!phase) {
-      if (!go) { if (carplay_live > 0) carplay_live = LIVE_NO; continue; }
+    if (phase < WAITING) {
+      if (!go) { if (phase) turn_to(IDLE); if (carplay_live > 0) carplay_live = LIVE_NO; continue; }
       /* An iPhone that is still connecting (3) is not asked yet: its connection then takes the screen anew, and DiPO.exe has the menu switch to its
-       * own CarPlay page, which ends this app (seen once in a car). After 5 seconds it is asked all the same. The same in the first moment after it
-       * has connected (4): three of the eight times in cars that it was asked at once; from 0.2 seconds on never. */
+       * own CarPlay page, which ends this app (seen once in a car). The same after it has connected (4), three of eight times in cars, until its first
+       * word has come: see await_word. That it was asked a second after connecting has always been well in cars, so it is not asked before that either.
+       * After 5 seconds it is asked all the same. */
       static u32 connecting, connected;
       static int before = -1;
       if (is.session == 4 && before != 4) connected = before >= 0 ? now | 1 : 0;      /* there already when the app started: no wait */
       before = (int)is.session;
-      if (carplay_link != LINK_PHONE) { connecting = 0; if (carplay_live > 0) carplay_live = LIVE_NO; continue; }
+      if (carplay_link != LINK_PHONE) { if (phase) turn_to(IDLE); connecting = 0; if (carplay_live > 0) carplay_live = LIVE_NO; continue; }
       if (is.session != 4) {
         if (!connecting) { connecting = now | 1; LOG("[car] the iPhone is still connecting: it is asked after that"); }
-        carplay_live = LIVE_ASKED;
+        turn_to(CONNECTING); carplay_live = LIVE_ASKED;
         if ((int)(now - connecting) < 5000) continue;
-      } else if (connected && (int)(now - connected) < 1000) { carplay_live = LIVE_ASKED; continue; }
-      connecting = 0;
+      } else if (connected) {
+        u32 t = now - connected;
+        if ((int)t < 1000 || (t < 5000 && !word_came())) { turn_to(CONNECTING); carplay_live = LIVE_ASKED; continue; }
+        LOG("[car] connected for %u ms; the iPhone's first word has come: %d", t, word_came());
+      }
+      connecting = connected = 0;
       LOG("[car] CarPlay is to be shown; size %d", carplay_size);
       tries = 0; changed = now - 1000;
       carplay_live = LIVE_ASKED;
@@ -849,4 +885,5 @@ void carplay_end(void)
   ending = 1;
   for (int i = 0; i < 100 && (ending != 2 || display_state > 0); i++) Sleep(20);
   screen_end();
+  video_closed(); map_closed();                        /* not before the car's decoder is free again */
 }
