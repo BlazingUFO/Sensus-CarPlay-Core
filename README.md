@@ -28,6 +28,7 @@ These are the app's own pages, rendered on a PC. While CarPlay runs, its picture
 >
 > It has run in **one car**, an XC40 with an IHU 3.2. The code of 0.4.0 ran there for nine minutes, as 0.3.6 and with the map on the
 > driver display.
+> 0.4.1 changes what happens after the reversing camera and after calls, and has not run in a car yet.
 
 > [!IMPORTANT]
 > **This project is not affiliated with Volvo or Apple in any way**, and **no Volvo VBF files or firmware are included or will be
@@ -54,7 +55,7 @@ pip install ziglang pillow
 python carplay-core/build.py --app . usb AA
 ```
 
-This makes one file, `build/usb/CarPlayF_v0.4.0.vbf`.
+This makes one file, `build/usb/CarPlayF_v0.4.1.vbf`.
 
 `AA` are the version letters: two capital letters. The car skips a file whose letters it already has, so **use higher ones for
 every new file** (`AB`, `AC`, ... `BA`). Other community apps installed from USB can use the same part number (31667039), so also
@@ -111,7 +112,7 @@ Good to know:
   without the app brings back the car's own size.
 * If the head unit goes down within a minute of the app's start, the next start leaves the size alone. A tap on **Use the full
   size** sets it again.
-* The reversing camera, calls and messages of the car come first. CarPlay comes back after them.
+* The reversing camera, calls and messages of the car come first. CarPlay comes back after them, in full view if it was there before.
 * The app keeps the logs of its last three runs in its own folder on the head unit. It copies them to a USB stick only if you have
   made a folder named `CarPlay-logs` on it, and sends them nowhere.
 * You are responsible for driving safely and for the law where you drive.

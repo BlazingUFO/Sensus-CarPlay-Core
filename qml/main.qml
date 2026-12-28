@@ -26,6 +26,7 @@ Item {
     property int dimRate: 0                       // pictures a second that were chosen, 0: never
     property int dimChip: 0                       // 1: the car's video chip decodes the map, 0: the processor
     property int route: 0                         // who guides a route: 0 nobody, 1 the iPhone, 2 the car's own navigation, which ends the iPhone's
+    property int lent: 0                          // 1: the reversing camera, a call or a dark screen has the screen, 2: for three seconds after that
     signal fullScreenAsked()
     signal command(int what, int value)           // 1: the full size, from the iPhone's next connection on; 2: show CarPlay, 0 ends it; 3: a finger comes down on it; 4: the map on the driver display, 30 or 60 a second, 0 off; 5: 1 the video chip decodes it, 0 the processor
     property bool large: size === 1 || size === 2 // what is wanted
@@ -36,7 +37,12 @@ Item {
     // ---- by itself: CarPlay in the tile and in full view, and the way from one to the other ----
     property bool fresh: true                     // not in full view since the app was opened
     property bool opening: false                  // just opened: goes to full view as soon as an iPhone is there
+    property int was: 0                           // layoutState before this one
+    property bool returning: false                // the car took full view away for the camera or a call, and has put the app on the home screen after it
     onLayoutStateChanged: {
+        returning = layoutState === 3 && was === 4 && lent > 0
+        was = layoutState
+        if (returning) { if (lent === 2) goBack.restart(); else stays.restart() }
         if (layoutState === 2) { fresh = true; opening = false }
         else if (layoutState === 3) { if (fresh && !opening) { opening = true; patience.restart(); if (car === 2) goFull.restart() } }
         else if (layoutState === 4) { fresh = false; opening = false }
@@ -49,9 +55,12 @@ Item {
     }
     Timer { id: patience; interval: 120000; onTriggered: plane.opening = false }      // an iPhone that comes much later does not take the screen
     Timer { id: goFull; interval: 400; onTriggered: if (plane.opening && plane.layoutState === 3) plane.toFull() }      // the unit is still moving the tile
+    onLentChanged: if (lent === 2 && returning) goBack.restart()      // whichever comes last
+    Timer { id: goBack; interval: 400; onTriggered: if (plane.returning && plane.layoutState === 3) plane.toFull() }
+    Timer { id: stays; interval: 1500; onTriggered: if (plane.lent === 1) plane.returning = false }      // home was pressed during a call: it stays there
     Timer { id: goLive; interval: 500; onTriggered: if (plane.shown && plane.live < 1) plane.show() }
     Timer { id: asked; interval: 1000 }           // until the answer is here, there is no button to press
-    function toFull() { opening = false; fullScreenAsked() }
+    function toFull() { opening = false; returning = false; fullScreenAsked() }
     function show() { asked.restart(); command(2, 1) }
 
     property string says: {
