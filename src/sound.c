@@ -166,6 +166,7 @@ static int music_level = 256;
  * the car plays with a volume of its own. One prompt at a time: asked for when speech comes, held meanwhile, and mixed after all if the
  * car refuses or does not answer. Only voice_thread changes it, with voice_lk held, so that the mix is not in the middle of the same speech. */
 enum { V_MIX, V_IDLE, V_WAITING, V_OWN };
+static int voice_level(void) { int v = g_set.voice_volume; return (v < 50 ? 50 : v > 300 ? 300 : v) * 256 / 100; }      /* the setting: speech comes softer from the phone than music; what gets too loud is cut off at the top, not wrapped */
 static volatile int voice_way = V_MIX;
 static lock voice_lk;
 
@@ -214,7 +215,7 @@ static void fill(short *out, u32 rate, int with_music)
   int voice = 0;
   if (__atomic_load_n(&voice_way, __ATOMIC_ACQUIRE) == V_MIX) {
     lock_in(&voice_lk);
-    if (voice_way == V_MIX) voice = add(AA_GUIDANCE, mix, FRAMES, rate, 256) | add(AA_SPEECH, mix, FRAMES, rate, 256);
+    if (voice_way == V_MIX) voice = add(AA_GUIDANCE, mix, FRAMES, rate, voice_level()) | add(AA_SPEECH, mix, FRAMES, rate, voice_level());
     lock_out(&voice_lk);
   }
   music_level += voice ? (music_level > 90 ? -16 : 0) : music_level < 256 ? 4 : 0;       /* softer while somebody speaks */
@@ -427,7 +428,7 @@ static DWORD voice_thread(void *unused)
     for (int i = 0; i < V_BUFFERS; i++) { if (*(volatile DWORD *)&v_header[i].flags & DONE) { if (k < 0) k = i; } else all = 0; }
     if (k >= 0 && !stop) {
       memset(mix, 0, sizeof mix);
-      lock_in(&voice_lk); any = add(AA_GUIDANCE, mix, V_FRAMES, 16000, 256) | add(AA_SPEECH, mix, V_FRAMES, 16000, 256); lock_out(&voice_lk);
+      lock_in(&voice_lk); any = add(AA_GUIDANCE, mix, V_FRAMES, 16000, voice_level()) | add(AA_SPEECH, mix, V_FRAMES, 16000, voice_level()); lock_out(&voice_lk);
       if (any) {
         for (int i = 0; i < V_FRAMES; i++) v_samples[k][i] = (short)(mix[2 * i] > 32767 ? 32767 : mix[2 * i] < -32768 ? -32768 : mix[2 * i]);
         v_header[k].flags &= ~(DWORD)DONE;

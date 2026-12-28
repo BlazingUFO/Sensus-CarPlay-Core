@@ -1052,6 +1052,12 @@ def story_1():
     check("voice on its own volume, where the car has no way for it: said so, kept, and the directions are in the mix as ever", "[guide] the car's own source for directions is not used" in the_log()
           and "guidance_source = 1" in open(os.path.join(DATA, "settings.txt")).read() and props["voiceSource"] == 1 and max(s, default=0) > 1500, (max(s, default=0), the_log()[-600:]))
     emit("command(int,int)", 22, 0); advance(1700)
+    def said(at):                                         # the loudest of what is played while a direction of 3000 is spoken over the music
+        n0 = len(Car.played[5])
+        for k in range(10): p.data(5, (at + k) * 20000, struct.pack("<320h", *[3000] * 320))
+        advance(600); return max(struct.unpack("<%dh" % ((len(Car.played[5]) - n0) // 2), Car.played[5][n0:]), default=0)
+    plain = said(40); emit("command(int,int)", 23, 200); advance(1700); loud = said(140); emit("command(int,int)", 23, 100); advance(1700)
+    check("the voice volume at 200%%: a direction is twice as loud in the mix (%d, then %d)" % (plain, loud), 2000 < loud - plain < 4000 and "voice_volume = 100" in open(os.path.join(DATA, "settings.txt")).read(), (plain, loud))
     # fingers
     emit("finger(int,int,int,int)", 0, 1, 5000, 5000); emit("finger(int,int,int,int)", 0, 2, 0, 10000); emit("finger(int,int,int,int)", 2, 1, 4000, 5000); emit("finger(int,int,int,int)", 3, 0, 0, 0)
     emit("finger(int,int,int,int)", 1, 1, 4000, 5000); emit("finger(int,int,int,int)", 1, 2, 0, 9000); advance(200)
