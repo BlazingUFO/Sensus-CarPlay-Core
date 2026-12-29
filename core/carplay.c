@@ -665,8 +665,9 @@ IN_RUN void read_ring(const picture_way *way, u32 now)
   if (!begun) {                                        /* the unit's player goes first: it gets its decoder before we ask for one */
     was_behind = behind;
     if (behind && !first_seen) { first_seen = now; got_moved = now; LOG("[ring] something comes"); }
-    if (!first_seen || now - first_seen < 2000) return;
-    LOG("[ring] the unit's player has taken nothing for two seconds");
+    /* on a 3.0 that player is ended for our picture anyway, and at 60 a second the ring is full before the two seconds are over */
+    if (!first_seen || (now - first_seen < 2000 && !(way->under && ring->used > RING / 4 * 3))) return;
+    LOG("[ring] the unit's player has taken nothing for %u ms", now - first_seen);
     begun = 1;
   }
   while (way->room() > 1) {
