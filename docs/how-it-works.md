@@ -272,7 +272,12 @@ and that each one is needed. mazzarin worked this out for [Mjolnir](https://gith
 | 30, with the thread | 25 came, and all were shown |
 | 60, a map that moves | 31 to 36 came, and all were shown |
 
-Why no more than about 30 are shown while something is scrolled is not known. Waiting a little before each picture did not help.
+The renderer takes some 5 ms to convert a picture, and a thread of its own some 15 to copy it into the display: together more than one refresh, so nearly each picture stays for two.
+
+**Even steps.** With 60 coming and 30 shown, the newest picture is one or two or three further than the last one, and the movement jerks although as many are shown as ever. In mazzarin's car 38 to 75 of 100 steps
+were more than 8 ms too short or too long; with each second picture 14 to 23. So the thread takes the second one after the last ([core/ways.c](../core/ways.c), `WAY_SECOND`): two pictures wait at most, and a single one
+waits a moment for the next. With a map that moves, some 30 come in a second, and each one is shown. This needs one picture more in the decoder's memory, so only if the stream keeps four. If the pictures
+pile up in front of the decoder, that run shows the newest one again.
 
 **It is tried first, and given up if it does not go well** ([core/plane.c](../core/plane.c)). `data\draw-try` is there until it has gone well for 20 seconds, once. If a start finds it, that run does without, and after the
 second time all later ones do (`data\draw-old`). It is also given up if the filters fail in that time, if the pictures pile up in front of the decoder for 10 seconds, or if the decoder has to wait for each
@@ -280,7 +285,7 @@ picture. Then the iPhone is asked for 30 from its next connection on, and the de
 
 An iPhone that was told 30 by an earlier version keeps that until it is connected again.
 
-**What to look at in a log.** [core/trace.c](../core/trace.c) keeps the way of each picture in memory: come, into the decoder, out of it, begun to be drawn, on the screen. The roughest and the smoothest four
+**What to look at in a log.** [core/trace.c](../core/trace.c) keeps the way of each picture in memory: come, into the decoder, out of it, begun to be drawn, on the screen; and `[ways]` says each half minute how far the movement was off. The roughest and the smoothest four
 seconds in which something was scrolled go into the log as `[path]`, once nothing moves any more, 20 pairs at most. There are only times in it, no pictures and no places of touches. `python tests/path.py LOG` reads them, and
 those of Mjolnir too: so the two apps can be compared in the same car.
 

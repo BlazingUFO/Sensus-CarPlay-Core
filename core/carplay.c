@@ -561,6 +561,14 @@ static int begun, need_key, lost;
 static struct { u32 pictures, bytes, keys, most, freed; } count;
 static u32 keys_all;
 u32 carplay_keys(void) { return keys_all; }
+u32 picture_left;
+static u32 time_left(const void *eight)                /* most likely nanoseconds, see ways.c */
+{
+  enum { NS = 1000000, MOST_MS = 200 };
+  u32 v[2];
+  memcpy(v, eight, sizeof v);
+  return v[1] || v[0] / NS > MOST_MS ? 0 : v[0] / NS;
+}
 static u32 came;                                       /* when the last picture did */
 static h264_sps stream_is;
 
@@ -631,7 +639,7 @@ IN_RUN void show_picture(const picture_way *way, u32 n, u32 now)
   h264_take(&i, picture, n);
   if (!i.starts || i.bad) { if (odd++ < 5) { char h[80]; LOGE("[ring] %u bytes that are no H.264: %s", n, hex_text(h, sizeof h, picture, n, 16)); } return; }
   count.pictures++; count.bytes += n; came = now;
-  if (way->under) trace(PATH_CAME);
+  if (way->under) { trace_size(n); trace(PATH_CAME); }
   if (n > count.most) count.most = n;
   if (way->under && is.status == SAID_CAMERA) return;      /* nothing is opened beside the camera there: it has the same video surface */
   if (i.sps) {
@@ -682,7 +690,7 @@ IN_RUN void read_ring(const picture_way *way, u32 now)
     if ((ring->put - at + RING) % RING < behind) { LOGE("[ring] overtaken by the writer while reading"); at = ring->put; lost = 1; break; }
     behind = (ring->put - next + RING) % RING;
     at = next;
-    if (n != 8) show_picture(way, n, now); else if (way->under) trace_stamp(picture);
+    if (n != 8) { show_picture(way, n, now); if (way->under) picture_left = 0; } else if (way->under) { trace_stamp(picture); picture_left = time_left(picture); }
   }
   was_behind = (ring->put - at + RING) % RING;
   if (ring->used > RING / 2 && now - got_moved > (way->under && (count.freed || way->alone()) ? way->again_ms : IDLE_MS) && was_behind < RING / 4 && locked(ring_lock, 20)) {

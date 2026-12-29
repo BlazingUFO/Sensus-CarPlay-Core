@@ -25,6 +25,7 @@ static int trying;                                     /* draw-try is there. pla
 static volatile int went_well, given_up;               /* for plane()'s thread to write down */
 static u32 up_since, piled;                            /* of these filters; carplay.c's thread */
 static unsigned up_from;
+static int all_shown;                                  /* they have piled up in this run: no picture waits for its turn any more, see WAY_ */
 
 static void found(void)                                /* before any iPhone is told anything by this run */
 {
@@ -68,6 +69,7 @@ static void as_before(const char *why)                 /* for good. An iPhone th
 {
   LOGE("[plane] %s: from its next connection on the iPhone is asked for %d pictures a second, and the decoder draws them itself", why, FPS_SAFE);
   graph30_own_drawing = 0; proven = 0; given_up = 1;
+  ways_change(WAY_NEWEST);
   SetEvent(work);
   carplay_rate();
 }
@@ -78,10 +80,14 @@ static void judge(u32 now, int state)                  /* carplay.c's thread, so
   if (state != G30_PICTURE) { up_since = piled = 0; return; }
   if (graph30_in_turn()) { as_before("the decoder has to wait for each picture"); return; }
   if (!up_since) { up_since = now | 1; up_from = graph30_shown(); }
+  ways_change(all_shown ? WAY_NEWEST : WAY_SECOND);    /* in a car the movement was three times as even with each second one as with the newest, at the same 30 a second */
   if ((int)(now - up_since) < PROVEN_MS) return;
   if (graph30_waiting() < PILE) piled = 0;
   else if (!piled) piled = now | 1;
-  else if ((int)(now - piled) >= PILE_MS) { as_before("the pictures pile up"); return; }
+  else if ((int)(now - piled) >= PILE_MS && !all_shown) {
+    LOGE("[plane] the pictures pile up: from now on the newest one is shown");
+    all_shown = 1; piled = 0;
+  } else if ((int)(now - piled) >= PILE_MS) { as_before("the pictures pile up"); return; }
   if (!proven && !piled && graph30_apart() && graph30_shown() - up_from >= PROVEN) {
     LOG("[plane] the pictures have been drawn on a thread of their own for %d s, and all is well", PROVEN_MS / 1000);
     proven = went_well = 1;
@@ -110,6 +116,7 @@ static void let_go(void)
   round_(0);                                           /* the last ones count too */
   lock_in(&lk); joined = 0; lock_out(&lk);
   if (!graph30_close()) { LOGE("[plane] the unit's filters do not let go: %s", graph30_error()); video_failed = 1; }
+  ways_end();
   try_ends();
 }
 
@@ -162,7 +169,7 @@ static void start(int w, int h, int x, int y, int cw, int ch)
   lock_out(&lk);
   SetEvent(work);
 }
-static void push(const u8 *p, u32 n, u32 ts, int config) { (void)ts; (void)config; if (wanted) { graph30_give(p, n); if (!joined) SetEvent(work); } }
+static void push(const u8 *p, u32 n, u32 ts, int config) { (void)config; if (wanted) { graph30_times(ts, ts + picture_left); graph30_give(p, n); if (!joined) SetEvent(work); } }
 static void stop(void)
 {
   if (!work) return;

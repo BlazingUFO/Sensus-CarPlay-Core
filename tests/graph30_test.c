@@ -4,6 +4,7 @@
  *
  * By Salru13 and KxP, for Android Auto+ (https://github.com/aaayd/SensusAndroidAutoPlus), changed for CarPlay. */
 #include "../core/graph30.c"
+#include "../core/ways.c"
 #include <stdio.h>
 #include <stdarg.h>
 
@@ -24,7 +25,8 @@ void log_line(int level, const char *f, ...)
   if (strlen(said) + strlen(t) + 2 < sizeof said) { strcat(said, t); strcat(said, "\n"); }
 }
 static char path[1 << 14];                             /* what trace.c would be told */
-void trace(int what) { size_t n = strlen(path); if (n + 2 < sizeof path) { path[n] = "cioxdsfwlL"[what]; path[n + 1] = 0; } }
+static volatile int came_back;                         /* from the decoder: that is told beside what the thread that draws tells, so its place is not known */
+void trace(int what) { size_t n = strlen(path); if (n + 2 < sizeof path) { if (what == PATH_BACK) { came_back++; return; } if (what == PATH_UNEVEN) return; path[n] = "cioxdsfwlLbyD"[what]; path[n + 1] = 0; } }
 static size_t synced;                                 /* how much of `said` was on the disk */
 void log_sync(void) { synced = strlen(said); }
 int fmt(char *out, int cap, const char *f, ...) { va_list a; va_start(a, f); int n = vsnprintf(out, (size_t)cap, f, a); va_end(a); return n; }
@@ -276,7 +278,7 @@ static DWORD WINAPI hold_renderer_lock(void *unused)
 #define PLACE() graph30_place(10, 56, 748, 856)
 #define SHOWN() (CARPLAY(), PLACE(), n = settings_of(748, 856), graph30_give(stream, (u32)n), picture(1), until_state(G30_PICTURE, 3000))
 #define GIVEN(x) (picture_address + (u32)((x) - 1) * STEP_BYTES)
-#define ALL_BACK() (!samples_out() && !refs() && !W.com && !drawers && !waiting && !inside && !drawing)
+#define ALL_BACK() (!samples_out() && !refs() && !W.com && !drawers && !waiting && !older && !inside && !drawing)
 
 static int one_waits(int ms)                           /* one is being drawn, for so long, and a newer one waits */
 {
@@ -335,9 +337,72 @@ static void own_thread(void)
   state = G30_NONE; blocks = 0; file_there = left_behind = 0; the_mode = 2; fresh(); check("and the next one is as good as new", SHOWN() && graph30_state() == G30_PICTURE && drawers == 1 && graph30_close() && ALL_BACK());
 }
 
+/* ---- which one is drawn next. Pictures of the decoder's, without the thread that draws ---- */
+static void *decoded_one(int i, u32 no) { sample[i].t.vt = table; sample[i].t.kind = OUT_SAMPLE; sample[i].t.at = i; sample[i].t.refs = 1; number_is(&sample[i].t, no); return &sample[i].t; }
+static int next_is(u32 want, int waits, int left)      /* its number, or 0; whether it says "not yet"; how many are still there after it */
+{
+  int wait, newer; void *x = next_picture(&wait, &newer);
+  u32 no = x ? number_of(x) : 0;
+  int now_left = (waiting != 0) + (older != 0), ok = no == want && wait == waits && now_left == left && newer == (x && waiting);
+  if (!ok) printf("      number %u, waits %d, %d left, newer %d\n", no, wait, now_left, newer);
+  if (x) { drawn_no = no; shown_at = GetTickCount(); M(x, 2)(x); }
+  return ok;
+}
+#define LAID(o, w) (drop_waiting(), older = (o) ? decoded_one(0, o) : 0, waiting = (w) ? decoded_one(1, w) : 0)
+#define NONE_LEFT() (drop_waiting(), !samples_out())
+static void choosing(void)
+{
+  memset(sample, 0, sizeof sample); fresh(); cfg_refs = 4; loose = 0; drawn_no = 10; shown_at = GetTickCount();
+  LAID(0, 14); check("as ever: the newest one", next_is(14, 0, 0) && NONE_LEFT());
+  ways_change(WAY_SECOND); drawn_no = 10; shown_at = GetTickCount();
+  LAID(11, 12); check("each second one: the one after the next is there, and the next is left out", next_is(12, 0, 0) && NONE_LEFT());
+  LAID(14, 15); check("a newer one is there as well: it stays for later", next_is(14, 0, 1)); check("which is not yet its time", next_is(0, 1, 1) && NONE_LEFT());
+  LAID(0, 15); shown_at = GetTickCount() - SECOND_MS; check("no further one has come: then it is", next_is(15, 0, 0) && NONE_LEFT());
+  LAID(17, 18); check("many are late: the older one", next_is(17, 0, 1) && NONE_LEFT()); LAID(20, 21); check("and again, without a jump", next_is(20, 0, 1) && NONE_LEFT());
+  LAID(0, 0); check("none is there", next_is(0, 0, 0)); drawn_no = 0; LAID(0, 1); shown_at = GetTickCount() - 1000; check("the first one of all is drawn", next_is(1, 0, 0) && NONE_LEFT());
+  cfg_refs = 3; drawn_no = 10; LAID(12, 13); check("a stream that keeps only three pictures: its memory may be used again too soon, so the newest one", next_is(13, 0, 0) && NONE_LEFT());
+  cfg_refs = 4; loose = 1; drawn_no = 10; LAID(12, 13); check("the same if there are pictures that no later one needs", next_is(13, 0, 0) && NONE_LEFT()); loose = 0;
+  drawn_no = 10; LAID(12, 13); ways_change(WAY_NEWEST); check("the way changes while two wait: the newest one, and none is lost", next_is(13, 0, 0) && NONE_LEFT());
+  ways_change(WAY_ORDER); drawn_no = 10; for (int i = 0; i < 60; i++) ways_out(GetTickCount()); shown_at = GetTickCount();
+  LAID(11, 12); check("each one in its order, as many come: the next one", next_is(11, 0, 1)); check("and at once the one after it", next_is(12, 0, 0) && NONE_LEFT()); LAID(0, 13); check("a single one, too", next_is(13, 0, 0) && NONE_LEFT());
+  LAID(16, 17); check("more than two were late: no waiting", next_is(16, 0, 1) && next_is(17, 0, 0) && NONE_LEFT());
+  cfg_refs = 3; drawn_no = 20; LAID(21, 22); check("only three pictures are kept: the newest one", next_is(22, 0, 0) && NONE_LEFT()); cfg_refs = 4;
+  ways_anew(); drawn_no = 30; LAID(0, 31); shown_at = GetTickCount(); check("few come, as with a map: a single one waits, so that it is not seen at the very next refresh", next_is(0, 1, 1) && NONE_LEFT());
+  LAID(31, 32); check("but not if there are two", next_is(31, 0, 1) && NONE_LEFT()); drawn_no = 33; LAID(0, 34); shown_at = GetTickCount() - 13; check("nor is it drawn too soon", next_is(0, 1, 1) && NONE_LEFT());
+  ways_change(WAY_NEWEST); cfg_refs = 0;
+}
+static void at_60(int pictures)                        /* as an iPhone sends them while something is scrolled */
+{
+  u32 t = GetTickCount();
+  for (int i = 1; i <= pictures; i++) { u32 now = GetTickCount(); graph30_times(now, now + 17); picture(0); while ((int)(GetTickCount() - t) < i * 50 / 3) Sleep(1); }
+}
+static void in_each_way(void)
+{
+  int n;
+  for (int w = 0; w < WAY_COUNT; w++) {
+    fresh(); W.steps = 1; W.slow = 6; W.keeps_ms = w == WAY_ORDER ? 12 : 24; SHOWN(); Sleep(50); *path = 0; came_back = 0; ways_change(w); W.back = W.most_out = 0; int fed = (int)I.fed;
+    at_60(90); until((volatile int *)&I.decoded, 91, 1000); Sleep(60);
+    tally *t = &now_is[w][1]; int all_in = (int)I.fed - fed == 90 && I.decoded == 91; u32 even = t->on[1] * 100 / (t->steps ? t->steps : 1);
+    printf("      %s: %u steps, on %u %u %u %u; %d samples out at most, none free %d times\n", names[w], t->steps, t->on[0], t->on[1], t->on[2], t->on[3], W.most_out, W.none_free);
+    check("all go through the decoder, none back in time, and never two at once in the renderer", all_in && came_back == 90 && !W.back && !W.both && t->steps > 20);
+    if (w == WAY_SECOND) check("each second one: nearly each step goes on by two pictures, and one sample is left for the decoder", even >= 85 && W.most_out <= 4 && W.none_free < 20);
+    if (w == WAY_NEWEST) check("the older one is never drawn", !strchr(path, 'D'));
+    if (w == WAY_ORDER) check("each one: nearly each step goes on by one picture, and one sample is left for the decoder", t->on[0] * 100 / (t->steps ? t->steps : 1) >= 85 && W.most_out <= 4 && W.none_free < 20);
+    ways_change(WAY_NEWEST); *said = 0; ways_end(); check("the log tells of it", strstr(said, "in all") && strstr(said, names[w]) && !now_is[w][1].steps && !all[w][1].steps);
+    graph30_close(); check("and all is given back", ALL_BACK() && !older);
+  }
+  fresh(); W.steps = 1; SHOWN(); W.keeps_ms = 300; ways_change(WAY_SECOND); *path = 0; for (int i = 0; i < 5; i++) { picture(0); Sleep(20); } check("a draw takes long: two wait", waiting && older && number_of(waiting) == number_of(older) + 1); W.keeps_ms = 10; Sleep(400); check("then the older one comes first, and the recorder knows", strchr(path, 'D') != 0); graph30_close(); ways_change(WAY_NEWEST);
+  fresh(); W.steps = 1; SHOWN(); W.keeps_ms = 200; ways_change(WAY_SECOND); for (int i = 0; i < 5; i++) { picture(0); Sleep(20); } check("it ends while two wait", waiting && older); graph30_close(); check("both are given back", ALL_BACK() && !older && !W.read_late); ways_change(WAY_NEWEST);
+  fresh(); W.steps = 1; SHOWN(); ways_change(WAY_SECOND); Sleep(100); *path = 0;
+  for (int i = 0; i < 20; i++) { picture(0); Sleep(50); }
+  check("as on a map, with time between them: each one is shown", (n = 0, 1) && ({ for (char *p = path; *p; p++) n += *p == 's'; n >= 19; })); graph30_close(); ways_change(WAY_NEWEST); ways_end();
+}
+
 /* core/plane.c on the real graph30.c, from the program's start on, in the order in which carplay.c's read_ring() uses the two: a picture is only taken
  * out of the ring if there is room for it, and only then is it known that a stream comes. */
+u32 picture_left;
 #define shown plane_shown
+#define seen plane_seen
 #define let_go plane_let_go
 #define show plane_show_
 #define stop plane_stop_
@@ -351,6 +416,7 @@ static void own_thread(void)
 #define lock_out(l) ReleaseMutex((HANDLE)(l)->cs[0])
 #include "../core/plane.c"
 #undef shown
+#undef seen
 #undef let_go
 #undef show
 #undef stop
@@ -412,6 +478,7 @@ int main(int argc, char **argv)
 {
   setvbuf(stdout, 0, _IONBF, 0);                       /* what was checked is seen even if the rest hangs */
   if (argc > 1 && !strcmp(argv[1], "drawing")) { own_thread(); return result(); }      /* runs of their own: they take some seconds */
+  if (argc > 1 && !strcmp(argv[1], "ways")) { choosing(); in_each_way(); return result(); }
   if (argc > 1) return first_picture();                /* and here nothing may have been made before */
   int n;
 

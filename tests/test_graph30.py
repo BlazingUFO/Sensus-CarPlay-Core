@@ -40,7 +40,7 @@ def run(command, stop=lambda: None):
         return 1, ran.communicate()[0] + "\nstopped: not done after %d s" % MOST_SECONDS
 
 
-RUNS = [], ["drawing"], ["first"]      # all of graph30.c but its thread that draws; that thread; the first picture after the program's start, with plane.c
+RUNS = [], ["drawing"], ["ways"], ["first"]      # all of graph30.c but its thread that draws; that thread; which picture that one takes next; the first picture after the program's start, with plane.c
 QEMU = ["qemu-arm", "-cpu", "cortex-a9"]
 
 

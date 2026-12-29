@@ -16,14 +16,31 @@ extern void *(*copy_fast)(void *, const void *, size_t);    /* the unit's own me
 void touch_stack(int pages);                           /* before a function with large frames runs on a thread */
 
 /* ---- trace.c: the way of each picture on an IHU 3.0, for the log ---- */
-enum { PATH_CAME, PATH_IN, PATH_OUT, PATH_SKIPPED, PATH_DRAW, PATH_SEEN, PATH_FINGER, PATH_WINDOW, PATH_DISK, PATH_DISK_DONE };      /* it has come from the iPhone; gone into the
-                                                        * decoder; come out of it; made way for a newer one; is drawn; is on the screen. A finger; Mjolnir's own window is drawn; the log is written to the disk */
+enum { PATH_CAME, PATH_IN, PATH_OUT, PATH_SKIPPED, PATH_DRAW, PATH_SEEN, PATH_FINGER, PATH_WINDOW, PATH_DISK, PATH_DISK_DONE, PATH_BACK, PATH_WAY, PATH_DRAW_OLDER, PATH_UNEVEN };      /* it has come from the iPhone; gone into the
+                                                        * decoder; come out of it; made way for a newer one; is drawn; is on the screen. A finger; Mjolnir's own window is drawn; the log is written to the disk. BACK: the
+                                                        * call into the decoder has come back; WAY: another way of drawing; DRAW_OLDER: like DRAW, but not the newest one; UNEVEN: right after SEEN, the movement up to
+                                                        * that one was too short or too long for the time it took, see ways.c */
 void trace(int what);                                  /* from any thread, never waits */
 void trace_stamp(const void *eight);                   /* the time that comes with a picture, before PATH_CAME */
+void trace_size(unsigned bytes);                       /* of the same picture */
 void trace_watch(u32 now, int last);                   /* judges and writes; carplay.c's thread */
 static inline u32 screen_steps(u32 ms) { enum { REFRESHES = 60 }; return (ms * REFRESHES + 500) / 1000; }      /* how many refreshes of the screen that is */
 
+/* ---- ways.c: which picture an IHU 3.0 draws next, and when; and how evenly the movement goes on with that ----
+ * NEWEST: the newest one, at once. SECOND: the second one after the last, so that each step of the movement is as long as the others. ORDER: each one, in their order. */
+enum { WAY_NEWEST, WAY_SECOND, WAY_ORDER, WAY_COUNT };
+int ways_now(void);
+void ways_change(int to);
+void ways_end(void);
+void ways_anew(void);
+void ways_in(unsigned came, unsigned due);             /* a picture goes into the decoder: when it came, when it is to be seen (the same: not known) */
+void ways_refused(void);
+unsigned ways_out(unsigned now);                       /* one comes out: its number */
+void ways_seen(unsigned no, unsigned now);
+int ways_many(unsigned now);                           /* 1: more come out of the decoder than with a map */
+
 /* ---- carplay.c ---- */
+extern u32 picture_left;                               /* ms until the picture that picture_way.push gets is to be seen, as the iPhone wants it; 0: late already, or not said */
 void carplay_on(int place);                            /* PLACE_... Only in full view are touches passed on */
 int dipo_peek(u32 at, void *to, u32 n), dipo_poke(u32 at, const void *from, u32 n);      /* DiPO.exe's memory; its thread only */
 HANDLE dipo_process(void);
