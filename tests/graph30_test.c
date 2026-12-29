@@ -535,10 +535,10 @@ int main(int argc, char **argv)
   check("events that our own filters left behind do not keep us out", graph30_open(1280, 720, 320, 640, 748, 856) == 1 && strstr(said, "stay behind"));
   graph30_close(); CloseHandle(W.events); W.events = 0;
 
-  fresh(); up(); inside = 1;
+  fresh(); up(); ADD(inside, 1);                       /* added, as drawer() may still be counted in it */
   check("a picture is still on its way through the filters: they are not given back under it, and that is said", graph30_state() == G30_PICTURE && (graph30_close(), strstr(said, "still on its way")) && !strstr(calls, "drop"));
   check("and the file stays, as the decoder is still open", file_there);
-  inside = 0; state = G30_NONE; blocks = 0; file_there = left_behind = 0; the_mode = 2;
+  ADD(inside, -1); state = G30_NONE; blocks = 0; file_there = left_behind = 0; the_mode = 2;
 
   /* 6: CarPlay, 748 wide, with the unit's own player loaded, as DiPO.exe does before each stream */
 #define PLAYER() (W.player = CreateEventW(0, 0, 0, L"AVCDECResEvent"))
