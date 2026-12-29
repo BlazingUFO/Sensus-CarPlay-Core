@@ -27,7 +27,8 @@ void trace_watch(u32 now, int last);                   /* judges and writes; car
 static inline u32 screen_steps(u32 ms) { enum { REFRESHES = 60 }; return (ms * REFRESHES + 500) / 1000; }      /* how many refreshes of the screen that is */
 
 /* ---- ways.c: which picture an IHU 3.0 draws next, and when; and how evenly the movement goes on with that ----
- * NEWEST: the newest one, at once. SECOND: the second one after the last, so that each step of the movement is as long as the others. ORDER: each one, in their order. */
+ * NEWEST: the newest one, at once. SECOND: the second one after the last, so that each step of the movement is as long as the others. ORDER: each one, in their order; for direct.c, which is quick
+ * enough for that. */
 enum { WAY_NEWEST, WAY_SECOND, WAY_ORDER, WAY_COUNT };
 int ways_now(void);
 void ways_change(int to);
@@ -38,6 +39,20 @@ void ways_refused(void);
 unsigned ways_out(unsigned now);                       /* one comes out: its number */
 void ways_seen(unsigned no, unsigned now);
 int ways_many(unsigned now);                           /* 1: more come out of the decoder than with a map */
+
+/* ---- direct.c: on an IHU 3.0, a picture straight into the display ---- */
+enum { DIRECT_NOT, DIRECT_REFUSED, DIRECT_SOON, DIRECT_ON, DIRECT_SLOW };      /* REFUSED: tried, and it is not to be; SOON: it is compared first; SLOW: it works, but not for each refresh of the screen */
+extern volatile int direct_state;
+void direct_want(int on);                              /* any thread, at any time */
+/* The rest is for the thread that draws. ours: is the video plane still ours? closely: the display itself is asked, too */
+typedef int (*plane_ours)(int closely);
+void direct_begin(void);                               /* before the first picture of a renderer */
+void direct_end(void);                                 /* after the last one: how it went goes into the log */
+/* a picture lies at `at`. readable: may so many bytes be read there? */
+void direct_check(void *renderer, u32 at, int (*readable)(const u8 *, u32), plane_ours ours);      /* the renderer has just taken that one: is it the same directly? */
+int direct_draw(void *renderer, u32 at, plane_ours ours);      /* 1: it is seen at the next refresh; 0: the renderer is to draw it; -1: the plane has gone meanwhile, and so the picture is of no use */
+u32 direct_rest(void);                                 /* so many ms after the last one a draw is to begin that is to be seen at the refresh after the next; 0: the renderer draws */
+u32 direct_seen(plane_ours ours);                      /* waits for that. When it was; 0: it is not known */
 
 /* ---- carplay.c ---- */
 extern u32 picture_left;                               /* ms until the picture that picture_way.push gets is to be seen, as the iPhone wants it; 0: late already, or not said */

@@ -279,9 +279,20 @@ were more than 8 ms too short or too long; with each second picture 14 to 23. So
 waits a moment for the next. With a map that moves, some 30 come in a second, and each one is shown. This needs one picture more in the decoder's memory, so only if the stream keeps four. If the pictures
 pile up in front of the decoder, that run shows the newest one again.
 
+**Straight into the display.** The renderer's two steps are the same call to the unit's scaler, with an order of 41 words. So [core/direct.c](../core/direct.c) lets the first step write into the display's hidden
+buffer at once, and asks for the swap itself. In mazzarin's car that took 5 ms a picture, 50 to 55 a second were shown, and 92 to 94 of 100 stayed for one refresh. There is time for each picture then, so each one is
+shown (`WAY_ORDER`). Nothing in the renderer is changed, and it goes on alone wherever something is not as expected:
+
+* only with the renderer that mazzarin has read (its table of functions is compared), and only while it draws in the way that is known;
+* the first picture is drawn in both ways and compared, before anything of it is seen;
+* right before each swap the core looks whether the video plane is still its own, because of the camera.
+
+It is tried only after the thread that draws has gone well once, so from the next start or connection on. If the pictures pile up, this goes first, then each second picture, and the thread last.
+There is no switch for it. The `[direct]` lines in the log say what it does.
+
 **It is tried first, and given up if it does not go well** ([core/plane.c](../core/plane.c)). `data\draw-try` is there until it has gone well for 20 seconds, once. If a start finds it, that run does without, and after the
 second time all later ones do (`data\draw-old`). It is also given up if the filters fail in that time, if the pictures pile up in front of the decoder for 10 seconds, or if the decoder has to wait for each
-picture. Then the iPhone is asked for 30 from its next connection on, and the decoder draws as before. **The code in this core has only been tested on a PC.**
+picture. Then the iPhone is asked for 30 from its next connection on, and the decoder draws as before. The way straight into the display has the same marks with `direct-`; without it the iPhone is still asked for 60. **The code in this core has only been tested on a PC.**
 
 An iPhone that was told 30 by an earlier version keeps that until it is connected again.
 
