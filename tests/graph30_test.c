@@ -549,15 +549,15 @@ static u8 slice[300] = { 0, 0, 0, 1, 0x65, 0x88 };
 static void pictures(int n) { for (int i = 0; i < n; i++) { slice[4] = 0x41; from_ring(slice, sizeof slice, 0); Sleep(4); } }
 static int stream_up(int state_is)                     /* a new start of the program, with the marks that are there */
 {
-  own.off = own.proven = direct.off = direct.proven = all_shown = 0; graph30_own_drawing = 1; tick = GetTickCount();
+  own.off = own.proven = direct.off = direct.proven = all_shown = 0; graph30_own_drawing = 1; tick = GetTickCount() | 1;      /* odd, as judge() notes a time as now | 1: from an even one a wait would be 1 ms short at its last half second */
   wants_direct(state_is); Y.scale_ms = 1;
   plane_way.found(); plane_way.anew();
   slice[4] = 0x65;
   if (!from_ring(stream, (u32)settings_of(748, 856), 1) || !from_ring(slice, sizeof slice, 0)) return 0;
-  return until_state(G30_PICTURE, 3000);
+  return until(&joined, 1, 3000) && until_state(G30_PICTURE, 3000);      /* round_() asks judge() only from then on */
 }
 static void stream_down(void) { plane_way.stop(); plane_way.place(0, 0, 0, 0); for (int i = 0; i < 100 && shut_for != asked; i++) Sleep(20); }
-static void piles(int on) { u32 n = whole; (void)n; if (on) ADD(whole, PILE + 1); else ADD(whole, -(PILE + 1)); }
+static void piles(int on) { if (on) ADD(whole, PILE + 1); else ADD(whole, -(PILE + 1)); }
 static int trials(void)
 {
   memset(slice + 6, 0x5A, sizeof slice - 6);
