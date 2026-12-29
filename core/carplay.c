@@ -455,26 +455,28 @@ static void lend(void)
 
 /* As the screen is already noted as the phone's, DiPO.exe asks the phone but does not ask the menu to switch to its own CarPlay page,
  * which would end this one. Then its note of what the menu said is put back, so that the menu's next word counts as news. */
+static u8 it_asks;                                     /* 0: the phone has the screen already, and DiPO.exe only gets the touches ready with our word */
 static int take_notes(void)                            /* see say(): all that DiPO.exe is to find when it comes to our word */
 {
-  static const u8 yes = 1;
   if (word(build->status) != said || word(is.screen + 0x1C) != is.owner || unheard(said)) return SAY_NOT;      /* what look() saw may be 40 ms old, and the camera's word would be lost */
-  return poke_word(is.screen + 0x1C, OWNER_PHONE) && poke_word(build->ask_kind, 0) && poke(build->ask_not, &no, 1) && poke(build->ask, &yes, 1) ? SAY_DONE : SAY_FAILED;
+  return poke_word(is.screen + 0x1C, OWNER_PHONE) && poke_word(build->ask_kind, 0) && poke(build->ask_not, &no, 1) && poke(build->ask, &it_asks, 1) ? SAY_DONE : SAY_FAILED;
 }
-static int take(void)                                  /* TAKE_... */
+static int take(u32 no_after)                          /* TAKE_... no_after: see allow() */
 {
   said = is.status;
   if (!is.screen) return TAKE_FAILED;
-  int may = build->kind->allow ? build->kind->allow() : TAKE_DONE;
-  if (may != TAKE_DONE) return may;
-  LOG("[car] asking the phone for its screen; the menu said %u", said);
+  u32 had = is.owner;
+  int may = build->kind->allow ? build->kind->allow(no_after) : TAKE_DONE;
+  if (may != TAKE_DONE && may != TAKE_HAS) return may;
+  it_asks = may != TAKE_HAS;
+  if (!it_asks) had = OWNER_PHONE;
+  LOG(it_asks ? "[car] asking the phone for its screen; the menu said %u" : "[car] the phone has its screen already; the menu said %u", said);
   log_sync();
   int done = say(SAID_CARPLAY, take_notes);
-  if (done == SAY_NOT) return TAKE_AGAIN;
-  if (done == SAY_FAILED) {
-    poke(build->ask, &no, 1);
-    if (word(is.screen + 0x1C) == OWNER_PHONE) poke_word(is.screen + 0x1C, is.owner);
-    return TAKE_FAILED;
+  if (done != SAY_DONE) {
+    if (done == SAY_FAILED) poke(build->ask, &no, 1);
+    if (word(is.screen + 0x1C) == OWNER_PHONE) poke_word(is.screen + 0x1C, had);      /* allow() may have noted it, too */
+    return done == SAY_NOT ? TAKE_AGAIN : TAKE_FAILED;
   }
   turn_to(OURS);
   return build->kind->taken(wait_status(SAID_CARPLAY, said));
@@ -845,7 +847,7 @@ static void settle(u32 now) { if (ending || (int)(now - trying) > SETTLE_MS) { t
  * that asks for way->under, and calls the decoder directly: a round costs a 3.2 no more than without a 3.0. */
 IN_RUN int run(const picture_way *way, u32 looked)
 {
-  u32 listed = 0, changed = 0, since = 0, tries = 0, decoded = 0, decoded_at = 0, given = 0, reported = 0;
+  u32 no_after = 0, listed = 0, changed = 0, since = 0, tries = 0, decoded = 0, decoded_at = 0, given = 0, reported = 0;
   static u32 asked_at;                                 /* static: rarely needed, and the loop is short of registers */
   const rejoin_way *again = way->under ? build->kind->again : 0;
   for (;; Sleep(4)) {
@@ -857,6 +859,7 @@ IN_RUN int run(const picture_way *way, u32 looked)
     if (way->under) trace_watch(now, 0);
     if (phase && way->under) { way->round(0); place_under(); }
     int news = phase >= OURS && menu_news(now);
+    if (again && phase == OURS && decoded_at == since && is.owner == OWNER_PHONE && word(is.screen + 0x1C) == OWNER_CAR) news = 1;      /* asked, and it says no: what follows on that is soon */
     if (news || now - looked >= (phase ? 40u : 250u)) {
       looked = now;
       if (way->under) way->round(1);
@@ -925,8 +928,10 @@ IN_RUN int run(const picture_way *way, u32 looked)
     int covered = way->under && way->covered();  /* the camera, though the menu may say nothing of it: nothing is asked of the phone or the menu meanwhile */
     if (covered) changed = now;
     /* if the menu said "CarPlay" last and this page is there all the same for three seconds, that is out of date */
-    if (phase == WAITING && (is.status == SAID_MEDIA || is.status == SAID_OTHER ? now - changed > 500 : is.status == SAID_CARPLAY && full == PLACE_FULL && now - changed > 3000)) {
-      int took = tries++ < 3 ? take() : TAKE_FAILED;
+    int at_once = no_after && phase == WAITING && !covered;      /* the iPhone has said no, and a yes may be right behind it: see phone_took_it() in car30.c */
+    if (phase == WAITING && (at_once ? 1 : is.status == SAID_MEDIA || is.status == SAID_OTHER ? now - changed > 500 : is.status == SAID_CARPLAY && full == PLACE_FULL && now - changed > 3000)) {
+      int took = tries++ < 3 ? take(at_once ? no_after : 0) : TAKE_FAILED;
+      no_after = 0;
       if (took == TAKE_AGAIN) { tries--; changed = GetTickCount(); looked = changed - 1000; continue; }      /* that was no try: the menu's new word is looked at first */
       if (!took) { LOGE("[car] given up after %u tries", tries); int how = tries > 3 ? LIVE_NO_PICTURE : LIVE_NO_ANSWER; wanted = 0; end_live(how); continue; }
       since = decoded_at = asked_at = GetTickCount(); decoded = video_pictures; need_key = 1; lost = 0; given = count.pictures;
@@ -951,7 +956,7 @@ IN_RUN int run(const picture_way *way, u32 looked)
     if (video_failed) { wanted = 0; end_live(LIVE_NO_DECODER); continue; }
     if (again && looked == now && decoded_at == since) {
       int said_no = again->answer(now - since, carplay_w || way->opening());
-      if (said_no == ANSWER_NO) { turn_to(WAITING); tries = 0; changed = now; continue; }
+      if (said_no == ANSWER_NO) { turn_to(WAITING); tries = 0; changed = now; no_after = (now - since) | 1; continue; }
       if (said_no == ANSWER_NEVER) { wanted = 0; end_live(LIVE_NOT_BACK); continue; }
     }
     if (is.owner == OWNER_CAR && decoded_at != since && now - since > 1500) { LOG("[car] the phone has given the screen back"); wanted = 0; end_live(LIVE_NO); continue; }

@@ -66,6 +66,11 @@ The same goes for a camera that comes on again before the phone has been asked: 
 The camera can also come on at the very moment of our own call. So `take_notes()` looks at `STATUS`, the owner and the menu's last word in the queue once more, and writes its own
 notes, while it holds the queue's lock and right in front of our word. If the menu was quicker, nothing is written, and its word is looked at first.
 
+**On an IHU 3.0 the iPhone may take the screen without being asked**: as soon as the car lets it, or right after it has said no. If the car is noted as the owner at that moment, `DiPO.exe` has the menu switch to the
+car's own CarPlay page, and the app ends. mazzarin saw both in a car: 0.3 s after the permission, and 40 ms after a no. But `DiPO.exe` passes over what the iPhone says of the screen while that is noted as lent.
+So `phone_took_it()` in [core/car30.c](../core/car30.c) notes it as lent for half a second, and looks whether the iPhone has taken it (`0xC9134`). If it has, it is not asked any more. If the camera or a call comes in that time,
+the note is right already.
+
 ## 3. The ring
 
 A record is its length, its data, and zeros up to a multiple of 4. Each picture is two records: 8 bytes of time, then H.264 in which each
