@@ -907,7 +907,7 @@ IN_RUN int run(const picture_way *way, u32 looked)
       if (way->under) way->round(1);
       if (!look()) {
         LOGE("[car] DiPO.exe has ended");
-        map_gone();
+        map_gone(); pinch_gone(); into_gone();
         calls = 0; area_was[2] = 0; player_gets = ALL; carplay_link = LINK_NONE; carplay_size = 0;      /* its handle stays open: the other thread may be using it */
         if (phase >= WAITING) { turn_to(WAITING); end_live(LIVE_NO); }      /* there is nobody to give it back to */
         return 0;
@@ -915,6 +915,7 @@ IN_RUN int run(const picture_way *way, u32 looked)
       if (again) once_more = again->due() == DUE_NOW;             /* the connected iPhone has the small size, and can connect once more */
     }
     map_beat(now, (int)is.session);
+    if (pinch_wakes) pinch_beat(now, (int)is.session);
     static int opened;
     if (!opened && carplay_link == LINK_PHONE) { opened = 1; open_ring(); }
     /* the camera was there before the iPhone */
@@ -1092,7 +1093,7 @@ static DWORD fingers(void *unused)
   const touch *t = fingered.t;
   int (*name_finger)(BYTE, const u32 *, u32) = 0;
   int done = 0, waits = 0, named = 0, tried = 0, mode = PLACE_NONE;
-  u32 before = 0, named_at = 0;
+  u32 before = 0, named_at = 0, second = 0;            /* second: another finger that was down while one was passed on */
   (void)unused;
   touch_stack(4);
   for (;; Sleep(carplay_live == LIVE_YES ? 8 : 200)) {
@@ -1106,7 +1107,17 @@ static DWORD fingers(void *unused)
     thread = word(is.input + 8);
     if (thread && peek(thread + 0x100, k, 16) && !k[0]) n = kept_now(k[2], k[3]);
     else fingered.settled = 0;                             /* meanwhile the list is emptied, and can come to the same length again */
-    if (k[0]) { done = presses; waits = 0; continue; } /* one is being passed on, and all further ones of that number */
+    if (k[0]) {                                        /* one is being passed on, and all further ones of that number */
+      touch t2;
+      if (k[3] - k[2] >= sizeof t2 && k[3] - k[2] <= sizeof fingered.t && peek(k[3] - sizeof t2, &t2, sizeof t2) && t2.down) second = t2.finger;
+      if (pinch_wakes) pinch_look();
+      done = presses; waits = 0; continue;
+    }
+    if (second) {                                      /* the first one has let go. The other one was there with it: what it still does is no touch of its own */
+      if (pinch_wakes) pinch_look();
+      if (n && t[n - 1].finger == second && t[n - 1].down && now - whole(t[n - 1].time) < 300) { before = whole(t[n - 1].time); done = presses; waits = 0; continue; }
+      second = 0; before = now | 1;
+    }
     for (i = n - 1; i >= 0 && t[i].finger == t[n - 1].finger && (!before || (int)(whole(t[i].time) - before) > 0); i--) {
       if (t[i].down) from = i; else if (from >= 0) break;      /* the touch before, of the same number */
     }
@@ -1137,7 +1148,7 @@ static DWORD fingers(void *unused)
   return 0;
 }
 
-void carplay_start(void) { lock_init(&placing); pieces_init(); map_remembered(); first_size(); thread_start("carplay", worker, 0, 128 * 1024, 249); thread_start("fingers", fingers, 0, 0, 249); }
+void carplay_start(void) { lock_init(&placing); pieces_init(); map_remembered(); pinch_remembered(); first_size(); thread_start("carplay", worker, 0, 128 * 1024, 249); thread_start("fingers", fingers, 0, 0, 249); }
 void carplay_resize(void) { new_size = 1; }
 void carplay_rate(void) { our_size[5] = its_way->fps(); if (!ending && (carplay_size == 1 || carplay_size == 2)) new_size = 1; }      /* only if the large size is wanted at all */
 void carplay_show(int on) { if (on && carplay_live < 0) carplay_live = LIVE_NO; wanted = on; }

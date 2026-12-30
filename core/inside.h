@@ -1,15 +1,33 @@
-/* inside.h - what inside.c, which runs in the unit's DiPO.exe, and map.c, which runs in Lysview, have in common */
+/* inside.h - what inside.c, which runs in the unit's DiPO.exe, and into.c, map.c and pinch.c, which run in the app, have in common */
 #pragma once
 #include "util.h"
 
-enum { INSIDE_MAGIC = 0x50414D34, INSIDE_ROOM = 512 << 10, INSIDE_RING = 1 << 20, INSIDE_SETTINGS = 512 };      /* the magic is raised with every change of this file or of inside.c */
-enum { HOOK_INFO, HOOK_SESSION, HOOK_SETUP, HOOKS };
-enum { DO_THREAD, DO_WAIT, DO_CLOSE, DO_ACCEPT, DO_RECV, DO_CLOSESOCKET, DO_IOCTL, DO_SELECT, DOES };
+enum { INSIDE_MAGIC = 0x50414D35, INSIDE_ROOM = 512 << 10, INSIDE_RING = 1 << 20, INSIDE_SETTINGS = 512 };      /* the magic is raised with every change of this file or of inside.c */
+enum { HOOK_INFO, HOOK_SESSION, HOOK_SETUP, HOOK_REPORT, HOOKS };
+enum { DO_THREAD, DO_WAIT, DO_CLOSE, DO_ACCEPT, DO_RECV, DO_CLOSESOCKET, DO_IOCTL, DO_SELECT, DO_TICKS, DOES };
+/* Two fingers. A report has for each its number, whether it is down, and x and y from 0 to 32767, the lower byte first. The unit's own has one finger, without a number */
+enum { ONE_BYTES = 5, FINGER_BYTES = 6, TWO_BYTES = 2 * FINGER_BYTES, SCREEN_BYTES = 119, OWN_MOST = 72 };
+enum { TOLD_NOTHING, TOLD_OWN, TOLD_ONE, TOLD_TWO };   /* what the iPhone that is connected has heard: nothing yet; of one finger, as no more was wanted; of one, though two were; of two */
+
+/* Where things are, which differs between the units: in DipoClient.dll, counted from where that is loaded, and in its objects (into.c has the numbers) */
+typedef struct {
+  u32 client;                                          /* -> the library's client, which leads to its server */
+  u32 copy, made, ui, event;                           /* its own functions, to which the pointers led: copyProperty, sessionCreated, requestUI, deviceEvent */
+  u32 asked, asks, stack, from;                        /* the word that it asks copyProperty for near the end of /info, and from where; how many words of the function between lie on the stack, and at which word behind them is where that goes back to */
+  u32 hid, screen, own, own_bytes;                     /* the words hidDevices and hidDescriptor; the description of its touch screen */
+  u32 data_new, data_at, data_bytes, dict_get, dict_set, dict_typed, dict_type, list_type, list_typed, list_count, release;
+  u32 touch, report, context;                          /* in the client: its touch screen; in that: who gets its reports, and for which session */
+  u32 s_ui;                                            /* in a session: the function for the icon that leads back to the car */
+  u32 settings;                                        /* in the client: -> +0x60: how wide and how high the picture is */
+} lib_places;
 
 typedef struct {
   /* written by Lysview before anything runs */
   u32 magic, bytes;                                    /* bytes: of all, the buffers too */
   u32 lib;                                             /* where DipoClient.dll is */
+  lib_places at;
+  u32 input;                                           /* DiPO.exe's places.input: -> +8: the touch thread, +0xC: where the picture is */
+  u8 screen[SCREEN_BYTES + 1];                         /* the description with two fingers */
   u32 thunk[HOOKS][4];                                 /* ARM: ldr ip, [pc]; ldr pc, [pc]; this structure; the function */
   u32 does[DOES];                                      /* functions of coredll.dll and ws2.dll, which are at the same place in every program */
   u32 reader;                                          /* where inside_reader is there: a function's address in the code itself would be Lysview's */
@@ -19,10 +37,14 @@ typedef struct {
   char key_url[12], key_features[20], alt[12], id[40];
   char areas[12], key_first[16], key_x[16], key_y[16], key_safe[12], show[8];
   /* written by Lysview at any time */
-  volatile u32 on, key_wanted;
+  volatile u32 on, key_wanted;                         /* on: the map; not before it has room and ring */
+  volatile u32 pinch, by_car;                          /* pinch: from the next connection on; by_car: a slide with two fingers does what the car's icon in CarPlay does */
   char url[96];
   /* written inside */
   volatile u32 infos, sessions, setups, asked, came, ended, bad, port, error, sealed;
+  volatile u32 fingers, slides;                        /* TOLD_...; how often two fingers slid to the side together */
+  u32 client_session, second, over, since, began_at[4], size[2], scale[2], last[2];      /* second: the number of the second finger, 0: none; over: it was a slide, nothing more is passed on until the first one lets go */
+  u8 report[TWO_BYTES];
   u32 session, thread, listener, conn;
   u32 aes[16], chacha[72];                             /* the library's: 0x2C and 0xEC bytes */
   u8 key[32], iv[16], nonce[8], head[128];
@@ -36,7 +58,7 @@ typedef struct {
 extern "C" {
 #endif
 void inside_begin(void), inside_end(void);
-void inside_info(void), inside_session(void), inside_setup(void);
+void inside_info(void), inside_session(void), inside_setup(void), inside_report(void);
 u32 inside_reader(inside *p);
 #ifdef __cplusplus
 }

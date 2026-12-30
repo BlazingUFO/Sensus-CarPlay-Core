@@ -57,7 +57,7 @@ u32 direct_seen(plane_ours ours);                      /* waits for that. When i
 /* ---- carplay.c ---- */
 extern u32 picture_left;                               /* ms until the picture that picture_way.push gets is to be seen, as the iPhone wants it; 0: late already, or not said */
 void carplay_on(int place);                            /* PLACE_... Only in full view are touches passed on */
-int dipo_peek(u32 at, void *to, u32 n), dipo_poke(u32 at, const void *from, u32 n);      /* DiPO.exe's memory; its thread only */
+int dipo_peek(u32 at, void *to, u32 n), dipo_poke(u32 at, const void *from, u32 n);      /* DiPO.exe's memory */
 HANDLE dipo_process(void);
 extern u32 dipo_ui;                                    /* see places.ui */
 int has_mark(const wchar_t *name);                     /* a file of that name in data */
@@ -67,6 +67,20 @@ void map_asking(int on);                               /* the same while an iPho
 void carplay_rate(void);                               /* way->fps() gives another number now: for the iPhone's next connection */
 u32 carplay_keys(void);                                /* whole pictures of the middle screen so far */
 void map_trying(int on);                               /* a mark while an iPhone connects: does the unit go down with it? */
+
+/* ---- into.c: what runs inside DiPO.exe (inside.c). On carplay.c's thread ---- */
+enum { INTO_CLOSED = -2, INTO_OTHER };                 /* it cannot be written; another library. That stays so until DiPO.exe has started anew */
+extern u32 into_at;                                    /* where its memory is there; 0: nowhere yet */
+extern int into_has_map;                               /* 1: this library is one that it can do the map with */
+int into_ready(u32 now);                               /* as often as you like. 1: it is there, and in the library's present server; 0: not yet; below 0: INTO_... */
+u32 into_room(u32 bytes);                              /* more memory there */
+void into_gone(void);
+
+/* ---- pinch.c ---- */
+extern volatile int pinch_wakes;                       /* 1: the two below have something to do */
+void pinch_beat(u32 now, int session);                 /* on carplay.c's thread */
+void pinch_look(void);                                 /* on the thread for the fingers */
+void pinch_gone(void), pinch_remembered(void);
 
 /* ---- map.c ---- */
 void map_beat(u32 now, int session);                   /* on carplay.c's thread */

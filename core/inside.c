@@ -1,6 +1,17 @@
-/* inside.c - a second screen for CarPlay: the iPhone's map for the driver display. This file's code does not run in Lysview: map.c copies it
- * into the unit's DiPO.exe.
+/* inside.c - what the unit's own CarPlay library lacks: a second screen, for the iPhone's map on the driver display, and a second finger. This file's
+ * code does not run in the app: into.c copies it into the unit's DiPO.exe.
  *
+ * TWO FINGERS (every unit whose DipoClient.dll is known; the places are in inside->at)
+ * The library tells the iPhone of a touch screen for one finger, and sends each report of it through a pointer in that screen's object. DiPO.exe itself
+ * sees all fingers: it passes one on and keeps the others in a list.
+ *
+ *   inside_info:     the description in the answer to /info is replaced by one with two fingers, and the screen's pointer leads to us, both or neither
+ *   inside_report:   the second finger is taken from DiPO.exe's list and added to the report, on the library's own thread: nothing is asked again and
+ *                    again, and nothing waits. Two that slide to the side together are not for the iPhone: they lead back to the car's own screen
+ *
+ * That it can be done at this pointer was found by mazzarin (Stormbreaker, GPL 2), and so were the places in the library of an IHU 3.0.
+ *
+ * THE MAP (an IHU 3.2)
  * An iPhone draws a map of its own for a car's instrument cluster, whatever is open on the middle screen, if the car names a second screen in
  * its answer to /info. It then asks (SETUP) for a stream of type 111 beside the main one, 110. The unit's DipoClient.dll knows 110 only, and
  * leaves 111 unanswered. It keeps two pointers to functions in its server, and one in each session, which it calls on the way:
@@ -10,10 +21,10 @@
  *   inside_setup:    just before it answers a SETUP: the answer for 111 is added, with a port, at which reader() waits for the stream
  *
  * No code of the unit is changed. The stream's key and its decryption are the library's own functions. What was read goes into a ring in this
- * memory, from where map.c takes it.
+ * memory, from where map.c takes it. Offsets that are not in inside->at are those of the DipoClient.dll of an IHU 3.2, which into.c checks.
  *
- * Rules here: no variable, no text and no function from outside this file, as nothing of Lysview is there. All that is needed is in `inside`.
- * Offsets are those of the DipoClient.dll of an IHU 3.2, which map.c checks. */
+ * Rules here: no variable, no text and no function from outside this file, as nothing of the app is there: also no division, for which the compiler
+ * calls a function. All that is needed is in `inside`. */
 #include "inside.h"
 
 #define HERE __attribute__((section(".text$in_m"), used))
@@ -92,11 +103,124 @@ HERE static u32 a_list(inside *p, u32 dict, u32 key)
   return e ? 0 : list;
 }
 
+/* ---- two fingers ---- */
+#define SYNC() __asm__ volatile("dmb ish" ::: "memory")
+HERE static u32 own_screen(inside *p, u32 data)          /* 1: this is the library's own description */
+{
+  if (!data || FN(f1, LIB(p->at.data_bytes))(data) != p->at.own_bytes) return 0;
+  const volatile u8 *is = (const volatile u8 *)FN(f1, LIB(p->at.data_at))(data), *own = (const volatile u8 *)LIB(p->at.own);
+  for (u32 i = 0; i < p->at.own_bytes; i++) if (is[i] != own[i]) return 0;
+  return 1;
+}
+HERE static u32 describe(inside *p, u32 answer)          /* 1: the answer has our description now */
+{
+  int e = 0;
+  u32 list = FN(f4, LIB(p->at.dict_typed))(answer, LIB(p->at.hid), FN(u32 (*)(void), LIB(p->at.list_type))(), (u32)&e);
+  u32 n = e || !list ? 0 : FN(f1, LIB(p->at.list_count))(list);
+  for (u32 i = 0; i < n; i++) {
+    u32 d = FN(f4, LIB(p->at.list_typed))(list, i, FN(u32 (*)(void), LIB(p->at.dict_type))(), (u32)&e);
+    if (e || !d || !own_screen(p, FN(f2, LIB(p->at.dict_get))(d, LIB(p->at.screen)))) { e = 0; continue; }
+    u32 ours = FN(f3, LIB(p->at.data_new))(0, (u32)p->screen, SCREEN_BYTES), is = 0;
+    if (!ours) return 0;
+    FN(f3, LIB(p->at.dict_set))(d, LIB(p->at.screen), ours);
+    is = FN(f2, LIB(p->at.dict_get))(d, LIB(p->at.screen)) == ours;      /* it says nothing when it has no memory */
+    FN(f1, LIB(p->at.release))(ours);
+    return is;
+  }
+  return 0;
+}
+/* The description and the reports have to fit each other, or no touch works at all. The library ties its touch screen to the session before it answers /info: only if
+ * it is as expected, for a session that we have seen from its beginning, anything is changed. The list in the answer is made anew for each. */
+HERE static void two_fingers(inside *p, const u32 *r)
+{
+  const u32 *kept = r + 13 + p->at.stack;              /* what the function between has kept of the one that puts the answer together: r4 and on. That has the answer in r5 and the session in r8 */
+  if (r[1] != LIB(p->at.asked) || kept[p->at.from] != LIB(p->at.asks) || !p->client_session || kept[4] != p->client_session) return;
+  u32 client = MEM(LIB(p->at.client)), screen = client ? MEM(client + p->at.touch) : 0, ours = (u32)p->thunk[HOOK_REPORT];
+  if (!screen || MEM(screen + p->at.context) != p->client_session) return;      /* this answer has no touch screen yet */
+  if (p->fingers == TOLD_OWN || p->fingers == TOLD_ONE) return;      /* what an iPhone has heard stays so until it connects anew */
+  if (!p->pinch && p->fingers != TOLD_TWO) { p->fingers = TOLD_OWN; return; }
+  p->fingers = (MEM(screen + p->at.report) == LIB(p->at.event) || MEM(screen + p->at.report) == ours) && describe(p, kept[1]) ? TOLD_TWO : TOLD_ONE;
+  SYNC();
+  if (MEM(screen + p->at.report) == LIB(p->at.event)) MEM(screen + p->at.report) = ours;      /* also for one finger: then only the slide is looked for */
+}
+
+typedef struct { u32 finger, time, down, x, y; } touch;
+enum { T_PASSED = 0x100, T_FIRST = 0x108, T_END = 0x10C, KEPT_BYTES = 64 * sizeof(touch), LOOKED_AT = 4, OLD_MS = 150 };
+/* The newest that DiPO.exe keeps of the second finger. It is at work on the list on another thread: it puts a touch behind the last, and moves the end after that. Once there are 60 it moves all of
+ * them by one first, so what we copy may be the one before; never anything else. */
+HERE static int second_now(inside *p, touch *is)
+{
+  u32 input = MEM(p->input), thread = input ? MEM(input + 8) : 0;
+  if (!thread) return 0;
+  u32 first = MEM(thread + T_FIRST), end = MEM(thread + T_END), n = end - first, passed = MEM(thread + T_PASSED);
+  if (!first || n < sizeof(touch) || n > KEPT_BYTES) return 0;
+  for (u32 i = 0; i < LOOKED_AT && n >= sizeof(touch); i++, n -= sizeof(touch)) {
+    end -= sizeof(touch);
+    is->finger = MEM(end); is->time = MEM(end + 4); is->down = MEM(end + 8) & 0xFF; is->x = MEM(end + 12); is->y = MEM(end + 16);
+    if (is->finger == passed || (p->second && is->finger != p->second)) continue;      /* a third one is not for the iPhone */
+    return is->down && (u16)(FN(u32 (*)(void), p->does[DO_TICKS])() - is->time) < OLD_MS;      /* while the first one is there, both are kept with every step of the clock: an old one is not there any more */
+  }
+  return 0;
+}
+HERE static u32 scale_of(u32 size)                     /* 32767 / size, times 65536 */
+{
+  u32 left = 32767u << 16, q = 0;
+  for (int i = 31; size && i >= 0; i--) if (left >> i >= size) { left -= size << i; q |= 1u << i; }
+  return q;
+}
+HERE static int far(int d) { return d < 0 ? -d : d; }
+enum { SLIDE = 110, SLIDE_MS = 1200 };                 /* 110 dots are 2 cm */
+HERE static int slid(inside *p, int x, int y, const touch *t)      /* both came to the same side, about as far, and not much up or down */
+{
+  int ax = x - (int)p->began_at[0], ay = y - (int)p->began_at[1], bx = (int)(t->x - p->began_at[2]), by = (int)(t->y - p->began_at[3]), both = far(ax) + far(bx);
+  return far(ax) >= SLIDE && far(bx) >= SLIDE && (ax ^ bx) >= 0 && 2 * (far(ay) + far(by)) <= both && 4 * far(ax - bx) <= both;
+}
+HERE static void put(u8 *to, u32 number, u32 down, u32 x, u32 y) { to[0] = (u8)number; to[1] = (u8)down; to[2] = (u8)x; to[3] = (u8)(x >> 8); to[4] = (u8)y; to[5] = (u8)(y >> 8); }
+
+/* deviceEvent(screen, 2: a report, how it went, report, bytes, session), on the library's thread for its touch screen */
+HERE u32 inside_on_report(inside *p, u32 *r)
+{
+  enum { REPORT = 2 };
+  const u8 *from = (const u8 *)r[3];
+  if (r[1] != REPORT || r[2] || r[13] != ONE_BYTES || r[14] != p->client_session) return LIB(p->at.event);
+  u32 down = from[0] & 1, x = from[1] | (u32)from[2] << 8, y = from[3] | (u32)from[4] << 8, there = 0;
+  if (!down) p->second = p->over = 0;                  /* the second one ends with the first: DiPO.exe passes nothing on after that */
+  else if (!p->over) {
+    touch t;
+    there = (u32)second_now(p, &t);
+    if (!there) p->second = 0;
+    else {
+      u32 input = MEM(p->input), size = MEM(MEM(LIB(p->at.client)) + p->at.settings) + 0x60;
+      for (int i = 0; i < 2; i++) if (MEM(size + 4 * i) != p->size[i]) { p->size[i] = MEM(size + 4 * i); p->scale[i] = scale_of(p->size[i]); }
+      t.x -= MEM(input + 0xC); t.y -= MEM(input + 0x10);
+      if (t.x > p->size[0] || t.y > p->size[1] || p->size[0] > 4096 || p->size[1] > 4096) there = 0;
+      else {
+        int at_x = (int)(x * p->size[0] >> 15), at_y = (int)(y * p->size[1] >> 15);
+        u32 now = FN(u32 (*)(void), p->does[DO_TICKS])();
+        if (!p->second) { p->second = t.finger; p->since = now; p->began_at[0] = (u32)at_x; p->began_at[1] = (u32)at_y; p->began_at[2] = t.x; p->began_at[3] = t.y; }
+        p->last[0] = t.x * p->scale[0] >> 16; p->last[1] = t.y * p->scale[1] >> 16;
+        if (now - p->since < SLIDE_MS && slid(p, at_x, at_y, &t)) {
+          p->over = 1; p->slides++;
+          if (p->by_car && MEM(p->client_session + p->at.s_ui) == LIB(p->at.ui)) FN(f3, LIB(p->at.ui))(p->client_session, 0, MEM(LIB(p->at.client)));
+        }
+      }
+    }
+  }
+  if (p->over) down = there = 0;
+  if (p->fingers == TOLD_TWO) {
+    put(p->report, 0, down, x, y); put(p->report + FINGER_BYTES, 1, there, p->last[0], p->last[1]);      /* one that is up is where it was last */
+    r[13] = TWO_BYTES;
+  } else { p->report[0] = (u8)down; for (int i = 1; i < ONE_BYTES; i++) p->report[i] = from[i]; }
+  r[3] = (u32)p->report;
+  return LIB(p->at.event);
+}
+
 /* copyProperty(server, name, qualifier, error, ours): asked for "vehicleInformation", the last thing for /info. The answer so far is in the
  * caller's caller's r5, which the function between has kept at its stack's start. */
 HERE u32 inside_on_info(inside *p, u32 *r)
 {
-  u32 go_on = LIB(0x74540), *kept = r + 13 + 0x58 / 4;
+  u32 go_on = LIB(p->at.copy), *kept = r + 13 + 0x58 / 4;
+  two_fingers(p, r);
   if (!p->on || r[1] != LIB(K_VEHICLE) || kept[8] != LIB(0x7594)) return go_on;
   u32 answer = kept[1], screens = a_list(p, answer, K_DISPLAYS), d = screens ? dictionary(p) : 0;
   if (!d) { p->error = 1; return go_on; }
@@ -115,7 +239,9 @@ HERE u32 inside_on_info(inside *p, u32 *r)
 
 HERE u32 inside_on_session(inside *p, u32 *r)           /* sessionCreated(server, session, ours): the library's client fills in the session's functions */
 {
-  FN(f4, LIB(0x7956C))(r[0], r[1], r[2], r[3]);
+  FN(f4, LIB(p->at.made))(r[0], r[1], r[2], r[3]);
+  p->client_session = r[1]; p->fingers = TOLD_NOTHING; p->second = p->over = 0;
+  if (!p->room) return 0;                              /* there has been no map since DiPO.exe was started */
   if (MEM(r[1] + S_SETUP) == LIB(0x74E2C)) MEM(r[1] + S_SETUP) = (u32)p->thunk[HOOK_SETUP]; else p->error = 2;
   p->sessions++;
   return 0;
@@ -285,3 +411,4 @@ HERE u32 inside_on_setup(inside *p, u32 *r)
 HOOK(inside_info, inside_on_info)
 HOOK(inside_session, inside_on_session)
 HOOK(inside_setup, inside_on_setup)
+HOOK(inside_report, inside_on_report)

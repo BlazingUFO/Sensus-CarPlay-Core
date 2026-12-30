@@ -1,11 +1,10 @@
-/* map.c - the iPhone's own map for the driver display (DIM): puts inside.c into the unit's DiPO.exe, takes from there what the iPhone sends for a
+/* map.c - the iPhone's own map for the driver display (DIM): has inside.c put into the unit's DiPO.exe (into.c), takes from there what the iPhone sends for a
  * second screen, and gives it to a decoder of its own (map_video.c). display.c draws what comes out. See inside.c for how the iPhone is asked.
  * From Lysview 2.0 by Zephyre195. Changed for this core: 60 pictures a second can be asked for, the middle screen keeps its own 60, and the map is
  * turned off when the middle screen falls behind beside it (dim_watch).
  *
  * Everything runs on carplay.c's thread and is in memory only: when the unit restarts, it is as it was. The code stays in DiPO.exe when
- * the app ends, as the iPhone is connected with it; the next start finds it there. Before anything is written, the places of DipoClient.dll
- * that it depends on are compared with those of an IHU 3.2. If the iPhone cannot connect with it three times, or the unit went
+ * the app ends, as the iPhone is connected with it; the next start finds it there. If the iPhone cannot connect with it three times, or the unit went
  * down twice right after it had connected, it is turned off by itself. Nothing of this runs before dim_map() is called. */
 #include "internal.h"
 #include "h264.h"
@@ -20,99 +19,43 @@ enum { MAP_W = 640, MAP_H = 384 };                     /* the rows of the driver
  * iPhone puts the turn card at the side from 660 * 0.153 mm / (115 mm / 640) = 562 dots on, and above the map only if 0.3 of the height is more than
  * 115 * 0.153 / (115 / 640) = 98 dots, so at least 327. */
 enum { SAFE_X = 96, SAFE_Y = 16, SAFE_W = 448, SAFE_H = 352 };
-enum { UI_AT = 0x730E8, CLIENT_AT = 0xA2838 };      /* dipo_command_request_ui in the library; -> the library's client */
-enum { SERVER_COPY = 0x1C, SERVER_SESSION = 0x24, COPY_AT = 0x74540, SESSION_AT = 0x7956C };      /* the server's two pointers, and to what they point */
-
-/* what is relied on: { place, words }, without the addresses in between, which differ with where the library is */
-static const struct { u32 at, words; } CODE[] = {
-  { 0x10D4, 5 }, { 0x16F4, 13 }, { 0x6B38, 5 }, { 0x7570, 17 }, { 0x8070, 6 }, { 0x15C8C, 5 }, { 0x15E88, 26 }, { 0x1604C, 8 }, { 0x161DC, 20 }, { 0x74540, 6 }, { 0x74E2C, 4 }, { 0x7956C, 8 }, { 0x79684, 12 }, { 0x994C, 3 },
-  { 0x1CA60, 9 }, { 0x1CAD4, 8 }, { 0x1CAF8, 1 }, { 0x1CA5C, 1 }, { 0x26160, 9 }, { 0x26118, 10 }, { 0x2762C, 12 }, { 0x1C6D0, 9 }, { 0x1C768, 1 }, { 0x1C720, 9 }, { 0x1C614, 1 }, { 0x25D54, 11 }, { 0x1CCA4, 11 }, { 0x1C5E4, 1 },
-  { 0xBEF0, 4 }, { 0x543E4, 6 }, { 0x18580, 6 }, { 0xC248, 14 }, { 0x2ADD0, 9 }, { 0x2A864, 8 }, { 0x2AA70, 11 }, { 0x2C264, 3 }, { 0x2C878, 9 }, { 0x2C920, 8 }, { 0x2CAF0, 6 }, { 0xE470, 6 }, { 0x13204, 58 }, { 0x16BA8, 59 },
-};
-#define CODE_SUM 0x9962823Bu
 /* topAligned: the turn card is above the map. Without it an iPhone puts the card in a column at the side while it navigates, and moves the
  * middle of the map away from that (0.10.1, in a car); it keeps room for the column even where no card is shown. */
 static const char URL[] = "maps:/car/instrumentcluster?showETA=yes&maneuverLayout=topAligned";      /* the map with the next turn */
 
-static u32 there, lib, tried;                          /* where our memory is in DiPO.exe, and its library; when it was last looked for */
+static u32 there;                                      /* where our memory is in DiPO.exe (into.c), once it is ready for the map */
 static struct { u32 infos, sessions, setups, asked, came, ended, bad, port, error, sealed; } is, was;
 #define AT(what) (there + (u32)__builtin_offsetof(inside, what))
 typedef char counters_check[__builtin_offsetof(inside, sealed) - __builtin_offsetof(inside, infos) + 4 == sizeof is ? 1 : -1];
 
-static int known(void)
+/* what the map needs of what into.c puts there. 1: it is ready; 0: not yet; below 0: DIM_... */
+static int ready(u32 now)
 {
-  u32 sum = 0x811C9DC5u, w[64];
-  for (u32 i = 0; i < sizeof CODE / sizeof *CODE; i++) {
-    if (!dipo_peek(lib + CODE[i].at, w, CODE[i].words * 4)) { LOGE("[map] the library cannot be read at %x", CODE[i].at); return 0; }
-    for (u32 k = 0; k < CODE[i].words; k++) sum = (sum ^ w[k]) * 0x01000193u;
+  static u32 room_in;                                  /* the one that has room for the pictures already */
+  int r = !dipo_ui ? INTO_OTHER : into_ready(now);     /* only a 3.2 of which this place is known has had it in a car */
+  if (r == INTO_OTHER || (r > 0 && !into_has_map)) return DIM_OTHER;
+  if (r <= 0) return r ? DIM_CLOSED : 0;
+  there = into_at;
+  if (room_in == there) return 1;
+  u32 room = 0;
+  if (!dipo_peek(AT(room), &room, 4)) return 0;
+  if (!room) {                                         /* 1.5 MB, so not before it is wanted */
+    inside *p = ihu_alloc(sizeof *p);
+    u32 first = __builtin_offsetof(inside, width), bytes = __builtin_offsetof(inside, room) - first, texts = __builtin_offsetof(inside, key_url), text_bytes = __builtin_offsetof(inside, on) - texts;
+    u32 at = into_room(INSIDE_ROOM + INSIDE_RING), ring = at + INSIDE_ROOM;
+    if (!p || !at) { LOGE("[map] no memory in DiPO.exe, error %u", GetLastError()); if (p) ihu_free(p); return DIM_CLOSED; }
+    p->width = MAP_W; p->height = MAP_H; p->wide_mm = 115; p->high_mm = 69; p->fps = (u32)dim_rate;      /* as many dots in a millimetre as on the middle screen */
+    p->safe[0] = SAFE_X; p->safe[1] = SAFE_Y; p->safe[2] = SAFE_W; p->safe[3] = SAFE_H;
+    fmt(p->key_url, sizeof p->key_url, "initialURL"); fmt(p->key_features, sizeof p->key_features, "enabledFeatures"); fmt(p->alt, sizeof p->alt, "altScreen");
+    fmt(p->areas, sizeof p->areas, "viewAreas"); fmt(p->key_first, sizeof p->key_first, "initialViewArea"); fmt(p->key_safe, sizeof p->key_safe, "safeArea");
+    fmt(p->key_x, sizeof p->key_x, "originXPixels"); fmt(p->key_y, sizeof p->key_y, "originYPixels"); fmt(p->show, sizeof p->show, "showUI");
+    fmt(p->id, sizeof p->id, "b8000000-5056-4d41-8000-0000000000b8");
+    int ok = dipo_poke(AT(width), &p->width, bytes) && dipo_poke(AT(key_url), p->key_url, text_bytes) && dipo_poke(AT(ring), &ring, 4) && dipo_poke(AT(room), &at, 4);      /* room is last: with it, all is there */
+    ihu_free(p);
+    if (!ok) return DIM_CLOSED;
+    LOG("[map] %u KB for its pictures at %x", (INSIDE_ROOM + INSIDE_RING) >> 10, at);
   }
-  if (sum != CODE_SUM) LOGE("[map] this DipoClient.dll is another one: %x. Nothing is changed", sum);
-  return sum == CODE_SUM;
-}
-
-/* The unit ends its CarPlay library when the iPhone is unplugged and sets it up again for the next one, with a new server that has the library's
- * own pointers: they are changed again each time. 1: they lead to us; 0: there is no server now, or it is not ready */
-static int attach(void)
-{
-  static const u32 none = 0;
-  u32 client = 0, server = 0, hook[3] = { 0 }, copy = AT(thunk[HOOK_INFO]), session = AT(thunk[HOOK_SESSION]);
-  if (!dipo_peek(lib + CLIENT_AT, &client, 4) || !client || !dipo_peek(client, &server, 4) || !server || !dipo_peek(server + SERVER_COPY, hook, 12)) return 0;
-  if (hook[0] == copy && hook[2] == session) return 1;
-  if ((hook[0] != lib + COPY_AT && hook[0] != copy) || (hook[2] != lib + SESSION_AT && hook[2] != session)) return 0;
-  if (!dipo_poke(AT(key_wanted), &none, 4) || !dipo_poke(server + SERVER_SESSION, &session, 4) || !dipo_poke(server + SERVER_COPY, &copy, 4)) return 0;
-  LOG("[map] in place, in the server at %x", server);
-  return 1;
-}
-
-static int install(void)                               /* 1: it is there; 0: not yet; below 0: DIM_... */
-{
-  u32 client = 0, server = 0, hook[3] = { 0 }, ui = 0;
-  if (!dipo_ui || !dipo_peek(dipo_ui, &ui, 4) || !(lib = ui - UI_AT) || lib & 0xFFF) return DIM_OTHER;
-  if (!dipo_peek(lib + CLIENT_AT, &client, 4) || !client || !dipo_peek(client, &server, 4) || !server) return 0;
-  if (!dipo_peek(server + SERVER_COPY, hook, 12) || !hook[0] || !hook[2]) return 0;
-  if (!known()) return DIM_OTHER;
-  if (hook[0] != lib + COPY_AT) {                      /* an earlier start has been here */
-    u32 thunk[4] = { 0 }, head[3] = { 0 };
-    if (!dipo_peek(hook[0], thunk, 16) || !dipo_peek(thunk[2], head, 12)) return DIM_OTHER;
-    if (thunk[0] == 0xE59FC000 && head[0] == INSIDE_MAGIC && head[2] == lib) { there = thunk[2]; LOG("[map] it is in DiPO.exe already, at %x", there); return 1; }
-    if (thunk[0] != 0xE59FC000 || head[0] >> 8 != INSIDE_MAGIC >> 8) { LOGE("[map] another program is there already"); return DIM_OTHER; }
-    LOG("[map] an older one is in DiPO.exe, it is replaced");      /* its memory is left alone: the iPhone may be using it */
-  }
-  HANDLE core = dll_load("coredll.dll"), ws = dll_load("ws2.dll"), dipo = dipo_process();
-  void *(*get)(HANDLE, void *, DWORD, DWORD, DWORD) = dll_function(core, "VirtualAllocEx");
-  BOOL (*flush)(HANDLE, const void *, DWORD) = dll_function(core, "FlushInstructionCache");
-  static const char *const DOES_NAME[DOES] = { "CreateThread", "WaitForSingleObject", "CloseHandle", "accept", "recv", "closesocket", "ioctlsocket", "select" };
-  void (*const HOOK[HOOKS])(void) = { inside_info, inside_session, inside_setup };
-  u32 from = (u32)inside_begin & ~1u;                  /* a function's address has the lowest bit set: Thumb */
-  u32 code = ((u32)inside_end & ~1u) - from, data = (sizeof(inside) + 15) & ~15u, front = (data + code + 4095) & ~4095u, all = front + INSIDE_ROOM + INSIDE_RING;
-  u8 *mine = ihu_alloc(front), *back = ihu_alloc(front);
-  inside *p = (inside *)(void *)mine;
-  if (!get || !flush || !mine || !back) return DIM_CLOSED;
-  for (int i = 0; i < DOES; i++) if (!(p->does[i] = (u32)dll_function(i < DO_ACCEPT ? core : ws, DOES_NAME[i]))) return DIM_CLOSED;
-  u32 at = (u32)get(dipo, 0, all, 0x3000, 0x40);       /* MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE */
-  if (!at) { LOGE("[map] no memory in DiPO.exe, error %u", GetLastError()); return DIM_CLOSED; }
-  p->magic = INSIDE_MAGIC; p->bytes = all; p->lib = lib;
-  p->room = (u8 *)(at + front); p->ring = p->room + INSIDE_ROOM;
-  p->reader = at + data + ((u32)inside_reader - from);
-  for (int i = 0; i < HOOKS; i++) {
-    p->thunk[i][0] = 0xE59FC000; p->thunk[i][1] = 0xE59FF000; p->thunk[i][2] = at;
-    p->thunk[i][3] = at + data + ((u32)HOOK[i] - from);
-  }
-  p->width = MAP_W; p->height = MAP_H; p->wide_mm = 115; p->high_mm = 69; p->fps = (u32)dim_rate;      /* as many dots in a millimetre as on the middle screen */
-  p->safe[0] = SAFE_X; p->safe[1] = SAFE_Y; p->safe[2] = SAFE_W; p->safe[3] = SAFE_H;
-  p->listener = p->conn = ~0u;
-  fmt(p->key_url, sizeof p->key_url, "initialURL"); fmt(p->key_features, sizeof p->key_features, "enabledFeatures"); fmt(p->alt, sizeof p->alt, "altScreen");
-  fmt(p->areas, sizeof p->areas, "viewAreas"); fmt(p->key_first, sizeof p->key_first, "initialViewArea"); fmt(p->key_safe, sizeof p->key_safe, "safeArea");
-  fmt(p->key_x, sizeof p->key_x, "originXPixels"); fmt(p->key_y, sizeof p->key_y, "originYPixels"); fmt(p->show, sizeof p->show, "showUI");
-  fmt(p->id, sizeof p->id, "b8000000-5056-4d41-8000-0000000000b8");
-  fmt(p->url, sizeof p->url, "%s", URL);
-  memcpy(mine + data, (const void *)from, code);
-  LOG("[map] going into DiPO.exe: %u bytes of code, all of it %u KB at %x; the library at %x", code, all >> 10, at, lib);
-  if (!dipo_poke(at, mine, front) || !dipo_peek(at, back, front) || memcmp(mine, back, front)) { LOGE("[map] it did not arrive whole"); return DIM_CLOSED; }
-  flush(dipo, (void *)at, front);
-  ihu_free(mine); ihu_free(back);
-  there = at;
-  attach();
+  room_in = there;
   return 1;
 }
 
@@ -285,7 +228,7 @@ static void numbers(u32 now)                           /* every five seconds: wh
 
 void map_beat(u32 now, int session)                    /* session: 3, 4: an iPhone is connected with CarPlay */
 {
-  static u32 looked, taken, drawn_at, tries_at, held, since, attached;
+  static u32 looked, taken, drawn_at, tries_at, held, since;
   static int tries, phone_was;
   if (changed) {
     changed = 0; tries = 0; slow = slow > 1 ? slow : 0; strikes = 0;
@@ -302,14 +245,12 @@ void map_beat(u32 now, int session)                    /* session: 3, 4: an iPho
     return;
   }
   if (!there) {
-    if (tried && now - tried < 100) return;            /* the iPhone asks soon after there is a server */
-    tried = now | 1;
-    int r = install();
+    int r = ready(now);
     if (r < 0) { give_up(r); return; }
     if (!r) return;
     active = 0; told = dim_rate;
   }
-  if (now - attached >= 30) { attached = now; attach(); }
+  into_ready(now);
   if (!active) {
     if (!dipo_peek(AT(infos), &is, sizeof is) || !tell(1)) { map_gone(); return; }
     was = is; active = 1; since = now; lost = 0;
@@ -351,7 +292,7 @@ void map_beat(u32 now, int session)                    /* session: 3, 4: an iPho
   ask_for_key(now, session);
 }
 
-void map_gone(void) { stop(); stream = active = 0; there = 0; tried = 0; if (on) dim_state = DIM_WAITS; }      /* DiPO.exe has ended, and with it all that was in it */
+void map_gone(void) { stop(); stream = active = 0; there = 0; if (on) dim_state = DIM_WAITS; }      /* DiPO.exe has ended, and with it all that was in it */
 void dim_map(int rate)
 {
   if (rate) dim_rate = rate > 30 ? 60 : 30;

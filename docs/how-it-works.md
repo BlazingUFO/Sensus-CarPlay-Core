@@ -125,6 +125,27 @@ The times of the touches are 16 bits long and begin anew every 65.5 seconds. `wh
 
 In the tile nothing is passed on, see the open questions.
 
+### Two fingers
+
+**Not tried in a car yet**, on no unit. Off until an app calls `carplay_fingers(2)`, and then from the iPhone's next connection on.
+
+`DiPO.exe` tells the iPhone of a touch screen for one finger, and passes on one. Its `DipoClient.dll` sends each report through a pointer. The core puts a
+piece of code into `DiPO.exe`'s memory (`into.c`) and has that pointer lead there (`inside.c`):
+
+* When the iPhone asks what the car has, the description of the touch screen in the answer (71 bytes) is replaced by one for two fingers (119).
+* With each report the second finger is read from the touches that `DiPO.exe` keeps, on the thread that sends the report. So there is no polling, and
+  nothing has to be waited for. A report has 12 bytes then.
+* Two fingers that go the same way to the side, 110 dots within 1.2 seconds, are a slide: the iPhone is told that both are gone, and `carplay_slides`
+  goes up. The example then asks for the home screen, or, where the unit has no function for that, does what the car's icon in CarPlay does.
+
+What an iPhone was told stays true until it goes: one that connected before gets reports for one finger, as ever.
+
+**Nothing is changed on an unknown unit.** `DiPO.exe` has to be one of the three that are known, and the places that are used in its `DipoClient.dll` are
+compared by a checksum. There are two that are known, one of an IHU 3.2 and one of an IHU 3.0. With another, `pinch_state` is `PINCH_OTHER`.
+
+What only a car can show: whether the head unit's screen reports both fingers all the time, whether the iPhone takes the description, and whether the slide leads
+out. In Apple Maps, zooming with two fingers needs iOS 26.
+
 ### Shared memory
 
 Handing a picture over to OpenGL (`glTexSubImage2D`) is a copy on Qt's drawing thread: 15 to 19 ms of each picture in a car, beside the map. So
@@ -153,10 +174,10 @@ sort (`OMX.RENESAS.INDEX.PARAM.VIDEO.REORDER`, 7F004000, read out of its `libomx
 Off until an app calls `dim_map()`. From [Lysview 2.0](https://github.com/Zephyre195/lysviewv2.0) by Zephyre195, whose author has run it in a car. With
 the changes below it has run in an XC40 too.
 
-* **Asking for it** (`inside.c`, `map.c`). An iPhone draws a map of its own for a car's instrument cluster if the car names a second screen when it
+* **Asking for it** (`into.c`, `inside.c`, `map.c`). An iPhone draws a map of its own for a car's instrument cluster if the car names a second screen when it
   connects. The car's `DipoClient.dll` does not, so a piece of code is put into `DiPO.exe`'s memory, and two pointers in the library's server, which
   it calls on the way, lead there. It adds the second screen, answers the iPhone's request for stream 111, reads that, has the library's own functions
-  decrypt it, and puts it into a ring. Before this, 42 places of the library are compared by a checksum (`9962823B`).
+  decrypt it, and puts it into a ring. Before this, the places of the library that are used are compared by a checksum (`into.c`).
 * **Decoding** (`map_video.c`, `h264/`): on the processor, with FFmpeg's decoder, so that the video chip is CarPlay's alone. `dim_way(1)` has the chip do it.
 * **Drawing** (`display.c`). The driver display's map is a layer of the unit's display chip. Its two addresses are led to memory of our own, and
   back at the end. The car goes on drawing its map, unseen.
