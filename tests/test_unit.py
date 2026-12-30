@@ -19,7 +19,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 STORIES = ["show", "small", "menu", "jam", "silent", "nothing", "gone", "stale", "other", "closed", "refused", "back", "busy", "leave", "own", "faster", "clock", "swipes", "broken", "early", "again", "tile", "smalltile", "rival", "connecting", "wrongplaces", "show_new", "menu_new", "leave_new", "tile_new", "other_new", "connecting_new", "wrongplaces_new",
            "map", "mapchip", "mapkeys", "mapslow", "mapother", "map_new", "mapdown", "maptries", "mapback", "mapwrong", "mapdeaf", "maptaken", "share", "shareknown", "shareother", "sharedown", "sharetwice", "early4", "direct", "directother", "directfew", "directstart", "sorting", "reverse", "reverse_call", "reverse_dark", "reverse_short", "reverse_end", "reverse_new", "lateword", "replug", "nextphone", "sametime", "lateend", "lastcall", "swapped", "secondchance", "fullline", "oldtouches", "camerareplug", "camerareplugsoon", "camerareplugafter", "camerareplugmoment", "stopcopy", "mapthreads", "twice", "twice_word", "queuelock"]
-STORIES += [s + unit for s in ("pinch", "pinchuntied", "pinchlate", "pinchother", "slide", "slidecar", "otherleft") for unit in ("", "_new", "_30")]
+STORIES += [s + unit for s in ("pinch", "pinchuntied", "pinchlate", "pinchother", "slide", "slideother", "slidecar", "otherleft") for unit in ("", "_new", "_30")]
 STORIES += [s + "_30" for s in ("plane", "small", "menu", "jam", "playerless", "lateend", "silent", "nothing", "gone", "stale", "other", "wrongplaces", "closed", "refused", "back", "busy", "leave", "own", "faster", "clock", "swipes", "broken", "early", "again",
                                 "rival", "connecting", "swapped", "secondchance", "nextphone", "away", "strange", "handed", "nolist", "toolate", "slow", "race", "race2", "covered", "coveredlong", "camerareplug", "camerareplugsoon", "camerareplugafter", "camerareplughome", "camerareplugend", "camerareplugcall", "camerareplugmoment", "camerastream", "camerarace", "cameratwice", "camerafirst", "reverse", "reverse_call", "reverse_short", "reverse_end", "reverse_late", "reverse_twice", "reverse_left", "reverse_cross", "reverse_pending", "owner2", "reverse_gap", "reverse_jam", "reverse_popup", "camerahomesees", "camerahome", "camerahomeback", "camerahomecall", "camerahomeend", "camerahomeother", "camerahomeunplug", "saysno", "notjoined", "nokey", "opening", "twice", "notmade", "queuelock",
                                 "rejoin", "rejoinpause", "rejoinsilent", "rejoinmutekept", "rejoinagain", "rejoinagain2", "rejoinagain3", "rejoinagain4", "rejoinagain5", "rejoinagain6", "rejoinagain7", "rejoincall", "rejoinlost", "rejoinself", "rejoinpulled", "rejoinend", "rejoinyank", "rejoinlate", "rejoinjam", "rejointired", "rejoinmark", "rejoinmend", "rejoinmend2", "stillfull", "notfull", "beginjam", "beginlost", "crossed", "rejoincamera", "rejoinpending", "rejoincovered", "rejoinring", "rejoinonce", "rejoinoff", "rejoinother", "otherphone", "rejoinendjam",
@@ -387,7 +387,7 @@ def on_call(_uc, at, _size, _):
     elif n in ("CeSetThreadPriority", "AddVectoredExceptionHandler"): r = 1
     elif n == "LoadLibraryW": r = handle(wstr(arg(0)))
     elif n == "GetProcAddressW": r = 0 if STORY == "slidecar" and "PageGroupView" in wstr(arg(1)) else stub(wstr(arg(1)))
-    elif "requestPageGroupView" in n: Car.left += 1
+    elif "requestPageGroupView" in n: assert not arg(1) & 255, "true did nothing in a car"; Car.left += 1
     elif n == "??_FIPI_ExternalInterface@@QAAXXZ": uc.mem_write(arg(0), b"\1" * 0x600); Car.interface = arg(0)
     elif n == "?GetInstance@IPI_ExternalInterface@@KAPAV1@XZ": r = Car.interface
     elif n == "CreateToolhelp32Snapshot": r = handle([list(enumerate(running)), 0])
@@ -2020,12 +2020,18 @@ def slide_now(way, up=0): return two([(400 + way * 8 * i, 500 + up * i) for i in
 
 def slide():
     pinch_on(); pinch_phone(); got = slide_now(1); down = [bool(g[0][0] or g[1][0]) for g in got]
-    check("two fingers that slide to the side together lead to the home screen, once", Car.left == 1 and Dim.to_car == 0, (Car.left, Dim.to_car))
+    check("two fingers that slide to the side together do what the car's icon in CarPlay does, once", (Dim.to_car, Car.left) == (1, 0), (Dim.to_car, Car.left))
     check("the iPhone has both let go at that moment, and hears no more of it", True in down and False in down and not any(down[down.index(False):]) and down.index(False) < 25, down)
-    check("to the other side too", slide_now(-1) and Car.left == 2, Car.left); slide_now(1, up=8); check("not when they go down as much", Car.left == 2, Car.left)
-    two([(300 - 5 * i, 500) for i in range(40)], [(400 + 5 * i, 500) for i in range(40)]); check("nor when they go apart", Car.left == 2, Car.left)
-    two([(100 + 10 * i, 500) for i in range(40)], [(400, 700)] * 40); check("nor when only one moves", Car.left == 2, Car.left)
-    two([(100 + 10 * i, 500) for i in range(40)], [(2, 2)] * 40); check("nor with one finger", Car.left == 2 and tap(), Car.left)
+    place(3); advance(300); place(4); advance(2700); check("that led out, so it stays; and to the other side too", slide_now(-1) and (Dim.to_car, Car.left) == (2, 0), (Dim.to_car, Car.left)); place(3); advance(300); place(4); advance(300); slide_now(1, up=8); check("not when they go down as much", Dim.to_car == 2, Dim.to_car)
+    two([(300 - 5 * i, 500) for i in range(40)], [(400 + 5 * i, 500) for i in range(40)]); check("nor when they go apart", Dim.to_car == 2, Dim.to_car)
+    two([(100 + 10 * i, 500) for i in range(40)], [(400, 700)] * 40); check("nor when only one moves", Dim.to_car == 2, Dim.to_car)
+    two([(100 + 10 * i, 500) for i in range(40)], [(2, 2)] * 40); check("nor with one finger", Dim.to_car == 2 and tap(), Dim.to_car)
+
+
+def slideother():
+    pinch_on(); pinch_phone(); slide_now(1); check("first as the car's icon", (Dim.to_car, Car.left) == (1, 0), (Dim.to_car, Car.left)); advance(2700)
+    slide_now(1); check("that led nowhere: the next one asks the unit", (Dim.to_car, Car.left) == (1, 1), (Dim.to_car, Car.left)); place(3); advance(300); place(4); advance(2700)
+    slide_now(-1); check("that led out: it stays with it", (Dim.to_car, Car.left) == (1, 2), (Dim.to_car, Car.left)); check("then a tap", tap())
 
 
 def slidecar():
