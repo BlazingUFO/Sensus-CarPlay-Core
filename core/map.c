@@ -237,12 +237,13 @@ static void step_aside(const char *why)
   if (!slow++) { LOGE("[map] the middle screen falls behind beside it (%s): not drawn any more", why); display_show(0); }
   else { LOGE("[map] and still does (%s): not decoded any more either", why); stop(); over = 1; }
 }
-/* at once: pictures of the middle screen wait for their decoder, which loses them, and with them the stream, when 24 do. Not in its first three
- * seconds, as they wait there until the decoder is open */
+/* at once: pictures of the middle screen wait for their decoder, which loses them, and with them the stream, when its places are full. Not in its first
+ * three seconds, as they wait there until the decoder is open, nor while the car has the screen and for three seconds after that (carplay_lent 2): then a
+ * second's pictures come at once. In an XC60 of 2019 with a 3.2 the map was taken away 0.12 s after the first of them, in two of three returns from the camera */
 static void look_at_middle(u32 now)
 {
   static u32 live_since, full_since;
-  if (carplay_live != LIVE_YES) { live_since = full_since = 0; return; }
+  if (carplay_live != LIVE_YES || carplay_lent) { live_since = full_since = 0; return; }
   if (!live_since) live_since = now | 1;
   if (!stream || slow > 1 || now - live_since < 3000 || carplay_waits() <= 10) { full_since = 0; return; }
   if (!full_since) full_since = now | 1;
