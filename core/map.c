@@ -14,6 +14,10 @@ volatile int dim_state, dim_rate;                      /* DIM_..., and what was 
 static volatile int on, changed;                       /* from the page */
 static int stream_now(void);
 static int strikes, slow;                              /* see dim_watch */
+/* An IHU 3.0 has one decoder, which the middle screen needs, and a weak processor: 14 to 15 a second went well in a car when 15 were asked for, and of 30 it drew 10
+ * (Stormbreaker 0.1.8 and 0.1.12). Whatever is chosen counts as "on" there */
+enum { RATE_30 = 15 };
+static u32 asked_rate(void) { return carplay_plane ? RATE_30 : (u32)dim_rate; }
 enum { MAP_W = 640, MAP_H = 384 };                     /* the rows of the driver display that can be seen, in whole blocks of 16 */
 /* What can be seen of it between the gauges, measured on a photo of the test colours: 463 of the 640 dots at the narrowest place, in the middle. An
  * iPhone puts the turn card at the side from 660 * 0.153 mm / (115 mm / 640) = 562 dots on, and above the map only if 0.3 of the height is more than
@@ -32,7 +36,7 @@ typedef char counters_check[__builtin_offsetof(inside, sealed) - __builtin_offse
 static int ready(u32 now)
 {
   static u32 room_in;                                  /* the one that has room for the pictures already */
-  int r = !dipo_ui ? INTO_OTHER : into_ready(now);     /* only a 3.2 of which this place is known has had it in a car */
+  int r = !dipo_map ? INTO_OTHER : into_ready(now);
   if (r == INTO_OTHER || (r > 0 && !into_has_map)) return DIM_OTHER;
   if (r <= 0) return r ? DIM_CLOSED : 0;
   there = into_at;
@@ -44,11 +48,11 @@ static int ready(u32 now)
     u32 first = __builtin_offsetof(inside, width), bytes = __builtin_offsetof(inside, room) - first, texts = __builtin_offsetof(inside, key_url), text_bytes = __builtin_offsetof(inside, on) - texts;
     u32 at = into_room(INSIDE_ROOM + INSIDE_RING), ring = at + INSIDE_ROOM;
     if (!p || !at) { LOGE("[map] no memory in DiPO.exe, error %u", GetLastError()); if (p) ihu_free(p); return DIM_CLOSED; }
-    p->width = MAP_W; p->height = MAP_H; p->wide_mm = 115; p->high_mm = 69; p->fps = (u32)dim_rate;      /* as many dots in a millimetre as on the middle screen */
+    p->width = MAP_W; p->height = MAP_H; p->wide_mm = 115; p->high_mm = 69; p->fps = asked_rate();      /* as many dots in a millimetre as on the middle screen */
     p->safe[0] = SAFE_X; p->safe[1] = SAFE_Y; p->safe[2] = SAFE_W; p->safe[3] = SAFE_H;
     fmt(p->key_url, sizeof p->key_url, "initialURL"); fmt(p->key_features, sizeof p->key_features, "enabledFeatures"); fmt(p->alt, sizeof p->alt, "altScreen");
     fmt(p->areas, sizeof p->areas, "viewAreas"); fmt(p->key_first, sizeof p->key_first, "initialViewArea"); fmt(p->key_safe, sizeof p->key_safe, "safeArea");
-    fmt(p->key_x, sizeof p->key_x, "originXPixels"); fmt(p->key_y, sizeof p->key_y, "originYPixels"); fmt(p->show, sizeof p->show, "showUI");
+    fmt(p->key_x, sizeof p->key_x, "originXPixels"); fmt(p->key_y, sizeof p->key_y, "originYPixels"); fmt(p->show, sizeof p->show, "showUI"); fmt(p->extended, sizeof p->extended, "extendedFeatures");
     fmt(p->id, sizeof p->id, "b8000000-5056-4d41-8000-0000000000b8");
     int ok = dipo_poke(AT(width), &p->width, bytes) && dipo_poke(AT(key_url), p->key_url, text_bytes) && dipo_poke(AT(ring), &ring, 4) && dipo_poke(AT(room), &at, 4);      /* room is last: with it, all is there */
     ihu_free(p);
@@ -85,6 +89,7 @@ static void ask_for_key(u32 now, int session)
   int live = carplay_live, ended = live_was == LIVE_YES && live != LIVE_YES;
   live_was = live;
   if (!wants_key || !stream_now() || over || slow > 1) return;
+  if (session != 3 && session != 4) return;            /* the cable was pulled: that ends CarPlay too, and says nothing about the asking */
   if (asks && ended) { no_asking = 1; asked_enough("CarPlay's picture ended after it was asked for"); return; }
   if (asks && now - asked_at >= ASK_EVERY - 500 && live == LIVE_YES && carplay_keys() != keys_then) { no_asking = 1; asked_enough("the iPhone sent a picture of the middle screen instead"); return; }
   if (asks && now - asked_at < ASK_EVERY) return;
@@ -179,13 +184,13 @@ static int stream, active, told, lost;                 /* the iPhone sends; `on`
 static int stream_now(void) { return stream; }
 static int tell(u32 want)                              /* what the next iPhone is to be told */
 {
-  u32 rate = (u32)dim_rate;
+  u32 rate = asked_rate();
   char url[sizeof ((inside *)0)->url] = { 0 };
   fmt(url, sizeof url, "%s", URL);
   return dipo_poke(AT(url), url, sizeof url) && dipo_poke(AT(fps), &rate, 4) && dipo_poke(AT(on), &want, 4);
 }
 
-int map_gap(void) { return dim_rate > 30 ? 15 : 30; }  /* ms from one picture on the driver display to the next, at least: its chip takes over a new one 60 times a second */
+int map_gap(void) { return dim_rate > 30 && !carplay_plane ? 15 : 30; }  /* ms from one picture on the driver display to the next, at least: its chip takes over a new one 60 times a second */
 
 /* The middle screen comes first. Step 1: the map is not drawn any more, and the car's own is there again. Step 2: it is not decoded any more
  * either, which is not to be undone before the iPhone connects anew. */
@@ -202,7 +207,7 @@ static void look_at_middle(u32 now)
   static u32 live_since, full_since;
   if (carplay_live != LIVE_YES) { live_since = full_since = 0; return; }
   if (!live_since) live_since = now | 1;
-  if (!stream || slow > 1 || now - live_since < 3000 || video_room() >= 14) { full_since = 0; return; }
+  if (!stream || slow > 1 || now - live_since < 3000 || carplay_waits() <= 10) { full_since = 0; return; }
   if (!full_since) full_since = now | 1;
   if ((int)(now - full_since) >= (slow ? 300 : 100)) { full_since = 0; step_aside("its pictures wait"); }
 }

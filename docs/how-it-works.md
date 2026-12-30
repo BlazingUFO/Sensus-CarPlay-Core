@@ -16,8 +16,8 @@ The core replaces none of them. It works on the memory of `DiPO.exe` with `ReadP
 
 ## Before anything is written
 
-`known()` reads the code from `0x1E000` to `0x38000` and makes a checksum of it (FNV-1a over 32-bit words). Three builds are known: `4971FD1F`,
-`0F5D5C05`, whose places are all `0x10` lower (found by zengchao0215 for Lysview), and `D9E75D0D` of an IHU 3.0 (found by kaamo5 for Lysview). The code also has to use each of our places. If it is another one, nothing is
+`known()` reads the code from `0x1E000` to `0x38000` and makes a checksum of it (FNV-1a over 32-bit words). Four builds are known: `4971FD1F`,
+`0F5D5C05`, whose places are all `0x10` lower (found by zengchao0215 for Lysview), `D9E75D0D` of an IHU 3.0 (found by kaamo5 for Lysview), and the older `08B3C81F` of an IHU 3.0, which has the same places (compared by mazzarin for Stormbreaker). The code also has to use each of our places. If it is another one, nothing is
 written, and `carplay_link` is `LINK_OTHER`. Then `alone()` takes the name `CarPlayCoreOwner`, so that only one app does all this.
 
 ## 1. The larger picture, and 60 a second
@@ -215,7 +215,8 @@ found in one car with an IHU 3.0, with a custom test app, in December 2026, and 
 | Decoder | `libomxr_core.dll` (OpenMAX) | There is no such file: loading it fails with error 126. The way in is DirectShow: `DecoderFilterH264.dll` |
 | Drawing | OpenGL, in the window | `DTDVideoRenderer.dll`, on the unit's video plane, which lies under the window. The window has to be see-through there |
 | Processor | Cortex-A15 | Cortex-A9. It has no `sdiv` and `udiv`, so the program is built without them for both, and `ihu/toolchain.py` looks that none is in it |
-| `DiPO.exe` | `4971FD1F`, `0F5D5C05` | `D9E75D0D`, with other addresses and offsets |
+| `DiPO.exe` | `4971FD1F`, `0F5D5C05` | `D9E75D0D`, `08B3C81F`, with other addresses and offsets |
+| The map on the driver display | [as above](#6-the-map-on-the-driver-display) | [another way](#the-map-on-the-driver-display-of-an-ihu-30) |
 | "Something else is on the screen" | 6 | 4. It drops larger numbers |
 | The screen is the phone's | owner 3 and 4 | owner 2 as well |
 | What the iPhone is told | one place, for all | an entry in a list for each connection, but the first one counts: `told_first()` |
@@ -232,12 +233,23 @@ The last row is what this core did for both before. The newer way writes to `INP
 In the code, what is done differently is in files of its own, and `carplay.c` does not ask which unit it is on: [core/car30.c](../core/car30.c) has what differs in talking with
 `DiPO.exe` (`car` in [core/car.h](../core/car.h)), [core/rejoin30.c](../core/rejoin30.c) has an iPhone connect once more, and [core/plane.c](../core/plane.c) with [core/graph30.c](../core/graph30.c) what differs in decoding and showing (`picture_way` in
 [core/internal.h](../core/internal.h)). The main loop, `run()`, is compiled once for each of the two ways from the same source, and which one runs is chosen once, when
-`DiPO.exe` has been recognised. So a 3.2 does no work for a 3.0 in it. Places and numbers are in `BUILDS`. The tile and the map on the driver display are not there: the
-video plane is used in full view only, and the place of `ui` is not known.
+`DiPO.exe` has been recognised. So a 3.2 does no work for a 3.0 in it. Places and numbers are in `BUILDS`. The tile is not there: the
+video plane is used in full view only.
 
 What is on the display is one state, `display` in `graph30.c`: `OFF` → `RISING` → `UP` → `LEAVING` → `OFF`, and `COVERED` from any of them when something else takes the display. The display
 tells nobody that its mode has changed, as far as we know, so that is read ten times a second. A mode that is neither ours nor the one from before counts as somebody else's for as long as it stays.
 Only when CarPlay is asked for from the beginning does the mode that is there then count as the car's own.
+
+### The map on the driver display of an IHU 3.0
+
+It has run in the emulator only. All that is known of the unit here comes from mazzarin's Stormbreaker 0.1.16, whose map was seen in one car for 64 seconds, at 14 to 15 pictures a second.
+
+* **Asking for it** (`inside.c`). The same code as on a 3.2, with other places (`at` in `into.c`). Two things differ. The library shuts its line for commands to the iPhone on the queue that its
+  requests come in on, without looking who uses it: so our two commands go into that queue (`inside_tell`). And the end of the session is seen (`inside_over`): after it nothing of ours touches the session.
+* **Decoding**. On the processor, as the unit has one decoder and the middle screen needs it. 15 pictures a second are asked for: of 30, that car drew 10.
+* **Drawing** (`display30.c`). The display's registers are read and written through the unit's own driver, `DTD1:`, version 11.37. As on a 3.2, the two addresses of the layer with the car's map are led to
+  pictures of ours, and nothing else is written. These lie in the memory of a layer that no output shows; what was there is put back. Only rows that are new are written, as that memory is slow.
+* **Whose it is**. If the car sets the layer up again more than five times in a minute, or needs the layer whose memory we have, it gets all of it back. `map.c` tries again ten seconds later.
 
 ### The order that worked
 

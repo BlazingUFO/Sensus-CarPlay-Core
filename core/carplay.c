@@ -28,13 +28,16 @@ static const places BUILDS[] = {
   { 0x4971FD1F, 0xC2ADC, 0xD038C, 0xD0390, 0xD0398, 0xD03A8, 0xD03AC, 0xD03B9, 0xD03BC, 0xD03ED, 0xBF124, 0x3C, 0x2C, 6, 3, 60, &car_32 },
   { 0x0F5D5C05, 0xC2ACC, 0xD037C, 0xD0380, 0xD0388, 0xD0398, 0xD039C, 0xD03A9, 0xD03AC, 0xD03DD, 0, 0x3C, 0x2C, 6, 3, 60, &car_32 },      /* found by zengchao0215 (Lysview, pull request 2) */
   { 0xD9E75D0D, 0xBBA60, 0xC9150, 0xC9154, 0xC915C, 0xC916C, 0xC9170, 0xC917D, 0xC9180, 0xC91B1, 0, 0x34, 0x24, 4, 2, 30, &car_30 },      /* an IHU 3.0, found by kaamo5 */
+  { 0x08B3C81F, 0xBBA60, 0xC9150, 0xC9154, 0xC915C, 0xC916C, 0xC9170, 0xC917D, 0xC9180, 0xC91B1, 0, 0x34, 0x24, 4, 2, 30, &car_30 },      /* that of 1 July 2018: mazzarin compared both, function by function, and each of these is at the same place (Stormbreaker 0.1.16, PORT-IHU30.md) */
 };
 const places *build = BUILDS;                          /* the right one from known() on */
 static unsigned drawn(void) { return screen_drawn; }
 /* video.c and screen.c: an IHU 3.2. It stands here for the compiler to see what is in it, see run() */
 enum { END_ROUNDS = 250 };                             /* 5 s. More than call() needs to take a call back: if the app is gone before, DiPO.exe waits for its second signal for ever */
-static const picture_way video_way = { 0, 15, 3000, 0, END_ROUNDS, video_start, video_push, video_room, video_stop, video_closed, drawn, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+static int waits(void) { return VIDEO_SLOTS - video_room(); }
+static const picture_way video_way = { 0, 15, 3000, 0, END_ROUNDS, video_start, video_push, video_room, video_stop, video_closed, waits, drawn, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
 static const picture_way *its_way = &video_way;        /* the one of the unit that runs */
+int carplay_waits(void) { return its_way->waits(); }
 static const u32 unit_size[6] = { 748, 480, 134, 86, 8, 60 };
 static u32 our_size[6] = { FULL_W, FULL_H, 134, 153, 8, 60 };      /* 748 pixels are 134 mm. The last one becomes places.fps */
 static HANDLE dipo;
@@ -60,7 +63,7 @@ int poke_word(u32 at, u32 v) { return poke(at, &v, 4); }
 int dipo_peek(u32 at, void *to, u32 n) { return peek(at, to, n); }
 int dipo_poke(u32 at, const void *from, u32 n) { return poke(at, from, n); }
 HANDLE dipo_process(void) { return dipo; }
-u32 dipo_ui;
+int dipo_map;
 
 typedef struct { DWORD size, usage, id, heap, module, threads, parent; LONG priority; DWORD flags; wchar_t exe[260]; DWORD base, key; } process_entry;
 
@@ -155,7 +158,7 @@ static int known(void)
   const picture_way *its = b->kind->way;
   LOG("[car] an %s", b->kind->name);
   if (its->under && !may_under) { LOGE("[car] its picture lies under the window, and this app's page is not made for that. Nothing is changed"); return LINK_OTHER; }
-  build = b; dipo_ui = b->ui; our_size[5] = b->fps; its_way = its;
+  build = b; dipo_map = b->ui || b->kind->way->under; our_size[5] = b->fps; its_way = its;
   if (its->found) its->found();
   if (its->fps) our_size[5] = its->fps();
   carplay_plane = its->under;
@@ -836,7 +839,7 @@ IN_RUN void speed(const picture_way *way, u32 now)
   if (room < least) least = room;
   if (t < 5000) return;
   LOG("[speed] a second: %u came, %u decoded, %u drawn; the decoder's queue had at least %d places free", (count.pictures - came_then) * 1000 / t, (video_pictures - decoded_then) * 1000 / t, (way->shown() - drawn_then) * 1000 / t, least);
-  dim_watch((count.pictures - came_then) * 1000 / t, (video_pictures - decoded_then) * 1000 / t, (way->shown() - drawn_then) * 1000 / t);
+  dim_watch((count.pictures - came_then) * 1000 / t, ((way->under ? count.pictures : video_pictures) - (way->under ? came_then : decoded_then)) * 1000 / t, (way->shown() - drawn_then) * 1000 / t);
   from = now | 1; came_then = count.pictures; decoded_then = video_pictures; drawn_then = way->shown(); least = room;
 }
 

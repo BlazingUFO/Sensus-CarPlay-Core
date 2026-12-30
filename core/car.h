@@ -15,7 +15,7 @@ typedef struct {
   u32 screen;                                          /* -> +0x1C: whose the screen is, see OWNER_ */
   u32 input;                                           /* -> +8: the touch thread; +0xC: x, y, w, h of the picture; +0x38: touches are wanted */
   u32 ask, ask_not, stream;                            /* bytes: ask the phone for its screen; but do not; a picture stream runs */
-  u32 ui;                                              /* where it has the address of DipoClient.dll's dipo_command_request_ui, for map.c. 0: not known, then there is no map for the driver display */
+  u32 ui;                                              /* where it has the address of DipoClient.dll's dipo_command_request_ui, for map.c. 0: not known, then a 3.2 has no map for the driver display */
   u32 settings, told;                                  /* see client */
   u32 other;                                           /* how the menu says that something else is on the screen, see SAID_OTHER */
   u32 phone;                                           /* the screen is the phone's from this owner on */

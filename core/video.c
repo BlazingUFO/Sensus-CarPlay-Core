@@ -39,7 +39,7 @@ void (*volatile video_came)(void);
 volatile int video_failed;
 
 /* ---- the queue from carplay.c ---- */
-#define SLOTS 24
+enum { SLOTS = VIDEO_SLOTS };
 static struct { u8 *p; u32 n, cap, ts; int config; } slot[SLOTS];
 static u32 slot_in, slot_out, slots_full;
 

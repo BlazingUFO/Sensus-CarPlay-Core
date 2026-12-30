@@ -48,7 +48,7 @@ extern volatile int carplay_live;                      /* LIVE_YES: there is a p
 extern volatile int carplay_x, carplay_y, carplay_w, carplay_h;      /* the picture, and where it is in full view. carplay_w 0: there is none */
 /* 1: an IHU 3.0. The picture is on the unit's video plane, UNDER your window, and only in full view: your page has to be see-through where the picture
  * is while carplay_live is LIVE_YES (example/qml/main.qml), and there is nothing for screen_draw to draw. video_came is not called, and there is no
- * tile, no screen_hole and no map on the driver display. */
+ * tile and no screen_hole. */
 extern volatile int carplay_plane;
 
 /* ---- CarPlay ---- */
@@ -108,7 +108,7 @@ enum {
 };
 extern volatile int dim_state, dim_rate, dim_chip;
 extern volatile int carplay_route;                     /* who guides a route: 0 nobody, 1 the iPhone, 2 the car's own navigation. Only one can: the one that starts ends the other's */
-void dim_map(int rate);                                /* pictures a second, 30 or 60; 0: off. Remembered for the next starts */
+void dim_map(int rate);                                /* pictures a second, 30 or 60; 0: off. Remembered for the next starts. An IHU 3.0 asks for 15, whatever is given here */
 void dim_way(int chip);                                /* what decodes it. 0: the processor, so that the video chip is the middle screen's alone; 1: the video chip. Remembered too */
 
 /* ---- touches ---- */

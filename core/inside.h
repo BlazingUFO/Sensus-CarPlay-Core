@@ -2,9 +2,9 @@
 #pragma once
 #include "util.h"
 
-enum { INSIDE_MAGIC = 0x50414D36, INSIDE_ROOM = 512 << 10, INSIDE_RING = 1 << 20, INSIDE_SETTINGS = 512 };      /* the magic is raised with every change of this file or of inside.c */
-enum { HOOK_INFO, HOOK_SESSION, HOOK_SETUP, HOOK_REPORT, HOOKS };
-enum { DO_THREAD, DO_WAIT, DO_CLOSE, DO_ACCEPT, DO_RECV, DO_CLOSESOCKET, DO_IOCTL, DO_SELECT, DO_TICKS, DOES };
+enum { INSIDE_MAGIC = 0x50414D37, INSIDE_ROOM = 512 << 10, INSIDE_RING = 1 << 20, INSIDE_SETTINGS = 512 };      /* the magic is raised with every change of this file or of inside.c */
+enum { HOOK_INFO, HOOK_SESSION, HOOK_SETUP, HOOK_REPORT, HOOK_OVER, HOOK_TELL, HOOK_ANSWER, HOOK_READER, HOOKS };      /* the last one: where our thread begins. An IHU 3.0 starts a thread as ARM code, whatever the address says */
+enum { DO_THREAD, DO_WAIT, DO_CLOSE, DO_ACCEPT, DO_RECV, DO_CLOSESOCKET, DO_IOCTL, DO_SELECT, DO_TICKS, DO_SLEEP, DOES };
 /* Two fingers. A report has for each its number, whether it is down, and x and y from 0 to 32767, the lower byte first. The unit's own has one finger, without a number */
 enum { ONE_BYTES = 5, FINGER_BYTES = 6, TWO_BYTES = 2 * FINGER_BYTES, SCREEN_BYTES = 119, OWN_MOST = 72 };
 enum { MISSED_NOTHING, MISSED_SESSION, MISSED_CALLER, MISSED_OTHER, MISSED_SCREEN, MISSED_TIE };      /* no session was seen; another caller; another session's; the library has no touch screen; that belongs to no or another session */
@@ -21,6 +21,15 @@ typedef struct {
   u32 touch, report, context;                          /* in the client: its touch screen; in that: who gets its reports, and for which session */
   u32 s_ui;                                            /* in a session: the function for the icon that leads back to the car */
   u32 settings;                                        /* in the client: -> +0x60: how wide and how high the picture is */
+  /* the rest is for the map only. k_...: the library's words, as it keeps them */
+  u32 k_displays, k_type, k_uuid, k_fps, k_wide, k_high, k_width, k_height, k_features, k_streams, k_id, k_port, k_force_key, k_params, k_url;
+  u32 dict_new, dict_keys, dict_values, dict_number, dict_set_number, number_new, list_new, list_values, list_add, text_new;      /* dict_set_number 0: a number is made with number_new, and put in like anything else */
+  u32 add_stream, listen, key_old, key_new, aes_begin, aes_run, aes_end, chacha_begin, chacha_also, chacha_run, chacha_end, send_command;      /* key_new, chacha_: 0: the library has only the older kind of key */
+  u32 setup, setup_from, setup_stack, setup_back, setup_caller, request;      /* its function that is called before a SETUP is answered; from where; how many words lie on the stack then, the word behind them that says where its caller goes back to, and what that is; which of the kept words is the request */
+  u32 s_setup, s_family, s_key, s_paired;              /* in a session: the pointer to that function; the network's kind; its keys */
+  /* async 0: a command may be sent from any thread. Else only from the library's queue for requests, as it shuts its line for events there without looking: requests -> +4 is that queue, async puts
+   * a function into it, let_go gives it back. s_over: a session's pointer to `over`, called when it ends; s_events: 0: it has no such line */
+  u32 async, requests, let_go, over, s_over, s_events;
 } lib_places;
 
 typedef struct {
@@ -37,7 +46,7 @@ typedef struct {
   u32 safe[4];                                         /* x, y, width, height of what can be seen between the gauges */
   u8 *room, *ring;
   char key_url[12], key_features[20], alt[12], id[40];
-  char areas[12], key_first[16], key_x[16], key_y[16], key_safe[12], show[8];
+  char areas[12], key_first[16], key_x[16], key_y[16], key_safe[12], show[8], extended[20];
   /* written by Lysview at any time */
   volatile u32 on, key_wanted;                         /* on: the map; not before it has room and ring */
   volatile u32 pinch, by_car;                          /* pinch: from the next connection on; by_car: a slide with two fingers does what the car's icon in CarPlay does */
@@ -49,6 +58,8 @@ typedef struct {
   u32 client_session, second, over, since, began_at[4], size[2], scale[2], last[2];      /* second: the number of the second finger, 0: none; over: it was a slide, nothing more is passed on until the first one lets go */
   u8 report[TWO_BYTES];
   u32 session, thread, listener, conn;
+  volatile u32 posted, busy, show_wanted;              /* for `async`: something of ours waits in the queue; it is at work with the session; the iPhone is to be told once more what the map looks like */
+  u32 queue;                                           /* kept for as long as our thread may need it */
   u32 aes[16], chacha[72];                             /* the library's: 0x2C and 0xEC bytes */
   u8 key[32], iv[16], nonce[8], head[128];
   volatile u32 settings_bytes;
@@ -61,7 +72,7 @@ typedef struct {
 extern "C" {
 #endif
 void inside_begin(void), inside_end(void);
-void inside_info(void), inside_session(void), inside_setup(void), inside_report(void);
+void inside_info(void), inside_session(void), inside_setup(void), inside_report(void), inside_over(void), inside_tell(void), inside_answer(void);
 u32 inside_reader(inside *p);
 #ifdef __cplusplus
 }
