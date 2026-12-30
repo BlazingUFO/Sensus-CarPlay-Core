@@ -2,9 +2,9 @@
 #pragma once
 #include "util.h"
 
-enum { INSIDE_MAGIC = 0x50414D37, INSIDE_ROOM = 512 << 10, INSIDE_RING = 1 << 20, INSIDE_SETTINGS = 512 };      /* the magic is raised with every change of this file or of inside.c */
+enum { INSIDE_MAGIC = 0x50414D38, INSIDE_ROOM = 512 << 10, INSIDE_RING = 1 << 20, INSIDE_SETTINGS = 512 };      /* the magic is raised with every change of this file or of inside.c */
 enum { HOOK_INFO, HOOK_SESSION, HOOK_SETUP, HOOK_REPORT, HOOK_OVER, HOOK_TELL, HOOK_ANSWER, HOOK_READER, HOOKS };      /* the last one: where our thread begins. An IHU 3.0 starts a thread as ARM code, whatever the address says */
-enum { DO_THREAD, DO_WAIT, DO_CLOSE, DO_ACCEPT, DO_RECV, DO_CLOSESOCKET, DO_IOCTL, DO_SELECT, DO_TICKS, DO_SLEEP, DOES };
+enum { DO_THREAD, DO_WAIT, DO_CLOSE, DO_ACCEPT, DO_RECV, DO_CLOSESOCKET, DO_IOCTL, DO_SELECT, DO_TICKS, DO_SLEEP, DO_READ, DOES };
 /* Two fingers. A report has for each its number, whether it is down, and x and y from 0 to 32767, the lower byte first. The unit's own has one finger, without a number */
 enum { ONE_BYTES = 5, FINGER_BYTES = 6, TWO_BYTES = 2 * FINGER_BYTES, SCREEN_BYTES = 119, OWN_MOST = 72 };
 enum { MISSED_NOTHING, MISSED_SESSION, MISSED_CALLER, MISSED_OTHER, MISSED_SCREEN, MISSED_TIE };      /* no session was seen; another caller; another session's; the library has no touch screen; that belongs to no or another session */
@@ -50,12 +50,14 @@ typedef struct {
   /* written by Lysview at any time */
   volatile u32 on, key_wanted;                         /* on: the map; not before it has room and ring */
   volatile u32 pinch, by_car;                          /* pinch: from the next connection on; by_car: a slide with two fingers does what the car's icon in CarPlay does */
+  volatile u32 placed;                                 /* 1: where the picture is is known, and is whole. Without it there is no second finger */
+  volatile u32 area[2], size[2], scale[2];             /* the picture's corner on the screen, how large it is for touches, and 32767 / size, times 65536 */
   char url[96];
   /* written inside */
   volatile u32 infos, sessions, setups, asked, came, ended, bad, port, error, sealed;
   volatile u32 missed;                                 /* MISSED_...: what was not as expected as this iPhone asked what the car has */
   volatile u32 fingers, slides;                        /* TOLD_...; how often two fingers slid to the side together */
-  u32 client_session, second, over, since, began_at[4], size[2], scale[2], last[2];      /* second: the number of the second finger, 0: none; over: it was a slide, nothing more is passed on until the first one lets go */
+  u32 client_session, second, over, since, began_at[4], last[2];      /* second: the number of the second finger, 0: none; over: it was a slide, nothing more is passed on until the first one lets go */
   u8 report[TWO_BYTES];
   u32 session, thread, listener, conn;
   volatile u32 posted, busy, show_wanted;              /* for `async`: something of ours waits in the queue; it is at work with the session; the iPhone is to be told once more what the map looks like */

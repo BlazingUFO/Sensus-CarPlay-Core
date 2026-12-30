@@ -19,7 +19,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 STORIES = ["show", "small", "menu", "jam", "silent", "nothing", "gone", "stale", "other", "closed", "refused", "back", "busy", "leave", "own", "faster", "clock", "swipes", "broken", "early", "again", "tile", "smalltile", "rival", "connecting", "wrongplaces", "show_new", "menu_new", "leave_new", "tile_new", "other_new", "connecting_new", "wrongplaces_new",
            "map", "mapchip", "mapkeys", "mapslow", "mapother", "map_new", "mapdown", "maptries", "mapback", "mapwrong", "mapdeaf", "maptaken", "share", "shareknown", "shareother", "sharedown", "sharetwice", "early4", "direct", "directother", "directfew", "directstart", "sorting", "reverse", "reverse_call", "reverse_dark", "reverse_short", "reverse_end", "reverse_new", "lateword", "replug", "nextphone", "sametime", "lateend", "lastcall", "swapped", "secondchance", "fullline", "oldtouches", "camerareplug", "camerareplugsoon", "camerareplugafter", "camerareplugmoment", "stopcopy", "mapthreads", "twice", "twice_word", "queuelock"]
-STORIES += [s + unit for s in ("pinch", "pinchuntied", "pinchlate", "pinchother", "slide", "slideother", "slidecar", "otherleft") for unit in ("", "_new", "_30")]
+STORIES += [s + unit for s in ("freedgone", "pinch", "pinchpulled", "pinchuntied", "pinchlate", "pinchother", "slide", "slideother", "slidecar", "otherleft") for unit in ("", "_new", "_30")]
+STORIES += ["freed", "freed_30"]
 STORIES += [s + "_30" for s in ("older", "map", "mapthreads", "mapother", "mapdown", "maptries", "mapback", "mapwrong", "mapdeaf", "mapslow", "maptaken", "mapover", "mapforced", "mapnospare", "mapneeds", "mapdriver", "plane", "small", "menu", "jam", "playerless", "lateend", "silent", "nothing", "gone", "stale", "other", "wrongplaces", "closed", "refused", "back", "busy", "leave", "own", "faster", "clock", "swipes", "broken", "early", "again",
                                 "rival", "connecting", "swapped", "secondchance", "nextphone", "away", "strange", "handed", "nolist", "toolate", "slow", "race", "race2", "covered", "coveredlong", "camerareplug", "camerareplugsoon", "camerareplugafter", "camerareplughome", "camerareplugend", "camerareplugcall", "camerareplugmoment", "camerastream", "camerarace", "cameratwice", "camerafirst", "reverse", "reverse_call", "reverse_short", "reverse_end", "reverse_late", "reverse_twice", "reverse_left", "reverse_cross", "reverse_pending", "owner2", "reverse_gap", "reverse_jam", "reverse_popup", "camerahomesees", "camerahome", "camerahomeback", "camerahomecall", "camerahomeend", "camerahomeother", "camerahomeunplug", "saysno", "notjoined", "nokey", "opening", "twice", "notmade", "queuelock",
                                 "rejoin", "rejoinpause", "rejoinsilent", "rejoinmutekept", "rejoinagain", "rejoinagain2", "rejoinagain3", "rejoinagain4", "rejoinagain5", "rejoinagain6", "rejoinagain7", "rejoincall", "rejoinlost", "rejoinself", "rejoinpulled", "rejoinend", "rejoinyank", "rejoinlate", "rejoinjam", "rejointired", "rejoinmark", "rejoinmend", "rejoinmend2", "stillfull", "notfull", "beginjam", "beginlost", "crossed", "rejoincamera", "rejoinpending", "rejoincovered", "rejoinring", "rejoinonce", "rejoinoff", "rejoinother", "otherphone", "rejoinendjam",
@@ -1439,6 +1440,23 @@ def nextphone():
     end_it(); check("the page is ended: the next iPhone gets the car's own size", picture_size() == Car.UNIT and told() == Car.UNIT[:4], (picture_size(), told()))
 
 
+def freed(gone=False):
+    """the library's first screen, whose place is known, is given back, and its memory is somebody else's: nothing may be written there, neither while the app runs nor as it ends"""
+    connected(); Car.unplug(); advance(1500); Car.connect(); advance(1500); check("the size is noted for the next one", told() == Car.OURS[:4], told())
+    second = Car.TOLD + 0x100; Car.put(Car.TOLD, *range(0x51510000, 0x51510010)); theirs = bytes(Car.mem[Car.TOLD:Car.TOLD + 0x40])
+    left = lambda: bytes(Car.mem[Car.TOLD:Car.TOLD + 0x40]) == theirs
+    if gone: Car.put(Car.LIBRARY + (0x1E8E8 if OLD else 0xA24FC), 0)
+    else: Car.put(Car.LISTED_TOLD + 0x1C, 1); Car.put(Car.LISTED_TOLD + 0x100, second)
+    now_told = lambda: struct.unpack_from("<4I", Car.mem, second + 0x18)
+    if not gone: Car.put(second + 0x18, *Car.UNIT[:4]); press(1, 1); advance(1000); check("the size goes to the one that is the first now", now_told() == Car.OURS[:4] and props["car"] == 2, (now_told(), props))
+    check("nothing is written to what was given back", left()); end_it(); check("nor at the end", left(), Car.mem[Car.TOLD:Car.TOLD + 0x40].hex())
+    if not gone: check("the next iPhone gets the car's own size", now_told() == Car.UNIT[:4], now_told())
+    check("the program ends as ever", "exit 0" in the_log())
+
+
+def freedgone(): freed(True)
+
+
 def away():
     """the app is closed while no iPhone is there: the next one must not be told our size, which the unit's own player cannot show"""
     start(before=Car.connect); place(4); advance(900); press(1, 1); advance(500)
@@ -2047,10 +2065,26 @@ def pinch():
     check("one finger arrives as one, whatever is outside the picture", [g[0] for g in got] == [(int(i < 29), 290, 244 + 5 * i) for i in range(30)] and not any(g[1][0] for g in got), got[:3])
     check("then a tap", tap()); n = len(Dim.reports); check("in the same form", all(len(r) == 12 for r in Dim.reports) and n)
     press(6, 1); advance(300); check("turned off: this iPhone keeps two until it has gone", now_is("pinch") == (0,) and fields(Dim.ask_info()) == [one, one] and tap() and len(Dim.reports[-1]) == 12)
+    got = two([(300, 500 + i) for i in range(30)], [(400, 520 + i) for i in range(30)]); check("but the second one is not told any more", len(got) == 30 and not any(g[1][0] for g in got), got[:3])
     Car.unplug(); advance(1000); Dim.listens = False; Dim.server(); advance(300)
     check("the next one is told of one, as ever, and has its reports as ever", pinch_phone() == Dim.OWN[:Dim.at["own_bytes"]] and tap() and [len(r) for r in Dim.reports] == [5, 5], Dim.reports)
     press(6, 2); advance(300); check("on again: this one has to be connected again", until(lambda: props["pinch"] == 2, 7000), props); check("and is not told otherwise meanwhile", Dim.ask_info() == Dim.OWN[:Dim.at["own_bytes"]] and tap() and len(Dim.reports[-1]) == 5)
     check("nothing of the library's is let go too often", all(v[1] >= 0 for v in Dim.things.values()))
+
+
+def pinchpulled():
+    """the iPhone is unplugged during a touch with two fingers: what DiPO.exe's pointers lead to is gone, one after the other, while a report is on its way. A place that is not there ends the emulated program, as it would DiPO.exe"""
+    pinch_on(); pinch_phone(); GONE = 0x0DEAD000; client = Dim.LIB + Dim.at["client"]
+    Car.touch(1, *[(300, 500)] * 60); soon_done.append((now + 40, lambda: Car.touch(2, *[(400, 520)] * 56))); advance(3); press(3, 1); advance(150); check("two fingers are there", Dim.heard()[-1][1][0] == 1, Dim.heard()[-1:])
+    places = [("the library's client", None, 0), ("its settings", Car.CLIENT + Car.AT_SETTINGS, GONE), ("the thread for touches", Car.INPUT + 8, 0), ("its memory", Car.INPUT + 8, GONE), ("the list of touches", Car.THREAD + 0x108, GONE), ("its end", Car.THREAD + 0x108, (GONE, GONE + 40)), ("all touches", Car.THREAD + 0x108, (Car.LIST, Car.LIST))]
+    for name, at, v in places:
+        v = v if isinstance(v, tuple) else (v,); was = u32(client) if at is None else [Car.get(at + 4 * i) for i in range(len(v))]
+        w32(client, 0) if at is None else Car.put(at, *v)
+        Dim.reports.clear(); Dim.finger(1, 290, 444)
+        w32(client, was) if at is None else Car.put(at, *was)
+        got = Dim.heard(); check("%s: gone, and the first finger arrives as ever" % name, len(got) == 1 and got[0][0] == (1, 290, 444), got)
+    advance(1200); check("then two fingers as before", any(g[1][0] for g in two([(300, 500 + i) for i in range(30)], [(400, 520 + i) for i in range(30)]))); check("and a tap", tap())
+    end_it(); check("the app has ended: where the picture is is known in the library all the same", "exit 0" in the_log())
 
 
 def pinchuntied():

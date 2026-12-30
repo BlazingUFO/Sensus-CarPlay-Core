@@ -153,27 +153,29 @@ HERE static void two_fingers(inside *p, const u32 *r)
 
 typedef struct { u32 finger, time, down, x, y; } touch;
 enum { T_PASSED = 0x100, T_FIRST = 0x108, T_END = 0x10C, KEPT_BYTES = 64 * sizeof(touch), LOOKED_AT = 4, OLD_MS = 150 };
+/* DiPO.exe's own things can go at any moment, as when the iPhone is unplugged during a touch: they are only read through the system, which says no where a plain read would end DiPO.exe */
+HERE static int look_at(inside *p, u32 at, void *to, u32 n)
+{
+  enum { SELF = 0x42 };                                /* this process */
+  u32 got = 0;
+  return at && FN(u32 (*)(u32, u32, void *, u32, u32 *), p->does[DO_READ])(SELF, at, to, n, &got);
+}
 /* The newest that DiPO.exe keeps of the second finger. It is at work on the list on another thread: it puts a touch behind the last, and moves the end after that. Once there are 60 it moves all of
  * them by one first, so what we copy may be the one before; never anything else. */
 HERE static int second_now(inside *p, touch *is)
 {
-  u32 input = MEM(p->input), thread = input ? MEM(input + 8) : 0;
-  if (!thread) return 0;
-  u32 first = MEM(thread + T_FIRST), end = MEM(thread + T_END), n = end - first, passed = MEM(thread + T_PASSED);
-  if (!first || n < sizeof(touch) || n > KEPT_BYTES) return 0;
-  for (u32 i = 0; i < LOOKED_AT && n >= sizeof(touch); i++, n -= sizeof(touch)) {
-    end -= sizeof(touch);
-    is->finger = MEM(end); is->time = MEM(end + 4); is->down = MEM(end + 8) & 0xFF; is->x = MEM(end + 12); is->y = MEM(end + 16);
-    if (is->finger == passed || (p->second && is->finger != p->second)) continue;      /* a third one is not for the iPhone */
+  enum { FROM = T_PASSED, FIRST = (T_FIRST - FROM) / 4, END = (T_END - FROM) / 4, WORDS = END + 1 };
+  u32 input = 0, thread = 0, list[WORDS];
+  touch t[LOOKED_AT];
+  if (!look_at(p, p->input, &input, 4) || !input || !look_at(p, input + 8, &thread, 4) || !thread || !look_at(p, thread + FROM, list, sizeof list)) return 0;
+  u32 n = list[END] - list[FIRST], many = n < sizeof t ? n < sizeof(touch) ? 0 : n < 2 * sizeof(touch) ? 1 : n < 3 * sizeof(touch) ? 2 : 3 : LOOKED_AT;
+  if (!list[FIRST] || !many || n > KEPT_BYTES || !look_at(p, list[END] - many * sizeof(touch), t, many * sizeof(touch))) return 0;
+  while (many--) {
+    is->finger = t[many].finger; is->time = t[many].time; is->down = t[many].down & 0xFF; is->x = t[many].x; is->y = t[many].y;
+    if (is->finger == list[0] || (p->second && is->finger != p->second)) continue;      /* a third one is not for the iPhone */
     return is->down && (u16)(FN(u32 (*)(void), p->does[DO_TICKS])() - is->time) < OLD_MS;      /* while the first one is there, both are kept with every step of the clock: an old one is not there any more */
   }
   return 0;
-}
-HERE static u32 scale_of(u32 size)                     /* 32767 / size, times 65536 */
-{
-  u32 left = 32767u << 16, q = 0;
-  for (int i = 31; size && i >= 0; i--) if (left >> i >= size) { left -= size << i; q |= 1u << i; }
-  return q;
 }
 HERE static int far(int d) { return d < 0 ? -d : d; }
 enum { SLIDE = 110, SLIDE_MS = 1200 };                 /* 110 dots are 2 cm */
@@ -197,18 +199,20 @@ HERE u32 inside_on_report(inside *p, u32 *r)
     there = (u32)second_now(p, &t);
     if (!there) p->second = 0;
     else {
-      u32 input = MEM(p->input), size = MEM(MEM(LIB(p->at.client)) + p->at.settings) + 0x60;
-      for (int i = 0; i < 2; i++) if (MEM(size + 4 * i) != p->size[i]) { p->size[i] = MEM(size + 4 * i); p->scale[i] = scale_of(p->size[i]); }
-      t.x -= MEM(input + 0xC); t.y -= MEM(input + 0x10);
-      if (t.x > p->size[0] || t.y > p->size[1] || p->size[0] > 4096 || p->size[1] > 4096) there = 0;
+      u32 placed = p->placed; SYNC();
+      u32 w = p->size[0], h = p->size[1], by_x = p->scale[0], by_y = p->scale[1];
+      t.x -= p->area[0]; t.y -= p->area[1];
+      SYNC();
+      if (!placed || !p->placed || t.x > w || t.y > h) there = 0;      /* the app is just writing it anew */
       else {
-        int at_x = (int)(x * p->size[0] >> 15), at_y = (int)(y * p->size[1] >> 15);
+        int at_x = (int)(x * w >> 15), at_y = (int)(y * h >> 15);
         u32 now = FN(u32 (*)(void), p->does[DO_TICKS])();
         if (!p->second) { p->second = t.finger; p->since = now; p->began_at[0] = (u32)at_x; p->began_at[1] = (u32)at_y; p->began_at[2] = t.x; p->began_at[3] = t.y; }
-        p->last[0] = t.x * p->scale[0] >> 16; p->last[1] = t.y * p->scale[1] >> 16;
+        p->last[0] = t.x * by_x >> 16; p->last[1] = t.y * by_y >> 16;
         if (now - p->since < SLIDE_MS && slid(p, at_x, at_y, &t)) {
           p->over = 1; p->slides++;
-          if (p->by_car && MEM(p->client_session + p->at.s_ui) == LIB(p->at.ui)) FN(f3, LIB(p->at.ui))(p->client_session, 0, MEM(LIB(p->at.client)));
+          u32 client = MEM(LIB(p->at.client));
+          if (p->by_car && client && MEM(p->client_session + p->at.s_ui) == LIB(p->at.ui)) FN(f3, LIB(p->at.ui))(p->client_session, 0, client);
         }
       }
     }

@@ -37,6 +37,7 @@ touches, so they always have to fit the iPhone that is connected at the moment.
 There is a set of `+0x2C` for each connection. `DipoClient.dll` keeps them all in a list and tells every iPhone what is in the first, while the client leads to the
 newest. So on an IHU 3.2 `told_32()` takes the first from that list: `0xA24FC` in the library, where `+0x1C` is how many there are and `+0x20` leads to them. That
 was read in the library's code (`0x572B4` adds one, `0x576B4` gives the first) and has not been tried in a car.
+Its place is remembered, but looked for anew before each write, and nothing is written where no size that we know is (`told_sure()`).
 
 How many pictures really come is up to the iPhone.
 
@@ -135,6 +136,8 @@ piece of code into `DiPO.exe`'s memory (`into.c`) and has that pointer lead ther
 * When the iPhone asks what the car has, the description of the touch screen in the answer (71 bytes) is replaced by one for two fingers (119).
 * With each report the second finger is read from the touches that `DiPO.exe` keeps, on the thread that sends the report. So there is no polling, and
   nothing has to be waited for. A report has 12 bytes then.
+* **Nothing of `DiPO.exe`'s that can go is read directly**, as the iPhone may be unplugged during a touch: its touches are copied with `ReadProcessMemory`, which
+  says no where a plain read would end the program, and where the picture is is noted for our code by the app (`tell_place()` in `pinch.c`). If anything is missing, the first finger goes on alone.
 * Two fingers that go the same way to the side, 110 dots within 1.2 seconds, are a slide: the iPhone is told that both are gone, and `carplay_slides`
   goes up. The example then asks for the home screen, or, where the unit has no function for that, does what the car's icon in CarPlay does.
 

@@ -16,6 +16,20 @@ static int tell(void)
   u32 wish[2] = { (u32)on, (u32)by_car };              /* pinch, by_car */
   return dipo_poke(AT(pinch), wish, sizeof wish);
 }
+/* Where the picture is, for the second finger. It is read here, where a place in DiPO.exe that is gone is only an error, and noted for our code there, which so follows none of DiPO.exe's pointers for it */
+static u32 before[5];                                  /* what was noted, and in which memory of ours; there 0: nothing */
+static void tell_place(void)
+{
+  u32 p[4], of[6];
+  if (!where || !touch_place(p) || !p[2] || !p[3] || p[2] > 4096 || p[3] > 4096) return;
+  if (before[4] == where && !memcmp(before, p, sizeof p)) return;
+  static const u32 no = 0, yes = 1;
+  memcpy(of, p, sizeof p); of[4] = (32767u << 16) / p[2]; of[5] = (32767u << 16) / p[3];
+  before[4] = 0;
+  if (!dipo_poke(AT(placed), &no, 4) || !dipo_poke(AT(area), of, sizeof of) || !dipo_poke(AT(placed), &yes, 4)) return;
+  memcpy(before, p, sizeof p); before[4] = where;
+}
+void pinch_end(void) { if (on) tell_place(); }         /* the car has its own size again, and the code stays there */
 void pinch_beat(u32 now, int session)                  /* on carplay.c's thread. session: 4: an iPhone is connected with CarPlay */
 {
   static u32 looked, since, told, missed;
@@ -26,11 +40,13 @@ void pinch_beat(u32 now, int session)                  /* on carplay.c's thread.
   if (where != into_at || news) {
     changed = 0; where = into_at; told = ~0u;
     if (!tell()) { where = 0; return; }
+    if (!on) { static const u32 no = 0; before[4] = 0; dipo_poke(AT(placed), &no, 4); }      /* an iPhone that knows of two fingers hears of one only from now on: nobody notes the place any more */
     LOG("[pinch] %s", on ? "on: from the iPhone's next connection on" : "off, from the iPhone's next connection on");
   }
   if (!on) { pinch_state = PINCH_OFF; return; }
   if (now - looked < 200) return;
   looked = now;
+  tell_place();
   if (session != 4) since = 0; else if (!since) since = now | 1;
   u32 v, m;
   if (!dipo_peek(AT(fingers), &v, 4)) return;

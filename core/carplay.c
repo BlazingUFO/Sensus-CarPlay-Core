@@ -291,8 +291,20 @@ int set_settings(int ours)
   log_sync();
   return poke(is.settings, to, sizeof our_size);
 }
-static int set_told(int ours)
+/* see told_32() */
+static struct { u32 at, first, newest; } listed;       /* where the library keeps its list, the first one in it, and the newest at that time. 0: not known yet, or DiPO.exe is another one */
+/* is.told looked for anew, and what is there is a size that we know. So before each write: a place that is only remembered may be somebody else's by now */
+static int told_sure(void)
 {
+  u32 t[4];
+  listed.first = 0;
+  is.told = build->kind->told(word(build->client));
+  return is.told && peek(is.told + 0x18, t, sizeof t) && size_in(t, 4) >= 0;
+}
+static int set_told(int ours)                          /* 0: it cannot be written; -1: nothing was, as it is not to be found */
+{
+  static int said_so;
+  if (!told_sure()) { if (!said_so++) LOG("[car] what the next iPhone is told is not where it was: nothing is written"); return -1; }
   const u32 *to = ours ? our_size : unit_size;
   LOG("[car] the next iPhone is told %ux%u", to[0], to[1]);
   log_sync();
@@ -314,13 +326,16 @@ static int sizes(void)                                 /* does what the page has
     return size_in(v, 6) > 0 ? 3 : 0;
   }
   int has = size_in(v, 6), next = is.told && peek(is.told + 0x18, t, sizeof t) ? size_in(t, 4) : has;      /* this iPhone, the next one */
+  if (next < 0 && listed.first && told_sure() && peek(is.told + 0x18, t, sizeof t)) next = size_in(t, 4);      /* the library has another list */
   if (has < 0 || next < 0) {
     if (!wish) return 0;
     LOGE("[car] not the size that was expected, left alone: %ux%u, %ux%u mm, %x, %u a second; next %d", v[0], v[1], v[2], v[3], v[4], v[5], next);
     return -1;
   }
   if (wish) {
-    if (is.told && (next != (wish > 0) || (wish > 0 && its_way->fps && word(is.told + 0x10) != our_size[5])) && !set_told(wish > 0)) return -1;
+    int done = is.told && (next != (wish > 0) || (wish > 0 && its_way->fps && word(is.told + 0x10) != our_size[5])) ? set_told(wish > 0) : 1;
+    if (!done) return -1;
+    if (done < 0) return carplay_size;                 /* at the next look */
     if (is.told || is.session <= 1) new_size = 0;      /* or the first iPhone is just connecting: once more when it is noted down */
     next = wish > 0;
   }
@@ -353,7 +368,6 @@ static int word_came(void) { return !is.input || word(is.input + 0x40) != NOT_YE
  * (0x576B4), while the client leads to the newest. So from the second connection on, what is written to the client's reaches nobody. Read in the DipoClient.dll
  * that belongs to 4971FD1F; for 0F5D5C05 places.ui is not known, and the client's is used as before.
  * As none is ever taken out, the first one stays the first: the list is only gone through when a new connection has brought a new screen. */
-static struct { u32 at, first, newest; } listed;       /* where the library keeps its list, the first one in it, and the newest at that time. 0: not known yet, or DiPO.exe is another one */
 static u32 told_32(u32 client)
 {
   enum { UI = 0x730E8, SCREENS = 0xA24FC, ARRAY = 0x156, COUNT = 0x1C / 4, ITEMS = 0x20 / 4 };      /* UI: see map.c. An array: its kind, ..., how many, where they are */
@@ -410,6 +424,10 @@ int wanted_full(void) { return !ending && wanted && full == PLACE_FULL; }
 void between_sessions(void) { between = 1; if (ending) new_size = -1; look(); between = 0; }
 
 /* ---- the picture's place, for touches ---- */
+int touch_place(u32 *p)                                /* its corner on the screen, and how large it is for touches; 0: not known */
+{
+  return is.input && is.settings && peek(is.input + 0xC, p, 8) && peek(is.settings, p + 2, 8);
+}
 static u32 area_was[4];
 static void place_touches(const u32 *a)
 {
@@ -1052,6 +1070,7 @@ static DWORD worker(void *unused)
   if (its_way->under) trace_watch(GetTickCount(), 1);
   map_trying(0); map_asking(0);                        /* an orderly end: the unit did not go down */
   if (phase >= WAITING) end_live(LIVE_NO);
+  if (ready) pinch_end();
   ending = 2;                                          /* not before: carplay_end() then waits for the decoder, which end_live() stops */
   return 0;
 }
