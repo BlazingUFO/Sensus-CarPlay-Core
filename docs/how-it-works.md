@@ -143,6 +143,9 @@ What an iPhone was told stays true until it goes: one that connected before gets
 **Nothing is changed on an unknown unit.** `DiPO.exe` has to be one of the three that are known, and the places that are used in its `DipoClient.dll` are
 compared by a checksum. There are two that are known, one of an IHU 3.2 and one of an IHU 3.0. With another, `pinch_state` is `PINCH_OTHER`.
 
+In a car with an IHU 3.2 the first form of this (CarPlay Full 0.6.10) did nothing: it looked for the connection in a register that the library has set to 0 by then. The log now says
+what was not as expected (`[pinch] it asked what the car has`).
+
 What only a car can show: whether the head unit's screen reports both fingers all the time, whether the iPhone takes the description, and whether the slide leads
 out. In Apple Maps, zooming with two fingers needs iOS 26.
 

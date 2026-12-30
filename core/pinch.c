@@ -18,7 +18,7 @@ static int tell(void)
 }
 void pinch_beat(u32 now, int session)                  /* on carplay.c's thread. session: 4: an iPhone is connected with CarPlay */
 {
-  static u32 looked, since, told;
+  static u32 looked, since, told, missed;
   if (!on && !changed) { pinch_wakes = 0; if (on || changed) pinch_wakes = 1; return; }      /* the page may have asked for it just then */
   int is = into_ready(now), news = changed;
   if (is < 0) { if (changed) LOGE("[pinch] not on this unit: %d", is); changed = 0; pinch_state = on ? PINCH_OTHER : PINCH_OFF; return; }
@@ -32,9 +32,13 @@ void pinch_beat(u32 now, int session)                  /* on carplay.c's thread.
   if (now - looked < 200) return;
   looked = now;
   if (session != 4) since = 0; else if (!since) since = now | 1;
-  u32 v;
+  u32 v, m;
   if (!dipo_peek(AT(fingers), &v, 4)) return;
   if (v != told) { told = v; LOG("[pinch] what this iPhone knows of: %s", v == TOLD_TWO ? "two fingers" : v == TOLD_ONE ? "one, as the library was not as expected" : v == TOLD_OWN ? "one, as it had connected before" : "nothing yet"); }
+  if (v == TOLD_NOTHING && dipo_peek(AT(missed), &m, 4) && m != missed) {
+    static const char *const WHY[] = { "nothing", "its connection was not seen", "another caller", "another connection's question", "the library has no touch screen", "the touch screen is not tied to this connection" };
+    missed = m; if (m) LOG("[pinch] it asked what the car has, and could not be told of two: %s", m < sizeof WHY / sizeof *WHY ? WHY[m] : "?");
+  }
   pinch_state = v == TOLD_TWO ? PINCH_TWO : v == TOLD_ONE && since ? PINCH_ONE : since && now - since > SAID_BY ? PINCH_REPLUG : PINCH_WAITS;
 }
 void pinch_gone(void) { where = 0; if (on) pinch_state = PINCH_WAITS; }

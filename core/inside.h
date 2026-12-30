@@ -2,11 +2,12 @@
 #pragma once
 #include "util.h"
 
-enum { INSIDE_MAGIC = 0x50414D35, INSIDE_ROOM = 512 << 10, INSIDE_RING = 1 << 20, INSIDE_SETTINGS = 512 };      /* the magic is raised with every change of this file or of inside.c */
+enum { INSIDE_MAGIC = 0x50414D36, INSIDE_ROOM = 512 << 10, INSIDE_RING = 1 << 20, INSIDE_SETTINGS = 512 };      /* the magic is raised with every change of this file or of inside.c */
 enum { HOOK_INFO, HOOK_SESSION, HOOK_SETUP, HOOK_REPORT, HOOKS };
 enum { DO_THREAD, DO_WAIT, DO_CLOSE, DO_ACCEPT, DO_RECV, DO_CLOSESOCKET, DO_IOCTL, DO_SELECT, DO_TICKS, DOES };
 /* Two fingers. A report has for each its number, whether it is down, and x and y from 0 to 32767, the lower byte first. The unit's own has one finger, without a number */
 enum { ONE_BYTES = 5, FINGER_BYTES = 6, TWO_BYTES = 2 * FINGER_BYTES, SCREEN_BYTES = 119, OWN_MOST = 72 };
+enum { MISSED_NOTHING, MISSED_SESSION, MISSED_CALLER, MISSED_OTHER, MISSED_SCREEN, MISSED_TIE };      /* no session was seen; another caller; another session's; the library has no touch screen; that belongs to no or another session */
 enum { TOLD_NOTHING, TOLD_OWN, TOLD_ONE, TOLD_TWO };   /* what the iPhone that is connected has heard: nothing yet; of one finger, as no more was wanted; of one, though two were; of two */
 
 /* Where things are, which differs between the units: in DipoClient.dll, counted from where that is loaded, and in its objects (into.c has the numbers) */
@@ -14,6 +15,7 @@ typedef struct {
   u32 client;                                          /* -> the library's client, which leads to its server */
   u32 copy, made, ui, event;                           /* its own functions, to which the pointers led: copyProperty, sessionCreated, requestUI, deviceEvent */
   u32 asked, asks, stack, from;                        /* the word that it asks copyProperty for near the end of /info, and from where; how many words of the function between lie on the stack, and at which word behind them is where that goes back to */
+  u32 conn, answers, back;                             /* whose /info it is. conn 0: the session is in the r8 that was kept. Else conn is the word with the connection, which has the session at +8, in what the function that answers has kept of its caller, and `back` the word that says where in the library that caller is: answers */
   u32 hid, screen, own, own_bytes;                     /* the words hidDevices and hidDescriptor; the description of its touch screen */
   u32 data_new, data_at, data_bytes, dict_get, dict_set, dict_typed, dict_type, list_type, list_typed, list_count, release;
   u32 touch, report, context;                          /* in the client: its touch screen; in that: who gets its reports, and for which session */
@@ -42,6 +44,7 @@ typedef struct {
   char url[96];
   /* written inside */
   volatile u32 infos, sessions, setups, asked, came, ended, bad, port, error, sealed;
+  volatile u32 missed;                                 /* MISSED_...: what was not as expected as this iPhone asked what the car has */
   volatile u32 fingers, slides;                        /* TOLD_...; how often two fingers slid to the side together */
   u32 client_session, second, over, since, began_at[4], size[2], scale[2], last[2];      /* second: the number of the second finger, 0: none; over: it was a slide, nothing more is passed on until the first one lets go */
   u8 report[TWO_BYTES];

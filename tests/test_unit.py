@@ -19,7 +19,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 STORIES = ["show", "small", "menu", "jam", "silent", "nothing", "gone", "stale", "other", "closed", "refused", "back", "busy", "leave", "own", "faster", "clock", "swipes", "broken", "early", "again", "tile", "smalltile", "rival", "connecting", "wrongplaces", "show_new", "menu_new", "leave_new", "tile_new", "other_new", "connecting_new", "wrongplaces_new",
            "map", "mapchip", "mapkeys", "mapslow", "mapother", "map_new", "mapdown", "maptries", "mapback", "mapwrong", "mapdeaf", "maptaken", "share", "shareknown", "shareother", "sharedown", "sharetwice", "early4", "direct", "directother", "directfew", "directstart", "sorting", "reverse", "reverse_call", "reverse_dark", "reverse_short", "reverse_end", "reverse_new", "lateword", "replug", "nextphone", "sametime", "lateend", "lastcall", "swapped", "secondchance", "fullline", "oldtouches", "camerareplug", "camerareplugsoon", "camerareplugafter", "camerareplugmoment", "stopcopy", "mapthreads", "twice", "twice_word", "queuelock"]
-STORIES += [s + unit for s in ("pinch", "pinchlate", "pinchother", "slide", "slidecar", "otherleft") for unit in ("", "_new", "_30")]
+STORIES += [s + unit for s in ("pinch", "pinchuntied", "pinchlate", "pinchother", "slide", "slidecar", "otherleft") for unit in ("", "_new", "_30")]
 STORIES += [s + "_30" for s in ("plane", "small", "menu", "jam", "playerless", "lateend", "silent", "nothing", "gone", "stale", "other", "wrongplaces", "closed", "refused", "back", "busy", "leave", "own", "faster", "clock", "swipes", "broken", "early", "again",
                                 "rival", "connecting", "swapped", "secondchance", "nextphone", "away", "strange", "handed", "nolist", "toolate", "slow", "race", "race2", "covered", "coveredlong", "camerareplug", "camerareplugsoon", "camerareplugafter", "camerareplughome", "camerareplugend", "camerareplugcall", "camerareplugmoment", "camerastream", "camerarace", "cameratwice", "camerafirst", "reverse", "reverse_call", "reverse_short", "reverse_end", "reverse_late", "reverse_twice", "reverse_left", "reverse_cross", "reverse_pending", "owner2", "reverse_gap", "reverse_jam", "reverse_popup", "camerahomesees", "camerahome", "camerahomeback", "camerahomecall", "camerahomeend", "camerahomeother", "camerahomeunplug", "saysno", "notjoined", "nokey", "opening", "twice", "notmade", "queuelock",
                                 "rejoin", "rejoinpause", "rejoinsilent", "rejoinmutekept", "rejoinagain", "rejoinagain2", "rejoinagain3", "rejoinagain4", "rejoinagain5", "rejoinagain6", "rejoinagain7", "rejoincall", "rejoinlost", "rejoinself", "rejoinpulled", "rejoinend", "rejoinyank", "rejoinlate", "rejoinjam", "rejointired", "rejoinmark", "rejoinmend", "rejoinmend2", "stillfull", "notfull", "beginjam", "beginlost", "crossed", "rejoincamera", "rejoinpending", "rejoincovered", "rejoinring", "rejoinonce", "rejoinoff", "rejoinother", "otherphone", "rejoinendjam",
@@ -855,7 +855,7 @@ class Car:
 class Dim:
     """DipoClient.dll as inside.c uses it, the iPhone's second stream, and the unit's display chip"""
     LIB, ROOM, END = 0x300000, 0x400000, 0x800000
-    SERVER, SESSION, TOUCH = LIB + 0xA9000, LIB + 0xAA000, LIB + 0xAB000
+    SERVER, SESSION, TOUCH, CONN = LIB + 0xA9000, LIB + 0xAA000, LIB + 0xAB000, LIB + 0xAB800
     OWN = bytes(range(1, 73))                                                    # the library's description of its touch screen: what it says does not matter here
     WORD = {0x7E460: "displays", 0x7E14C: "type", 0x7E39C: "uuid", 0x82050: "maxFPS", 0x82038: "widthPhysical", 0x82020: "heightPhysical", 0x8200C: "widthPixels", 0x81FF4: "heightPixels", 0x7EC34: "features",
             0x7E8F8: "streams", 0x7FC48: "streamConnectionID", 0x81A98: "dataPort", 0x7F5CC: "extendedFeatures", 0x811AC: "forceKeyFrame", 0x7F38C: "params", 0x80BFC: "url"}
@@ -979,10 +979,15 @@ class Dim:
         """a session, and what the library does at its beginning"""
         d = Dim; w32(d.SESSION + d.at["s_ui"], d.LIB + d.at["ui"]); d.went_on.clear(); d.enter(u32(d.SERVER + 0x24), (d.SERVER, d.SESSION, 3)); assert d.went_on == [("SESSION", [d.SERVER, d.SESSION, 3])], d.went_on
         w32(d.TOUCH + d.at["report"], d.LIB + d.at["event"]); w32(d.TOUCH + d.at["context"], d.SESSION); d.listens = True
+    def whose(at, session=None):
+        """what lies there of the session. Seen by running the library's own function (3.2): r8 is 0 by then, and only its caller, 77 + 9 words further, still has the connection in r7"""
+        d = Dim; session = session or d.SESSION
+        if not d.at.get("conn"): return {at + 16: session}
+        w32(d.CONN + 8, session); return {at + 16: 0, at + 4 * d.at["conn"]: d.CONN, at + 4 * d.at["back"]: d.LIB + d.at["answers"]}
     def ask_info():
         """/info: gives the descriptions of its touch screen, and of a knob, that the iPhone hears"""
         d = Dim; own = d.Data(d.OWN[:d.at["own_bytes"]]); d.new(own); answer = d.new({"displays": [], "hidDevices": [{"hidDescriptor": d.knob()}, {"hidDescriptor": own}]}); d.went_on.clear()
-        at = 4 * d.at["stack"]; d.enter(u32(d.SERVER + 0x1C), (1, d.LIB + d.at["asked"], 3, 4), {at + 4: answer, at + 16: d.SESSION, at + 4 * d.at["from"]: d.LIB + d.at["asks"]})
+        at = 4 * d.at["stack"]; d.enter(u32(d.SERVER + 0x1C), (1, d.LIB + d.at["asked"], 3, 4), {at + 4: answer, at + 4 * d.at["from"]: d.LIB + d.at["asks"], **d.whose(at)})
         assert d.went_on == [("COPY", [1, d.LIB + d.at["asked"], 3])], d.went_on
         knob, screen = [bytes(x["hidDescriptor"]) for x in d.things[answer][0]["hidDevices"]]; assert knob == b"a knob"; return screen
     def knob(): v = Dim.Data(b"a knob"); Dim.new(v); return v
@@ -1989,6 +1994,14 @@ def pinch():
     check("the next one is told of one, as ever, and has its reports as ever", pinch_phone() == Dim.OWN[:Dim.at["own_bytes"]] and tap() and [len(r) for r in Dim.reports] == [5, 5], Dim.reports)
     press(6, 2); advance(300); check("on again: this one has to be connected again", until(lambda: props["pinch"] == 2, 7000), props); check("and is not told otherwise meanwhile", Dim.ask_info() == Dim.OWN[:Dim.at["own_bytes"]] and tap() and len(Dim.reports[-1]) == 5)
     check("nothing of the library's is let go too often", all(v[1] >= 0 for v in Dim.things.values()))
+
+
+def pinchuntied():
+    """the library's touch screen belongs to no connection as the iPhone asks: it hears of one finger, touches go on, and the log says why"""
+    pinch_on(); Dim.hello(); w32(Dim.TOUCH + Dim.at["context"], 0); own = Dim.OWN[:Dim.at["own_bytes"]]
+    check("it is told of one finger", Dim.ask_info() == own); advance(500)
+    check("the log says what was missing", "not tied to this connection" in the_log(), the_log()[-300:])
+    check("the next connection is as it should be, and has two", len(fields(pinch_phone())) == 2)
 
 
 def pinchlate():

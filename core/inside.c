@@ -133,10 +133,14 @@ HERE static u32 describe(inside *p, u32 answer)          /* 1: the answer has ou
  * it is as expected, for a session that we have seen from its beginning, anything is changed. The list in the answer is made anew for each. */
 HERE static void two_fingers(inside *p, const u32 *r)
 {
-  const u32 *kept = r + 13 + p->at.stack;              /* what the function between has kept of the one that puts the answer together: r4 and on. That has the answer in r5 and the session in r8 */
-  if (r[1] != LIB(p->at.asked) || kept[p->at.from] != LIB(p->at.asks) || !p->client_session || kept[4] != p->client_session) return;
+  const u32 *kept = r + 13 + p->at.stack;              /* what the function between has kept of the one that puts the answer together: r4 and on. That has the answer in r5 */
+  if (r[1] != LIB(p->at.asked) || kept[p->at.from] != LIB(p->at.asks)) return;
+  if (!p->client_session) { p->missed = MISSED_SESSION; return; }
+  if (p->at.conn && kept[p->at.back] != LIB(p->at.answers)) { p->missed = MISSED_CALLER; return; }
+  if ((p->at.conn ? MEM(kept[p->at.conn] + 8) : kept[4]) != p->client_session) { p->missed = MISSED_OTHER; return; }
   u32 client = MEM(LIB(p->at.client)), screen = client ? MEM(client + p->at.touch) : 0, ours = (u32)p->thunk[HOOK_REPORT];
-  if (!screen || MEM(screen + p->at.context) != p->client_session) return;      /* this answer has no touch screen yet */
+  if (!screen) { p->missed = MISSED_SCREEN; return; }
+  if (MEM(screen + p->at.context) != p->client_session) { p->missed = MISSED_TIE; return; }      /* this answer has no touch screen yet */
   if (p->fingers == TOLD_OWN || p->fingers == TOLD_ONE) return;      /* what an iPhone has heard stays so until it connects anew */
   if (!p->pinch && p->fingers != TOLD_TWO) { p->fingers = TOLD_OWN; return; }
   p->fingers = (MEM(screen + p->at.report) == LIB(p->at.event) || MEM(screen + p->at.report) == ours) && describe(p, kept[1]) ? TOLD_TWO : TOLD_ONE;
@@ -240,7 +244,7 @@ HERE u32 inside_on_info(inside *p, u32 *r)
 HERE u32 inside_on_session(inside *p, u32 *r)           /* sessionCreated(server, session, ours): the library's client fills in the session's functions */
 {
   FN(f4, LIB(p->at.made))(r[0], r[1], r[2], r[3]);
-  p->client_session = r[1]; p->fingers = TOLD_NOTHING; p->second = p->over = 0;
+  p->client_session = r[1]; p->fingers = TOLD_NOTHING; p->missed = MISSED_NOTHING; p->second = p->over = 0;
   if (!p->room) return 0;                              /* there has been no map since DiPO.exe was started */
   if (MEM(r[1] + S_SETUP) == LIB(0x74E2C)) MEM(r[1] + S_SETUP) = (u32)p->thunk[HOOK_SETUP]; else p->error = 2;
   p->sessions++;

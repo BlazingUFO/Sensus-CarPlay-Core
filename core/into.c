@@ -35,7 +35,7 @@ static const part CODE_30[] = {
 
 static const struct { const part *code; u32 parts, sum; int map; lib_places at; } LIBRARY[] = {
   { CODE_32, sizeof CODE_32 / sizeof *CODE_32, SUM_32, 1, {
-    .client = 0xA2838, .copy = 0x74540, .made = 0x7956C, .ui = 0x74D38, .event = 0x1D88, .asked = 0x7F410, .asks = 0x7594, .stack = 0x58 / 4, .from = 8,
+    .client = 0xA2838, .copy = 0x74540, .made = 0x7956C, .ui = 0x74D38, .event = 0x1D88, .asked = 0x7F410, .asks = 0x7594, .stack = 0x58 / 4, .from = 8, .conn = 89, .back = 94, .answers = 0x78E0,
     .hid = 0x7E44C, .screen = 0x7E384, .own = 0x9F458, .own_bytes = 71, .data_new = 0x1C79C, .data_at = 0x1C868, .data_bytes = 0x1C840, .dict_get = 0x1CAD4, .dict_set = 0x1CAF8,
     .dict_typed = 0x26160, .dict_type = 0x1CA5C, .list_type = 0x1C614, .list_typed = 0x25D54, .list_count = 0x1C720, .release = 0x1C5E4,
     .touch = 0x30, .report = 0x3C, .context = 0x40, .s_ui = 0x3C, .settings = 0x3C } },
