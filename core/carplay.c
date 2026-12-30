@@ -1119,11 +1119,13 @@ static int kept_now(u32 first, u32 end)                /* how many there are in 
 
 /* A touch is passed on when the page says that it was pressed. The unit does not tell the page of every swipe, so one that begins on the
  * picture is passed on without that; a tap is not, as it may be meant for something of the unit's over the picture. */
+enum { OLD_TOUCH_MS = 1500, FROM_OUTSIDE_MS = 60 };
 static DWORD fingers(void *unused)
 {
   const touch *t = fingered.t;
   int (*name_finger)(BYTE, const u32 *, u32) = 0;
   int done = 0, waits = 0, named = 0, tried = 0, mode = PLACE_NONE;
+  u32 outside = 0, outside_at = 0;                     /* this finger came in from outside the picture; up to when that was seen */
   u32 before = 0, named_at = 0, second = 0;            /* second: another finger that was down while one was passed on */
   (void)unused;
   touch_stack(4);
@@ -1150,13 +1152,18 @@ static DWORD fingers(void *unused)
     for (i = n - 1; i >= 0 && t[i].finger == t[n - 1].finger && (!before || (int)(whole(t[i].time) - before) > 0); i--) {
       if (t[i].down) from = i; else if (from >= 0) break;      /* the touch before, of the same number */
     }
-    if (from >= 0 && (int)(now - whole(t[from].time)) > 1500) from = -1;      /* an old one, that was not for the picture */
+    if (from >= 0 && (int)(now - whole(t[from].time)) > OLD_TOUCH_MS) from = -1;      /* an old one, that was not for the picture */
     int swipe = 0;
     if (from >= 0 && !pressed && now - named_at > 100) {       /* until then DiPO.exe may still have what was just passed on */
       const touch *f = &t[from];
       for (i = from + 1; i < n; i++) if (t[i].down && apart(t[i].x, f->x) + apart(t[i].y, f->y) > 24) swipe = 1;
-      /* what is outside the picture is kept as "up, in its corner": this one came in from there */
-      if (from && !f[-1].down && f[-1].x == (u32)carplay_x && f[-1].y == (u32)carplay_y && whole(f->time) - whole(f[-1].time) < 60) swipe = 0;
+      /* What is outside the picture is kept as "up, in its corner", so a finger with that right in front of its touch came in from there. Only KEPT_MOST points are kept, of all fingers: once
+       * that one is gone it is remembered, for as long as the oldest one left is of the touch that was seen then. Found by dkholode (Mjolnir 0.1.32) */
+      u32 begins = whole(f->time);
+      for (i = from - 1; i >= 0; i--) if (t[i].finger == f->finger) { if (!t[i].down) break; begins = whole(t[i].time); }
+      if (i >= 0) outside = t[i].x == (u32)carplay_x && t[i].y == (u32)carplay_y && begins - whole(t[i].time) < FROM_OUTSIDE_MS ? f->finger : 0;
+      else if (n < KEPT_MOST || f->finger != outside || outside_at - begins > OLD_TOUCH_MS) outside = 0;      /* nothing is missing in front of it, or it is another touch */
+      if (outside) { outside_at = whole(t[n - 1].time); swipe = 0; }
     }
     if (from < 0 || (!pressed && !swipe)) {
       if (pressed && ++waits > 50) {
@@ -1165,7 +1172,7 @@ static DWORD fingers(void *unused)
       }
       continue;
     }
-    before = whole(t[n - 1].time); named_at = now; done = presses; waits = 0;
+    before = whole(t[n - 1].time); named_at = now; done = presses; waits = 0; outside = 0;
     if (!named++) log_sync();
     if (carplay_plane) trace(PATH_FINGER);
     /* shortcut: of a touch during which the 16 bits begin anew, what came after that and before this call is left out; matters once in thousands */
