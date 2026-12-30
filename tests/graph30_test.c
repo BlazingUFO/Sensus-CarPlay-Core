@@ -9,6 +9,7 @@
 #include <stdarg.h>
 
 static int fails, checks;
+static DWORD plane_said, plane_took;                    /* when the log said that the plane comes up; so many ms later it did */
 static char said[1 << 16], calls[1 << 14];
 static void check(const char *what, int ok) { checks++; printf("%s %s\n", ok ? "ok   " : "FAIL ", what); if (!ok) fails++; }
 static void called(const char *f, ...) { va_list a; va_start(a, f); vsnprintf(calls + strlen(calls), sizeof calls - strlen(calls) - 1, f, a); va_end(a); }
@@ -22,6 +23,7 @@ void log_line(int level, const char *f, ...)
   for (char *p = (char *)f; (p = strstr(p, "%S")); ) p[1] = 'l', memmove(p + 3, p + 2, strlen(p + 2) + 1), p[2] = 's';
 #endif
   va_start(a, f); vsnprintf(t, sizeof t, f, a); va_end(a);
+  if (strstr(t, "the plane comes up")) plane_said = GetTickCount();
   if (strlen(said) + strlen(t) + 2 < sizeof said) { strcat(said, t); strcat(said, "\n"); }
 }
 static char path[1 << 14];                             /* what trace.c would be told */
@@ -76,7 +78,7 @@ static void d_end(void *o) { (void)o; }
 static int before_up(void);
 static volatile int comes_at_up, comes_at_back;
 static int d_get(void *o) { (void)o; if (comes_at_up && before_up()) { comes_at_up = 0; the_mode = 7; } return the_mode; }
-static int d_set(void *o, int m) { (void)o; called("set %d;", m); the_mode = m; if (comes_at_back && m == 2) { comes_at_back = 0; the_mode = 7; } return 1; }
+static int d_set(void *o, int m) { (void)o; called("set %d;", m); if (m == PLANE_MODE) plane_took = GetTickCount() - plane_said; the_mode = m; if (comes_at_back && m == 2) { comes_at_back = 0; the_mode = 7; } return 1; }
 static void *d_surface(void *o) { surfaces++; return o; }
 static void d_surface_end(void *o) { (void)o; surfaces--; }
 static void d_show(void *o, int x, int y, int w, int h, int a, int b, int c, int d) { (void)o; called("show %d,%d,%d,%d,%d%d%d%d;", x, y, w, h, a, b, c, d); }
@@ -294,6 +296,7 @@ static void own_thread(void)
   fresh(); W.steps = 1; check("the picture comes up", SHOWN() && drawers == 1 && !graph30_in_turn() && graph30_apart());
   until(&drawing, 0, 500); *path = 0; picture(0); until((volatile int *)&I.drawn, 2, 1000); Sleep(30); check("the way of a picture is told step by step", !strcmp(path, "iods"));
   graph30_close(); fresh(); W.steps = 1; SHOWN(); until(&drawing, 0, 500); W.keeps_ms = 40;
+  check("the display's mode was read anew at once before the plane came up, not a tenth of a second later", plane_said && plane_took < 50);
   DWORD began = GetTickCount(); for (int i = 0; i < 20; i++) { picture(0); Sleep(4); } until((volatile int *)&I.decoded, 21, 3000); began = GetTickCount() - began;
   check("the decoder does not wait for the renderer", I.decoded == 21 && began < 20 * 40 / 2 && !W.none_free);
   until(&drawing, 0, 500); Sleep(120);

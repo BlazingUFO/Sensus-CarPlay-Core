@@ -1031,6 +1031,7 @@ static void watch(u32 t)
   fail("pictures go into the decoder and none comes out", 0);
 }
 /* each round of the graph thread: is the picture wanted, may it be up, and is the display still ours */
+enum { LOOK_MS = 100 };                               /* so often the display is asked for its mode: it tells nobody that it has changed */
 static void guard(void)
 {
   static u32 looked;
@@ -1038,7 +1039,7 @@ static void guard(void)
   int s = state, m;
   if (!want_w) { if (ours() || gate) hide(); return; }
   if (ours() && (want_x != up_x || want_y != up_y || want_w != up_w || want_h != up_h)) hide();
-  if (t - looked < 100) return;                        /* the display tells nobody that its mode has changed: it has to be read */
+  if (t - looked < LOOK_MS) return;
   looked = t;
   m = plane_mode();
   if (ours()) {
@@ -1053,7 +1054,7 @@ static void guard(void)
   }
   waits = NOBODY;
   if (need_key || filters == PARTED || display == COVERED || !current()) return;      /* and the gate stays closed: nothing may reach the renderer before its plane is up */
-  if (!I.plane_told) { I.plane_told = 1; STEP("the plane comes up"); return; }     /* that took time: the mode is read anew before anything is shown */
+  if (!I.plane_told) { I.plane_told = 1; STEP("the plane comes up"); looked = t - LOOK_MS; SetEvent(qev); return; }     /* that took time: all is looked at anew before anything is shown, and at once. Found by dkholode (Mjolnir 0.1.32) */
   gate = 1; FENCE();
   show(m);
   if (!want_w) hide();
