@@ -18,7 +18,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 
 STORIES = ["show", "small", "menu", "jam", "silent", "nothing", "gone", "stale", "other", "closed", "refused", "back", "busy", "leave", "own", "faster", "clock", "swipes", "broken", "early", "again", "tile", "smalltile", "rival", "connecting", "wrongplaces", "show_new", "menu_new", "leave_new", "tile_new", "other_new", "connecting_new", "wrongplaces_new",
-           "map", "mapchip", "mapkeys", "mapslow", "mapother", "map_new", "mapdown", "maptries", "mapback", "mapwrong", "mapdeaf", "maptaken", "share", "shareknown", "shareother", "sharedown", "sharetwice", "early4", "direct", "directother", "directfew", "directstart", "sorting", "reverse", "reverse_call", "reverse_dark", "reverse_short", "reverse_end", "reverse_new", "lateword", "replug", "nextphone", "sametime", "lateend", "lastcall", "swapped", "secondchance", "fullline", "stopcopy", "mapthreads", "twice", "twice_word", "queuelock"]
+           "map", "mapchip", "mapkeys", "mapslow", "mapother", "map_new", "mapdown", "maptries", "mapback", "mapwrong", "mapdeaf", "maptaken", "share", "shareknown", "shareother", "sharedown", "sharetwice", "early4", "direct", "directother", "directfew", "directstart", "sorting", "reverse", "reverse_call", "reverse_dark", "reverse_short", "reverse_end", "reverse_new", "lateword", "replug", "nextphone", "sametime", "lateend", "lastcall", "swapped", "secondchance", "fullline", "twofingers", "stopcopy", "mapthreads", "twice", "twice_word", "queuelock"]
 STORIES += [s + "_30" for s in ("plane", "small", "menu", "jam", "playerless", "lateend", "silent", "nothing", "gone", "stale", "other", "wrongplaces", "closed", "refused", "back", "busy", "leave", "own", "faster", "clock", "swipes", "broken", "early", "again",
                                 "rival", "connecting", "swapped", "secondchance", "nextphone", "away", "strange", "handed", "nolist", "toolate", "slow", "race", "race2", "covered", "coveredlong", "camerastream", "camerarace", "cameratwice", "camerafirst", "reverse", "reverse_call", "reverse_short", "reverse_end", "reverse_late", "reverse_twice", "reverse_left", "reverse_cross", "reverse_pending", "owner2", "reverse_gap", "reverse_jam", "reverse_popup", "camerahomesees", "camerahome", "camerahomeback", "camerahomecall", "camerahomeend", "camerahomeother", "camerahomeunplug", "saysno", "notjoined", "nokey", "opening", "twice", "notmade", "queuelock",
                                 "rejoin", "rejoinpause", "rejoinsilent", "rejoinmutekept", "rejoinagain", "rejoinagain2", "rejoinagain3", "rejoinagain4", "rejoinagain5", "rejoinagain6", "rejoinagain7", "rejoincall", "rejoinlost", "rejoinself", "rejoinpulled", "rejoinend", "rejoinyank", "rejoinlate", "rejoinjam", "rejointired", "rejoinmark", "rejoinmend", "rejoinmend2", "stillfull", "notfull", "beginjam", "beginlost", "crossed", "rejoincamera", "rejoinpending", "rejoincovered", "rejoinring", "rejoinonce", "rejoinoff", "rejoinother", "otherphone", "rejoinendjam",
@@ -1886,6 +1886,21 @@ def swipes():
     check("then a tap as ever", tap())
     said = re.findall(r"\[touch\] finger .*", the_log())
     check("the log, which other apps can read, does not tell where a finger was", said and not any(re.search(r"\d,\d", s) for s in said), said)
+
+
+def twofingers():
+    """a second finger is told of in the log, and changes nothing of what the iPhone gets"""
+    connected(); live(); advance(500); said = lambda: re.findall(r"\[fingers\] ((?:number|\d).*?)\r?\n", the_log())
+    one = [(600 - 10 * i, 500) for i in range(40)]; other = [(610 - 10 * i, 700) for i in range(40)]
+    want = [(int(i < 39), x - 10, y - 56) for i, (x, y) in enumerate(one)]
+    Car.touch(1, *one); advance(700); check("one finger is not worth a word", Car.touches == want and not said(), said())
+    Car.touches.clear(); Car.touch(1, *one); advance(20); press(3, 1); advance(40); Car.touch(2, *other); advance(1000)
+    check("a second one, after the first is on its way to the iPhone", said()[:1] == ["2 at once"] and any((m := re.match(r"number 2.*: (-\d+) to the right, 0 down", s)) and int(m[1]) < -300 for s in said()), said())
+    check("the iPhone has the first one, whole", Car.touches[:40] == want, Car.touches)
+    n = len(said()); Car.touches.clear(); Car.touch(1, *one); Car.touch(2, *other); advance(3); press(3, 1); advance(1500)
+    check("both at the same time", said()[n:][:1] == ["2 at once"] and len(said()) == n + 3, said()[n:])
+    n = len(said()); advance(2000); check("then a tap as ever, and nothing more is said", tap() and len(said()) == n, said()[n:])
+    check("where the fingers were is not in the log", not any(re.search(r"\d,\d", s) for s in said()), said())
 
 
 def broken():

@@ -1043,6 +1043,55 @@ static int (*finger_call(void))(BYTE, const u32 *, u32)
 static u32 whole(u32 time) { u32 now = GetTickCount() + 1000; return now - (u16)(now - time); }
 static int apart(u32 a, u32 b) { int d = (int)(a - b); return d < 0 ? -d : d; }
 
+/* More than one finger. So far they are only noted in the log, to see in a car whether its screen tells of a second one at all. DiPO.exe passes the finger
+ * that it was told of straight on and does not keep it, nor what it had kept until then; the others it goes on keeping. So while one is passed on,
+ * the second one is what is kept. Only how far each came is logged, not where it was. */
+static void several(const touch *t, int n, u32 passed, u32 now)
+{
+  static struct { u32 finger, x0, y0, x, y, began, last; int down, given; } f[10];      /* given: passed on, now or before */
+  static touch tail;                                   /* the last one that was looked at */
+  static u32 last;
+  static int used, most;
+  int i, k, from = 0, down = 0;
+  for (i = n - 1; i >= 0; i--) if (!memcmp(&t[i], &tail, sizeof tail)) break;
+  if (i >= 0) from = i + 1;
+  else while (from < n && last && (int)(whole(t[from].time) - last) <= 0) from++;      /* all were passed on meanwhile, or 60 newer ones have come */
+  for (i = from; i < n; i++) {
+    for (k = 0; k < used && f[k].finger != t[i].finger; k++) {}
+    if (k == used) {
+      if (!t[i].down || used == 10) continue;
+      f[used].finger = t[i].finger; f[used].x0 = t[i].x; f[used].y0 = t[i].y; f[used].began = whole(t[i].time); f[used].given = 0; used++;
+    }
+    f[k].down = t[i].down != 0; f[k].last = whole(t[i].time);
+    if (t[i].down) { f[k].x = t[i].x; f[k].y = t[i].y; }      /* the one that lets go may be the corner of the picture */
+    for (down = 0, k = 0; k < used; k++) down += f[k].down && f[k].finger != passed;
+    if (down + (passed != 0) > most) most = down + (passed != 0);
+  }
+  if (n) { tail = t[n - 1]; last = whole(tail.time); }
+  for (down = 0, k = 0; k < used; k++) {
+    if (f[k].finger == passed) f[k].given = f[k].down = 1;
+    else if (f[k].given) f[k].down = 0;                /* its end is not kept */
+    else if (f[k].down && (int)(now - f[k].last) > 3000) f[k].down = 0;      /* nor is every other one's */
+    down += f[k].down;
+  }
+  if (down || passed) return;
+  if (most > 1) {
+    LOG("[fingers] %d at once", most);
+    for (k = 0; k < used; k++)
+      LOG("[fingers] number %u%s: %d to the right, %d down, in %u ms", f[k].finger, f[k].given ? ", passed on" : "", (int)(f[k].x - f[k].x0), (int)(f[k].y - f[k].y0), f[k].last - f[k].began);
+  }
+  used = most = 0;
+}
+/* The way out of full view that a unit was once seen to have (QIVIBuiltInSystemUI::requestPageGroupView). Here it is only looked for, never called. */
+static void way_out(void)
+{
+  static const wchar_t *const name[] = { L"?requestPageGroupView@QIVIBuiltInSystemUI@@QBAX_N@Z", L"?requestPageGroupView@QIVIBuiltInSystemUI@@QAAX_N@Z" };
+  HANDLE dll = LoadLibraryW(L"IVIExtension.dll");
+  int has[2] = { 0, 0 };
+  for (int i = 0; dll && i < 2; i++) has[i] = GetProcAddressW(dll, name[i]) != 0;
+  LOG("[fingers] requestPageGroupView: %d %d%s", has[0], has[1], dll ? "" : ", no IVIExtension.dll");
+}
+
 /* A touch is passed on when the page says that it was pressed. The unit does not tell the page of every swipe, so one that begins on the
  * picture is passed on without that; a tap is not, as it may be meant for something of the unit's over the picture. */
 static DWORD fingers(void *unused)
@@ -1057,15 +1106,16 @@ static DWORD fingers(void *unused)
     u32 k[4] = { 0 }, thread, now = GetTickCount();
     int n = 0, i, from = -1;
     if (full != mode) { mode = full; done = presses; waits = 0; before = now | 1; }      /* what was touched in the other place is not for this one */
-    if (carplay_live == LIVE_YES && !tried++) name_finger = finger_call();
+    if (carplay_live == LIVE_YES && !tried++) { name_finger = finger_call(); way_out(); }
     if (carplay_live != LIVE_YES || !name_finger) { waits = 0; done = presses; continue; }
     if (full != PLACE_FULL) { waits = 0; done = presses; continue; }      /* in the tile a tap is for the page, and a swipe for the unit */
     int pressed = done != presses;
     thread = word(is.input + 8);
-    if (thread && peek(thread + 0x100, k, 16) && !k[0]) {
+    if (thread && peek(thread + 0x100, k, 16) && (!k[0] || k[3] != k[2])) {
       n = (int)(k[3] - k[2]) / (int)sizeof(touch);
       if (n < 1 || n > 64 || !peek(k[2], t, (u32)n * sizeof(touch))) n = 0;
     }
+    several(t, n, k[0], now);
     if (k[0]) { done = presses; waits = 0; continue; } /* one is being passed on, and all further ones of that number */
     for (i = n - 1; i >= 0 && t[i].finger == t[n - 1].finger && (!before || (int)(whole(t[i].time) - before) > 0); i--) {
       if (t[i].down) from = i; else if (from >= 0) break;      /* the touch before, of the same number */
