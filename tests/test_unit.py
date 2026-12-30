@@ -21,7 +21,7 @@ STORIES = ["show", "small", "menu", "jam", "silent", "nothing", "gone", "stale",
            "map", "mapchip", "mapkeys", "mapslow", "mapother", "map_new", "nextphone_new", "mapdown", "maptries", "mapback", "mapwrong", "mapdeaf", "maptaken", "share", "shareknown", "shareother", "sharedown", "sharetwice", "early4", "direct", "directother", "directfew", "directstart", "sorting", "reverse", "reverse_call", "reverse_dark", "reverse_short", "reverse_end", "reverse_new", "lateword", "replug", "nextphone", "sametime", "lateend", "lastcall", "swapped", "secondchance", "fullline", "oldtouches", "camerareplug", "camerareplugsoon", "camerareplugafter", "camerareplugmoment", "stopcopy", "mapthreads", "twice", "twice_word", "queuelock"]
 STORIES += [s + unit for s in ("freedgone", "pinch", "pinchpulled", "pinchuntied", "pinchlate", "pinchother", "together", "otherleft") for unit in ("", "_new", "_30")]
 STORIES += ["freed", "freed_30", "fewslots"]
-STORIES += [s + "_30" for s in ("older", "map", "mapthreads", "mapother", "mapdown", "maptries", "mapback", "mapwrong", "mapdeaf", "mapslow", "maptaken", "mapover", "mapforced", "mapnospare", "mapneeds", "mapdriver", "plane", "small", "menu", "jam", "playerless", "lateend", "silent", "nothing", "gone", "stale", "other", "wrongplaces", "closed", "refused", "back", "busy", "leave", "own", "faster", "clock", "swipes", "broken", "early", "again",
+STORIES += [s + "_30" for s in ("older", "map", "mapthreads", "mapother", "mapdown", "maptries", "mapback", "mapwrong", "mapdeaf", "mapslow", "maptaken", "mapover", "mapforced", "mapnospare", "mapneeds", "mapneedsdrawn", "mapdriver", "plane", "small", "menu", "jam", "playerless", "lateend", "silent", "nothing", "gone", "stale", "other", "wrongplaces", "closed", "refused", "back", "busy", "leave", "own", "faster", "clock", "swipes", "broken", "early", "again",
                                 "rival", "connecting", "swapped", "secondchance", "nextphone", "away", "strange", "handed", "nolist", "toolate", "slow", "race", "race2", "covered", "coveredlong", "camerareplug", "camerareplugsoon", "camerareplugafter", "camerareplughome", "camerareplugend", "camerareplugcall", "camerareplugmoment", "camerastream", "camerarace", "cameratwice", "camerafirst", "reverse", "reverse_call", "reverse_short", "reverse_end", "reverse_late", "reverse_twice", "reverse_left", "reverse_cross", "reverse_pending", "owner2", "reverse_gap", "reverse_jam", "reverse_popup", "camerahomesees", "camerahome", "camerahomeback", "camerahomecall", "camerahomeend", "camerahomeother", "camerahomeunplug", "saysno", "notjoined", "nokey", "opening", "twice", "notmade", "queuelock",
                                 "rejoin", "rejoinpause", "rejoinsilent", "rejoinmutekept", "rejoinagain", "rejoinagain2", "rejoinagain3", "rejoinagain4", "rejoinagain5", "rejoinagain6", "rejoinagain7", "rejoincall", "rejoinlost", "rejoinself", "rejoinpulled", "rejoinend", "rejoinyank", "rejoinlate", "rejoinjam", "rejointired", "rejoinmark", "rejoinmend", "rejoinmend2", "stillfull", "notfull", "beginjam", "beginlost", "crossed", "rejoincamera", "rejoinpending", "rejoincovered", "rejoinring", "rejoinonce", "rejoinoff", "rejoinother", "otherphone", "rejoinendjam",
                                 "drawnwell", "drawncut", "drawnturn", "drawnpile", "drawnfails", "drawnslower",
@@ -2449,6 +2449,17 @@ def fewslots():
     """the pictures that wait for the decoder: it keeps up, so a few places are enough, and not each of the 24 keeps memory for the largest picture"""
     connected(); live(); advance(6000); given = {a for a, n in sizes.items() if n == 65536} - set(spare.get(65536, []))
     check("after hundreds of pictures only a few places have memory", len(Decoder.given) > 200 and len(given) <= 6, (len(Decoder.given), len(given)))
+
+
+def mapneedsdrawn():
+    """the same, and the car has drawn into that layer before we see it: what it drew stays"""
+    map_on(60); advance(1200); check("the map is there", until(lambda: props["dim"] == 5 and Dim.on_ours(), 3000)); theirs = b"\x55" * (640 * 30 * 4)      # above the map, where nothing of ours is drawn again
+    Dim.reg[0x273] = 0x71; Dim.before[0x273] = 0x71
+    for a in Dim.SPARE: uc.mem_write(a + 640 * 5 * 4, theirs)
+    advance(400); check("the car has its own layer back", Dim.reg == Dim.before, hex(Dim.shown()))
+    check("what the car has drawn there meanwhile stays", all(bytes(uc.mem_read(a + 640 * 5 * 4, len(theirs))) == theirs for a in Dim.SPARE))
+
+
 def mapdriver():
     """a 3.0 with another display driver, or whose car shows no map"""
     Dim.version = False; map_on(60); advance(5000); live(); check("another display driver: it is asked for nothing, and CarPlay goes on", not Dim.led and Dim.untouched() and props["live"] == 2, props)

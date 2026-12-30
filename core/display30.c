@@ -93,10 +93,32 @@ static int find_map(const setup *s)                    /* the output without the
 
 /* ---- memory for our two pictures ---- */
 static void note(void) { for (int i = 0; i < 2; i++) { u32 *n = (u32 *)(void *)(o.va[i] + BYTES); n[1] = o.was[0]; n[2] = o.was[1]; n[3] = o.was[0] ^ o.was[1]; n[0] = NOTE; } }
+/* That memory is another layer's of the car's, which may have drawn there again by now. What is there is compared with what we have drawn: only that is taken away, and what the car has drawn stays.
+ * A row that is due holds an older picture of the map, which nobody has any more: it goes the way of the others. By mazzarin's Stormbreaker 0.2.0, which keeps a copy of each picture for that */
+static void put_back(int n)
+{
+  static u32 mine[W] __attribute__((aligned(64))), there[W] __attribute__((aligned(64)));
+  u8 *va = o.va[n], *was = o.kept[n];
+  int theirs = 0;
+  for (int unknown = 0; unknown < 2; unknown++) {
+    for (int k = 0; k < H && !(unknown && theirs); k++) {
+      int m = k - TOP, r = m / 2;
+      if ((m >= 0 && o.due[n][r]) != unknown) continue;
+      if (!unknown) {
+        if (m >= 0) row_colours(mine, last + m * W, last + W * MOST_ROWS + r * W, W); else for (int x = 0; x < W; x++) mine[x] = 0xFF000000u;
+        copy_large((u8 *)there, va + k * W * 4, W * 4);
+        if (memcmp(there, mine, W * 4)) { theirs = 1; continue; }
+      }
+      copy_large(va + k * W * 4, was + k * W * 4, W * 4);
+    }
+  }
+  if (*(volatile u32 *)(void *)(va + BYTES) == NOTE) memcpy(va + BYTES, was + BYTES, 4 * sizeof(u32));
+  if (theirs) LOG("[screen] the car has drawn in the memory of layer %d again: that stays", o.spare + 1);
+}
 static void memory_back(void)
 {
   for (int i = 0; i < 2; i++) {
-    if (o.kept[i]) { if (o.va[i]) copy_large(o.va[i], o.kept[i], ROOM); ihu_free(o.kept[i]); }
+    if (o.kept[i]) { if (o.va[i]) put_back(i); ihu_free(o.kept[i]); }
     if (o.va[i] && o.spare >= 0) memory_unmap(o.va[i]);
     o.kept[i] = o.va[i] = 0;
   }
