@@ -32,7 +32,8 @@ static const places BUILDS[] = {
 const places *build = BUILDS;                          /* the right one from known() on */
 static unsigned drawn(void) { return screen_drawn; }
 /* video.c and screen.c: an IHU 3.2. It stands here for the compiler to see what is in it, see run() */
-static const picture_way video_way = { 0, 15, 3000, 0, 100, video_start, video_push, video_room, video_stop, video_closed, drawn, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+enum { END_ROUNDS = 250 };                             /* 5 s. More than call() needs to take a call back: if the app is gone before, DiPO.exe waits for its second signal for ever */
+static const picture_way video_way = { 0, 15, 3000, 0, END_ROUNDS, video_start, video_push, video_room, video_stop, video_closed, drawn, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
 static const picture_way *its_way = &video_way;        /* the one of the unit that runs */
 static const u32 unit_size[6] = { 748, 480, 134, 86, 8, 60 };
 static u32 our_size[6] = { FULL_W, FULL_H, 134, 153, 8, 60 };      /* 748 pixels are 134 mm. The last one becomes places.fps */
@@ -368,9 +369,10 @@ static void who_has(void)                              /* what the menu said las
 int look(void)                                         /* 0: DiPO.exe is not there any more */
 {
   static u32 told[4] = { 99, 99, 99, 99 };
+  static int refused;                                  /* this DiPO.exe cannot be written: the page says that it is out of reach */
   u32 client;
   u8 stream = 0;
-  if (!peek(build->client, &client, 4)) return 0;
+  if (!peek(build->client, &client, 4)) { refused = 0; return 0; }      /* the next one may be written */
   is.client = client; is.settings = client ? word(client + build->settings) : 0; is.told = build->kind->told(client);
   if (is.settings) is.settings += 0x60;
   is.screen = word(build->screen); is.input = word(build->input);
@@ -384,7 +386,6 @@ int look(void)                                         /* 0: DiPO.exe is not the
     LOG("[car] iPhone %u, on the screen %u, owner %u, stream %u", told[0] = is.session, told[1] = is.status, told[2] = is.owner, told[3] = is.stream);
   await_word();
   int phone = is.session == 3 || is.session == 4;
-  static int refused;                                  /* then the page says that it is out of reach */
   int size = refused ? 0 : sizes();
   if (size < 0) refused = 1;
   if (refused) size = new_size = 0;
@@ -860,6 +861,7 @@ static void settle(u32 now) { if (ending || (int)(now - trying) > SETTLE_MS) { t
 IN_RUN int run(const picture_way *way, u32 looked)
 {
   u32 no_after = 0, listed = 0, changed = 0, since = 0, tries = 0, decoded = 0, decoded_at = 0, given = 0, reported = 0;
+  static u32 connecting;                               /* since when the iPhone that is still connecting is waited for; 0: none is */
   static u32 asked_at;                                 /* static: rarely needed, and the loop is short of registers */
   const rejoin_way *again = way->under ? build->kind->again : 0;
   for (;; Sleep(4)) {
@@ -888,12 +890,11 @@ IN_RUN int run(const picture_way *way, u32 looked)
     static int opened;
     if (!opened && carplay_link == LINK_PHONE) { opened = 1; open_ring(); }
     if (phase < WAITING) {
-      if (!go) { if (phase) turn_to(IDLE); if (carplay_live > 0) carplay_live = LIVE_NO; continue; }
+      if (!go) { connecting = 0; if (phase) turn_to(IDLE); if (carplay_live > 0) carplay_live = LIVE_NO; continue; }
       /* An iPhone that is still connecting (3) is not asked yet: its connection then takes the screen anew, and DiPO.exe has the menu switch to its
        * own CarPlay page, which ends this app (seen once in a car). The same after it has connected (4), three of eight times in cars, until its first
        * word has come: see await_word. That it was asked a second after connecting has always been well in cars, so it is not asked before that either.
        * After 5 seconds it is asked all the same. */
-      static u32 connecting;
       if (carplay_link != LINK_PHONE) { if (phase) turn_to(IDLE); connecting = 0; if (carplay_live > 0) carplay_live = LIVE_NO; continue; }
       if (is.session != 4) {
         if (!connecting) { connecting = now | 1; LOG("[car] the iPhone is still connecting: it is asked after that"); }
