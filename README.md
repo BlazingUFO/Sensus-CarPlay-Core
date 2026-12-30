@@ -106,6 +106,8 @@ has the other tests, and how to run them on your own app.
 
 ## Help wanted
 
+**Performance and correctness cannot be compromised**: [AGENTS.md](AGENTS.md) says what that means for a change, whether a person or a coding agent makes it.
+
 * **Logs from an IHU 3.0**, above all with the reversing camera. Try that while parked.
 * **Other head units**, an IHU 3.1 for one. Send the checksum of your `DiPO.exe`, which the example shows on its page and writes in the log, and your IHU version. Please do not upload the car's files.
   [What has to be found](docs/how-it-works.md#another-dipoexe).
