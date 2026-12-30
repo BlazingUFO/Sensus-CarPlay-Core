@@ -267,23 +267,21 @@ private:
     if (pinch != pinch_state) { pinch = pinch_state; set("pinch", pinch); }
   }
 
-  /* two fingers slid to the side: back to the home screen. IVIExtension.dll has no request for that, and requestPageGroupView(true) did nothing in a car. Two ways are left: what the
-   * car's icon in CarPlay does, which inside.c has done by now, and requestPageGroupView(false). The one that leads out is kept; one that has not after 2.5 seconds gives way to the other */
+  /* two fingers slid to the side: back to the home screen. In a car with an IHU 3.2 requestPageGroupView(false) led there within 0.4 seconds; true opens the view with four tiles, and
+   * what the car's icon in CarPlay does led nowhere. That is only for a unit without this request: inside.c has done it by now */
   enum { SLID_FOR = 2500 };
   void onSlide()
   {
-    LOG("[view] a slide with two fingers, state %u: %s", last.layoutState, by_icon ? "as the car's icon in CarPlay" : "requestPageGroupView(false)");
+    LOG("[view] a slide with two fingers, state %u: %s", last.layoutState, home_view ? "the home screen is asked for" : "as the car's icon in CarPlay");
     if (last.layoutState != 4) return;
     if (!slid) slid = GetTickCount() | 1;
-    if (!by_icon) home_view(sysui, false);
+    if (home_view && sysui) home_view(sysui, false);
   }
-  void afterSlide()
+  void afterSlide()                                    /* only for the log */
   {
     u32 ms = GetTickCount() - slid;
-    if (last.layoutState != 4) { LOG("[view] the slide led to state %u after %u ms", last.layoutState, ms); slid = 0; leads = true; return; }
-    if (ms < SLID_FOR) return;
-    LOG("[view] the slide led nowhere"); slid = 0;
-    if (!leads && home_view && sysui) { by_icon = !by_icon; carplay_slide_by_car(by_icon); }
+    if (last.layoutState != 4) { LOG("[view] the slide led to state %u after %u ms", last.layoutState, ms); slid = 0; }
+    else if (ms >= SLID_FOR) { LOG("[view] the slide led nowhere"); slid = 0; }
   }
 
   void watch()
@@ -318,7 +316,6 @@ private:
   int under = 0;                                       /* carplay_plane, as the page has it */
   int pinch = 99;                                      /* pinch_state, as the page has it. 99: it has not been told yet */
   u32 slid = 0;                                        /* when two fingers slid to the side, until it is known whether that led out */
-  bool by_icon = true, leads = false;                  /* the way out that is tried; it has led out */
   int slides = 0;                                      /* carplay_slides, as far as they have been answered */
   SystemUI_LayoutInfo last;
 };
@@ -382,7 +379,7 @@ ViewShell *shell_start(QQuickView *view)
   shell_meta.d.superdata = qobject_meta_import;
   ViewShell *shell = new (ihu_alloc(sizeof(ViewShell) + 64)) ViewShell(view, sysui);
   the_shell = shell;
-  carplay_slide_by_car(1);
+  carplay_slide_by_car(!home_view);
   if (link_signal(shell, "2came()", shell, "1onPicture()", "a new picture", Qt::QueuedConnection)) video_came = picture_came;      /* queued: from the decoder's thread to the window's */
   link_signal(view->object(), "2frameSwapped()", shell, "1onFrame()", "frameSwapped");
   if (screen_start()) link_signal(view->object(), "2afterRendering()", shell, "1onDraw()", "afterRendering", Qt::DirectConnection);

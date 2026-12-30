@@ -2020,18 +2020,19 @@ def slide_now(way, up=0): return two([(400 + way * 8 * i, 500 + up * i) for i in
 
 def slide():
     pinch_on(); pinch_phone(); got = slide_now(1); down = [bool(g[0][0] or g[1][0]) for g in got]
-    check("two fingers that slide to the side together do what the car's icon in CarPlay does, once", (Dim.to_car, Car.left) == (1, 0), (Dim.to_car, Car.left))
+    check("two fingers that slide to the side together ask the unit for its home screen, once", (Dim.to_car, Car.left) == (0, 1), (Dim.to_car, Car.left))
     check("the iPhone has both let go at that moment, and hears no more of it", True in down and False in down and not any(down[down.index(False):]) and down.index(False) < 25, down)
-    place(3); advance(300); place(4); advance(2700); check("that led out, so it stays; and to the other side too", slide_now(-1) and (Dim.to_car, Car.left) == (2, 0), (Dim.to_car, Car.left)); place(3); advance(300); place(4); advance(300); slide_now(1, up=8); check("not when they go down as much", Dim.to_car == 2, Dim.to_car)
-    two([(300 - 5 * i, 500) for i in range(40)], [(400 + 5 * i, 500) for i in range(40)]); check("nor when they go apart", Dim.to_car == 2, Dim.to_car)
-    two([(100 + 10 * i, 500) for i in range(40)], [(400, 700)] * 40); check("nor when only one moves", Dim.to_car == 2, Dim.to_car)
-    two([(100 + 10 * i, 500) for i in range(40)], [(2, 2)] * 40); check("nor with one finger", Dim.to_car == 2 and tap(), Dim.to_car)
+    place(3); advance(1000); check("the log says how that went", "the slide led to state 3" in the_log(), the_log()[-300:]); place(4); advance(2700)
+    check("and to the other side too", slide_now(-1) and (Dim.to_car, Car.left) == (0, 2), (Dim.to_car, Car.left)); place(3); advance(300); place(4); advance(300); slide_now(1, up=8); check("not when they go down as much", Car.left == 2, Car.left)
+    two([(300 - 5 * i, 500) for i in range(40)], [(400 + 5 * i, 500) for i in range(40)]); check("nor when they go apart", Car.left == 2, Car.left)
+    two([(100 + 10 * i, 500) for i in range(40)], [(400, 700)] * 40); check("nor when only one moves", Car.left == 2, Car.left)
+    two([(100 + 10 * i, 500) for i in range(40)], [(2, 2)] * 40); check("nor with one finger", Car.left == 2 and tap(), Car.left)
 
 
 def slideother():
-    pinch_on(); pinch_phone(); slide_now(1); check("first as the car's icon", (Dim.to_car, Car.left) == (1, 0), (Dim.to_car, Car.left)); advance(2700)
-    slide_now(1); check("that led nowhere: the next one asks the unit", (Dim.to_car, Car.left) == (1, 1), (Dim.to_car, Car.left)); place(3); advance(300); place(4); advance(2700)
-    slide_now(-1); check("that led out: it stays with it", (Dim.to_car, Car.left) == (1, 2), (Dim.to_car, Car.left)); check("then a tap", tap())
+    """a unit that stays where it is"""
+    pinch_on(); pinch_phone(); slide_now(1); advance(2700); check("the log says that it led nowhere", "the slide led nowhere" in the_log(), the_log()[-300:])
+    slide_now(1); check("the next one asks again, in the same way", (Dim.to_car, Car.left) == (0, 2), (Dim.to_car, Car.left)); check("then a tap", tap())
 
 
 def slidecar():
