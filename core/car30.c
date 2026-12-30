@@ -48,15 +48,21 @@ enum { LET_NOT, LET_ASK, LET_TAKEN };                  /* it failed, and the pho
  * own CarPlay page, and that ends this app. It is the same after the phone has said no: that makes the car the owner, and a yes can be right behind it. Both were seen in a car by mazzarin (Mjolnir 0.1.26,
  * https://github.com/mazzarin/sensus-apps): 0.3 s after the permission, and 40 ms after the no. But DiPO.exe passes over all that the phone says of the screen while it is noted as lent to the car. So
  * that is noted until the phone has had its time. The camera or a call then finds it noted already, which is right for them; any other word of the menu's makes the car the owner, as ever.
+ *
+ * An iPhone on a wireless adapter first says yes and sends four whole pictures, which the decoder still holds. About a second later it gives the screen back, and 1.3 s after that it takes it by itself, for its
+ * real pictures. Also seen in a car by mazzarin (Mjolnir 0.1.33), at each of three openings, and each time the car's own page came. So that no (`back`) is waited for longer.
  * 1: the phone has taken it. After this the screen is noted as the phone's, unless the menu has said something. */
-static int phone_took_it(u32 no_after)                 /* its answer to the permission must not come after our question either; nothing is known that tells when all has come */
+static int phone_took_it(u32 no_after, int back)                 /* its answer to the permission must not come after our question either; nothing is known that tells when all has come */
 {
-  enum { ANSWER_MS = 500 };
+  enum { ANSWER_MS = 500, TAKES_AGAIN_MS = 3000 };
   u32 owner = is.screen + 0x1C, from = GetTickCount();
   int had = word(PHONE_SAYS) == IT_HAS, took = 0;
   int kept_off = word(owner) == OWNER_CAR && word(build->status) == said && poke_word(owner, OWNER_LENT);
-  if (no_after) LOG("[car] the iPhone says no, %u ms after it was asked: it is asked again", no_after);      /* only now, as each ms counts */
-  while (!took && !ending && word(build->status) == said && GetTickCount() - from < ANSWER_MS) {
+  u32 most = back && kept_off ? TAKES_AGAIN_MS : ANSWER_MS;
+  if (no_after) LOG(back ? "[car] the iPhone gives the screen back, %u ms after it was asked, before anything was seen: it may take it again by itself" : "[car] the iPhone says no, %u ms after it was asked: it is asked again", no_after);      /* only now, as each ms counts */
+  while (!took && !ending && word(build->status) == said && GetTickCount() - from < most) {
+    if (kept_off && word(owner) != OWNER_LENT) break;  /* the iPhone is gone */
+    if (back && (carplay_live == LIVE_ASKED || carplay_live == LIVE_NO)) carplay_live = wanted_full() ? LIVE_ASKED : LIVE_NO;      /* the page is told at once. It is waited for all the same, as the iPhone may still take the screen */
     Sleep(5);
     took = !had && word(PHONE_SAYS) == IT_HAS;
   }
@@ -65,12 +71,12 @@ static int phone_took_it(u32 no_after)                 /* its answer to the perm
   if (word(build->status) <= SAID_CALL) { poke_word(owner, OWNER_LENT); return 0; }      /* just then */
   return took;
 }
-static int let_go(u32 no_after)
+static int let_go(u32 no_after, int back)
 {
   enum { NEVER = 1000, TIMES = 6 };
   u32 t[5];                                            /* what the car did last, how urgent, and who may do when: take, borrow, end a loan */
   if (is.owner != OWNER_CAR) return LET_ASK;
-  int took = no_after ? phone_took_it(no_after) : 0;
+  int took = no_after ? phone_took_it(no_after, back) : 0;
   for (int n = 0;; n++) {
     if (ending || word(build->status) != said) return LET_ASK;      /* allow() looks at that */
     if (took) { LOG("[car] the iPhone has taken the screen by itself"); return LET_TAKEN; }
@@ -84,7 +90,7 @@ static int let_go(u32 no_after)
       if (word(build->status) == SAID_CARPLAY) poke_word(build->status, said);
       return LET_NOT;
     }
-    took = phone_took_it(0);
+    took = phone_took_it(0, 0);
   }
 }
 
@@ -95,10 +101,18 @@ static void left_over(void)
   if (is.owner == OWNER_LENT && is.status > SAID_CALL && is.status != SAID_CARPLAY) is.owner = OWNER_CAR;
 }
 
-static int allow(u32 no_after)
+static int allow(u32 no_after, int back)
 {
   if (word(build->status) != said) return TAKE_AGAIN;  /* what look() saw is older. let_go() writes there, and the camera's word must not be lost */
-  int may = let_go(no_after);
+  int may = let_go(no_after, back);
+  if (back && may != LET_TAKEN && !ending && word(build->status) == said && (!wanted_full() || word(build->session) < 3)) {
+    LOG("[car] not wanted any more, or gone: the iPhone is not asked");
+    if (word(is.screen + 0x1C) == OWNER_PHONE) {
+      poke_word(is.screen + 0x1C, OWNER_CAR);
+      if (word(build->status) <= SAID_CALL) poke_word(is.screen + 0x1C, OWNER_LENT);      /* the camera, just then */
+    }
+    return TAKE_AGAIN;
+  }
   if (ending || word(build->status) != said) {
     if (may != LET_TAKEN && is.owner == OWNER_CAR && word(is.screen + 0x1C) == OWNER_PHONE) poke_word(is.screen + 0x1C, OWNER_CAR);      /* the menu's word is still to come, and is to find it as it was */
     return TAKE_AGAIN;

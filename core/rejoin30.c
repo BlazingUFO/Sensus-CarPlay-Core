@@ -207,6 +207,7 @@ static int answer(u32 waited, int comes)
     refusals++;
     return ANSWER_NO;
   }
+  if (is.owner == OWNER_CAR && comes) return ANSWER_BACK;
   if (!unproven || waited <= QUIET_MS) return ANSWER_NONE;
   LOGE("[car] the iPhone is back, but does not answer");
   return ANSWER_NEVER;

@@ -25,12 +25,12 @@ typedef struct {
 
 /* having a connected iPhone connect once more, without the cable. Asked for only where way->under, so that a round costs nothing elsewhere */
 enum { DUE_NOT, DUE_NOW, DUE_LOST };
-enum { ANSWER_NONE, ANSWER_NO, ANSWER_NEVER };
+enum { ANSWER_NONE, ANSWER_NO, ANSWER_BACK, ANSWER_NEVER };
 typedef struct {
   void (*found)(void);                                 /* DiPO.exe is there, and known */
   int (*due)(void);                                    /* after each look(), and right before the phone is asked: DUE_... LOST: the iPhone has no session any more, and has to be unplugged */
   int (*go)(void);                                     /* does it, which takes about ten seconds. Gives carplay_live after it */
-  int (*answer)(u32 waited, int comes);                /* OURS and no picture yet: ANSWER_NO: the iPhone has refused, NEVER: it has to be unplugged. comes: a stream has begun */
+  int (*answer)(u32 waited, int comes);                /* OURS and no picture yet: ANSWER_NO: the iPhone has refused, BACK: it has given the screen back before anything was seen, NEVER: it has to be unplugged. comes: a stream has begun */
   void (*closing)(void);                               /* the app ends, before the sizes are put back */
 } rejoin_way;
 
@@ -42,7 +42,7 @@ struct car {
   int guides;                                          /* 1: where it keeps who guides is known, see look() */
   int told_late;                                       /* 1: what iPhones are told may be anything until the first one has connected */
   u32 (*told)(u32 client);                             /* where it has what the next iPhone is told; 0: nowhere yet */
-  int (*allow)(u32 no_after);                          /* before the phone is asked: TAKE_... no_after: it has just said no, so many ms after it was asked; 0: it has not. 0: nothing has to be done */
+  int (*allow)(u32 no_after, int back);                          /* before the phone is asked: TAKE_... no_after: it has just said no, so many ms after it was asked; 0: it has not. back: that was ANSWER_BACK. 0: nothing has to be done */
   int (*taken)(u32 in);                                /* after that: TAKE_... in: what wait_status() gave */
   void (*left_over)(void);                             /* at each look: the screen may still be noted as lent when the loan is over. 0: that does not happen */
   void (*wiped)(u32 ours, u32 menu);                   /* our word has come right after the menu's, and will wipe that out. 0: who has the screen tells it all the same */

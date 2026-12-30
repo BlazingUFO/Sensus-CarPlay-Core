@@ -486,12 +486,12 @@ static int take_notes(void)                            /* see say(): all that Di
   if (word(build->status) != said || word(is.screen + 0x1C) != is.owner || unheard(said)) return SAY_NOT;      /* what look() saw may be 40 ms old, and the camera's word would be lost */
   return poke_word(is.screen + 0x1C, OWNER_PHONE) && poke_word(build->ask_kind, 0) && poke(build->ask_not, &no, 1) && poke(build->ask, &it_asks, 1) ? SAY_DONE : SAY_FAILED;
 }
-static int take(u32 no_after)                          /* TAKE_... no_after: see allow() */
+static int take(u32 no_after, int back)                /* TAKE_... see car.allow */
 {
   said = is.status;
   if (!is.screen) return TAKE_FAILED;
   u32 had = is.owner;
-  int may = build->kind->allow ? build->kind->allow(no_after) : TAKE_DONE;
+  int may = build->kind->allow ? build->kind->allow(no_after, back) : TAKE_DONE;
   if (may != TAKE_DONE && may != TAKE_HAS) return may;
   it_asks = may != TAKE_HAS;
   if (!it_asks) had = OWNER_PHONE;
@@ -687,7 +687,7 @@ IN_RUN void show_picture(const picture_way *way, u32 n, u32 now)
   count.pictures++; count.bytes += n; came = now;
   if (way->under) { trace_size(n); trace(PATH_CAME); }
   if (n > count.most) count.most = n;
-  if (way->under && is.status == SAID_CAMERA) return;      /* nothing is opened beside the camera there: it has the same video surface */
+  if (way->under && is.status <= SAID_CALL) return;    /* nothing is opened beside the camera there: it has the same video surface. Nor shown during a call, when an iPhone can take the screen by itself */
   if (i.sps) {
     h264_sps s;
     char h[200];
@@ -854,6 +854,7 @@ static int menu_news(u32 now)
   return word(build->status) != (phase == OURS ? said : SAID_CARPLAY);
 }
 
+enum { RETURNS = 2 };                                  /* so often in a row ANSWER_BACK is waited for */
 enum { SILENT_MS = 3000, OPENING_MOST_MS = 30000 };    /* pictures come and none is decoded (the first one: way->first_ms); one that is opening is waited for */
 static __attribute__((noinline)) void put_back(void)   /* the app ends: the unit gets its own size. noinline: it is rare */
 {
@@ -893,6 +894,7 @@ IN_RUN int run(const picture_way *way, u32 looked)
 {
   u32 no_after = 0, listed = 0, changed = 0, since = 0, tries = 0, decoded = 0, decoded_at = 0, given = 0, reported = 0;
   static u32 connecting;                               /* since when the iPhone that is still connecting is waited for; 0: none is */
+  static int back, returned;                           /* the last answer was ANSWER_BACK; so often in a row */
   static u32 asked_at;                                 /* static: rarely needed, and the loop is short of registers */
   const rejoin_way *again = way->under ? build->kind->again : 0;
   for (;; Sleep(4)) {
@@ -944,7 +946,7 @@ IN_RUN int run(const picture_way *way, u32 looked)
       if (due == DUE_NOW) { carplay_live = again->go(); looked = 0; continue; }
       if (due) { carplay_live = LIVE_NOT_BACK; continue; }      /* until it is unplugged: the next look is in time for that */
       LOG("[car] CarPlay is to be shown; size %d", carplay_size);
-      tries = 0; changed = now - 1000;
+      tries = 0; changed = now - 1000; returned = 0;
       video_failed = 0;                                /* a failure of the last try does not end this one */
       if (way->anew) way->anew();
       carplay_live = LIVE_ASKED;
@@ -980,8 +982,8 @@ IN_RUN int run(const picture_way *way, u32 looked)
     /* if the menu said "CarPlay" last and this page is there all the same for three seconds, that is out of date */
     int at_once = no_after && phase == WAITING && !covered;      /* the iPhone has said no, and a yes may be right behind it: see phone_took_it() in car30.c */
     if (phase == WAITING && (at_once ? 1 : is.status == SAID_MEDIA || is.status == SAID_OTHER ? now - changed > 500 : is.status == SAID_CARPLAY && full == PLACE_FULL && now - changed > 3000)) {
-      int took = tries++ < 3 ? take(at_once ? no_after : 0) : TAKE_FAILED;
-      no_after = 0;
+      int took = tries++ < 3 ? take(at_once ? no_after : 0, back) : TAKE_FAILED;
+      no_after = 0; back = 0;
       if (took == TAKE_AGAIN) { tries--; changed = GetTickCount(); looked = changed - 1000; continue; }      /* that was no try: the menu's new word is looked at first */
       if (!took) { LOGE("[car] given up after %u tries", tries); int how = tries > 3 ? LIVE_NO_PICTURE : LIVE_NO_ANSWER; wanted = 0; end_live(how); continue; }
       since = decoded_at = asked_at = GetTickCount(); decoded = video_pictures; need_key = 1; lost = 0; given = count.pictures;
@@ -994,6 +996,7 @@ IN_RUN int run(const picture_way *way, u32 looked)
     if (way->under && way->opening() && now - asked_at < OPENING_MOST_MS) { since = decoded_at = now; given = count.pictures; }
     speed(way, now);
 
+    if (way->under && video_pictures != decoded) returned = 0;
     if (video_pictures != decoded) { decoded = video_pictures; decoded_at = now; given = count.pictures; carplay_live = LIVE_YES; if (now - since > 20000) tries = 0; }
     if (carplay_w) {
       const u32 a[4] = { (u32)carplay_x, (u32)carplay_y, (u32)carplay_w, (u32)carplay_h };
@@ -1007,6 +1010,12 @@ IN_RUN int run(const picture_way *way, u32 looked)
     if (again && looked == now && decoded_at == since) {
       int said_no = again->answer(now - since, carplay_w || way->opening());
       if (said_no == ANSWER_NO) { turn_to(WAITING); tries = 0; changed = now; no_after = (now - since) | 1; continue; }
+      /* a few times only: an iPhone that never sends more is given up by the tries below */
+      if (said_no == ANSWER_BACK && returned < RETURNS) {
+        returned++; back = 1; no_after = (now - asked_at) | 1;
+        way->stop(); carplay_w = 0; need_key = 1;      /* what the decoder holds is of the old stream */
+        turn_to(WAITING); changed = now; continue;
+      }
       if (said_no == ANSWER_NEVER) { wanted = 0; end_live(LIVE_NOT_BACK); continue; }
     }
     if (is.owner == OWNER_CAR && decoded_at != since && now - since > 1500) { LOG("[car] the phone has given the screen back"); wanted = 0; end_live(LIVE_NO); continue; }

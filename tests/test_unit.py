@@ -24,7 +24,8 @@ STORIES += [s + "_30" for s in ("older", "map", "mapthreads", "mapother", "mapdo
                                 "rival", "connecting", "swapped", "secondchance", "nextphone", "away", "strange", "handed", "nolist", "toolate", "slow", "race", "race2", "covered", "coveredlong", "camerareplug", "camerareplugsoon", "camerareplugafter", "camerareplughome", "camerareplugend", "camerareplugcall", "camerareplugmoment", "camerastream", "camerarace", "cameratwice", "camerafirst", "reverse", "reverse_call", "reverse_short", "reverse_end", "reverse_late", "reverse_twice", "reverse_left", "reverse_cross", "reverse_pending", "owner2", "reverse_gap", "reverse_jam", "reverse_popup", "camerahomesees", "camerahome", "camerahomeback", "camerahomecall", "camerahomeend", "camerahomeother", "camerahomeunplug", "saysno", "notjoined", "nokey", "opening", "twice", "notmade", "queuelock",
                                 "rejoin", "rejoinpause", "rejoinsilent", "rejoinmutekept", "rejoinagain", "rejoinagain2", "rejoinagain3", "rejoinagain4", "rejoinagain5", "rejoinagain6", "rejoinagain7", "rejoincall", "rejoinlost", "rejoinself", "rejoinpulled", "rejoinend", "rejoinyank", "rejoinlate", "rejoinjam", "rejointired", "rejoinmark", "rejoinmend", "rejoinmend2", "stillfull", "notfull", "beginjam", "beginlost", "crossed", "rejoincamera", "rejoinpending", "rejoincovered", "rejoinring", "rejoinonce", "rejoinoff", "rejoinother", "otherphone", "rejoinendjam",
                                 "drawnwell", "drawncut", "drawnturn", "drawnpile", "drawnfails", "drawnslower",
-                                "takes", "takescamera", "takescall", "takesmenu", "takesend", "takesnew", "takeslate", "noyes", "noyessoon", "noyeslate", "noyesnever", "noyesafter", "noyescamera", "noyescall", "noyesmenu", "noyesend", "noyescovered", "noyesnew")] + ["race", "race2"]
+                                "takes", "takescamera", "takescall", "takesmenu", "takesend", "takesnew", "takeslate", "noyes", "noyessoon", "noyeslate", "noyesnever", "noyesafter", "noyescamera", "noyescall", "noyesmenu", "noyesend", "noyescovered", "noyesnew",
+                                "adapter", "adaptersoon", "adapterlate", "adapterterms", "adaptertwice", "adapternever", "adapteralways", "adaptercamera", "adaptercall", "adaptercovered", "adaptermenu", "adapterend", "adapterpulled", "adapterhome", "adapterleft", "adapterstop", "adapterstopgo", "adapterslow", "adapternew", "adapterseen")] + ["race", "race2"]
 if "--shard" in sys.argv:                                                     # 2/6: only the second sixth of them, for several PCs at once
     i = sys.argv.index("--shard"); at, of = map(int, sys.argv[i + 1].split("/")); del sys.argv[i:i + 2]
     if not 1 <= at <= of: sys.exit("--shard is like 2/6")
@@ -736,6 +737,7 @@ class Car:
             if not c.mem[Car.ASK_NOT] and c.get(Car.ASK_KIND) == 0: c.asked_phone.append(now); taken = c.taken; soon_done.append((now + 300, lambda: taken == c.taken and c.event(c.phone_takes)))      # unless the car has taken the screen since
         if v != 3 or not c.mem[Car.STREAM]: c.mem[Car.ASK_NOT] = 0
 
+    burst = 0                                                                 # so many pictures come, all of them whole, and then nothing more: see by_adapter()
     taken, between = 0, []                                                    # between: what the car does just before the app writes its word back
     def car_takes(owner):
         if OLD and not owner and Car.get(Car.SCREEN + 0x1C) in (2, 3) and Car.eager: soon_done.append((now + Car.eager.pop(0), lambda: Car.event(Car.phone_took)))
@@ -766,11 +768,12 @@ class Car:
         def picture():
             if not c.stream: return
             n = sent[0]; sent[0] += 1
-            whole = not n or c.whole; c.whole = False
+            if c.burst and n >= c.burst: return
+            whole = not n or c.whole or c.burst; c.whole = False
             units = (settings(*c.size) if whole else []) + [(b"\x25" if whole else b"\x21") + bytes([1 + (len(c.sent) * 7 + i) % 255 for i in range(200)]) * (n % 7 * 9 + 1 if n else 150) + b"\7" * (n % 4)]
             wait = c.write(struct.pack("<Q", 0), b"".join(struct.pack(">I", len(u)) + u for u in units))      # each with its length in front
             if not wait: c.sent.append(b"".join(b"\0\0\0\1" + u for u in units))
-            soon_done.append((now + (wait or 1000 / (c.get(c.TOLD + 0x10) or 60)), picture))
+            soon_done.append((now + (wait or (2 if c.burst else 1000 / (c.get(c.TOLD + 0x10) or 60))), picture))
         soon_done.append((now + 200, picture))
 
     def stop():
@@ -1151,6 +1154,7 @@ class Plane:
         if p.state == p.NONE or p.old: p.early.append(b)
         else: p.take(b)
         return 0
+    holds = 0                                         # so many pictures stay in the decoder before the first one comes out of it
     old = False                                       # the filters that are there are those of the last stream
     def expect(w, h, *_): p = Plane; p.due, p.early, p.old = (w, h) if w else None, [], p.state != p.NONE; return 0
     def fresh(*_): Plane.anew += 1; return 0
@@ -1163,7 +1167,7 @@ class Plane:
     def show():                                                              # what came before there was a place for it is kept
         p = Plane
         if p.covered and p.state != p.NONE: p.gone = True                                            # it steps aside, and what is made anew begins with a whole picture
-        if p.waiting and p.place and not p.deaf and not p.gone: p.shown += p.waiting; p.waiting, p.state = 0, p.PICTURE; drawn["at"] = place_of(*p.place); drawn["n"] = p.shown
+        if p.waiting and p.place and not p.deaf and not p.gone and (p.shown or p.waiting > p.holds): p.shown += p.waiting; p.waiting, p.state = 0, p.PICTURE; drawn["at"] = place_of(*p.place); drawn["n"] = p.shown
     def close(*_):
         p = Plane
         if p.state != p.NONE: p.state, p.gone, p.old = p.NONE, False, False; Decoder.freed += 1; p.at_close = p.place
@@ -2755,6 +2759,134 @@ def noyesnew():
     said_no = says_no(); check("it waits", until(lambda: said_no and kept_off(), 9000)); advance(60); Car.tell(); check("the picture comes", back_now(), (props, Car.asked_menu)); advance(1000); ends_well()
 
 
+def by_adapter(gives=1100, takes=1290, times=1, then=lambda: None, ends=False):
+    """seen in a car by mazzarin (Mjolnir 0.1.33), each of three times when an iPhone had connected through a wireless adapter: when it is asked, four whole pictures come within 6 ms and nothing more; none is seen, as the
+    decoder still holds them. gives: so many ms after the first one it gives the screen back; takes: so many ms after that it takes it again by itself, None: it does not. Then its real pictures come.
+    ends: what it may do changes with it. Returns when it has given the screen back"""
+    gave, answers, Plane.holds = [], Car.phone_takes, 4
+
+    def lets_go():
+        if not Car.phone() or not Car.burst: return
+        gave.append(now); Car.burst = 0; Car.put(Car.PHONE_SAYS, 2)
+        if Car.get(Car.SCREEN + 0x1C) in (2, 3): Car.put(Car.SCREEN + 0x1C, 0); ends and Car.put(Car.SCREEN + 8, 3, 500, 0, 0, 500)
+        Car.stop()
+        if takes is not None: soon_done.append((now + takes, lambda: Car.event(Car.phone_took)))
+        then()
+
+    def answer(by_itself=False):
+        begins = not by_itself and not Car.stream and Car.phone() and not Car.never and len(gave) < times
+        if begins: Car.burst = 4
+        answers(by_itself)
+        if begins and Car.stream: soon_done.append((now + 200 + gives, lets_go))
+        elif begins: Car.burst = 0
+    connected(); Car.phone_takes = answer; press(2, 1)
+    return gave
+
+
+def adapted(**what):
+    gave = by_adapter(**what); check("it is asked, four pictures come, and none is seen", until(lambda: gave, 9000) and props["live"] == 1 and "at" not in drawn, (gave, props, drawn)); return gave
+
+
+def adapter_shown(ms=9000):
+    check("this app stays, and the picture comes", back_now(ms), (Car.asked_menu, Car.took_at, props))
+    check("the screen was noted as lent when it took it", Car.took_at and Car.took_at[-1][1] == 1 and "has taken the screen by itself" in the_log(), Car.took_at); all_noted()
+    n = len(Car.sent); advance(3000); check("and it goes on", len(Car.sent) > n + 60 and props["live"] == 2 and not Car.asked_menu, (len(Car.sent) - n, props))
+
+
+def adapter(**what):
+    gave = adapted(**what); check("the screen is noted as lent soon after", until(kept_off, 100), Car.get(Car.SCREEN + 0x1C)); adapter_shown(); check("asked once", len(Car.asked_phone) == 1, Car.asked_phone); ends_well()
+
+
+def adaptersoon(): adapter(takes=150)
+def adapterlate(): adapter(gives=2500, takes=2800)
+def adapterterms(): adapter(ends=True)
+
+
+def adaptertwice():
+    """it does the same once more when it is asked again: the first time it had not taken the screen in time"""
+    gave = adapted(takes=None, times=2); check("asked again, and the same once more", until(lambda: len(gave) == 2, 12000), (gave, Car.asked_phone)); soon_done.append((now + 1290, lambda: Car.event(Car.phone_took))); adapter_shown(); ends_well()
+
+
+def adapternever():
+    """it does not take the screen again: after three seconds it is asked again"""
+    gave = adapted(takes=None); check("the picture comes", back_now(12000) and len(Car.asked_phone) == 2, (Car.asked_menu, Car.asked_phone, props)); check("three seconds after it had given it back", 2900 <= Car.asked_phone[1] - gave[0] <= 3600, (Car.asked_phone, gave)); ends_well()
+
+
+def adapteralways():
+    """it never sends more than those four, however often it is asked"""
+    adapted(takes=None, times=99); check("in the end the page says that no picture comes", until(lambda: props["live"] < 0, 90000) and not Car.asked_menu, (props, Car.asked_phone))
+    check("it is waited for twice, then no more", the_log().count("gives the screen back, ") == 2 and len(Car.asked_phone) <= 6, (the_log().count("gives the screen back, "), Car.asked_phone)); check("not asked without a pause", all(b - a > 3000 for a, b in zip(Car.asked_phone, Car.asked_phone[1:])), Car.asked_phone); ends_well()
+
+
+def adaptercamera(word=0):
+    """the camera or a call comes while it is waited for, and the iPhone takes the screen meanwhile: it sends its picture, which nobody may see"""
+    theirs = lambda: Car.get(Car.SCREEN + 0x1C) == 1 and Car.get(Car.STATUS) in (word, 3) and Plane.place is None and Plane.state == Plane.NONE and len(Car.asked_phone) == 1
+    adapted(); check("the screen is noted as lent", until(kept_off, 100)); advance(300); Car.menu(word); advance(3000)
+    check("then it is the car's: nothing is asked or shown", theirs() and not Car.asked_menu, (Car.get(Car.SCREEN + 0x1C), Car.get(Car.STATUS), Car.asked_phone, Plane.place, Plane.state, Car.stream)); advance(5000); check("and it stays so", theirs(), (Car.asked_phone, Plane.place, Plane.state))
+    Car.menu(Car.OTHER); check("CarPlay comes afterwards", back_now(), (props, Car.asked_menu)); ends_well()
+
+
+def adaptercall(): adaptercamera(1)
+
+
+def adaptercovered():
+    """the display goes to something else then, and the menu says nothing of it"""
+    adapted(takes=None, then=lambda: setattr(Plane, "covered", True)); advance(6000); check("it is not asked meanwhile", len(Car.asked_phone) == 1, Car.asked_phone); Plane.covered = False; check("CarPlay comes when it is over", back_now(12000), (props, Car.asked_menu)); ends_well()
+
+
+def adaptermenu():
+    """the driver opens the car's own CarPlay page then"""
+    adapted(takes=None); check("it waits", until(kept_off, 100)); advance(300); Car.menu(3); advance(40)
+    check("that counts: the screen is not noted as lent any more", Car.get(Car.SCREEN + 0x1C) != 1 and Car.get(Car.STATUS) == 3, (Car.get(Car.SCREEN + 0x1C), Car.get(Car.STATUS))); advance(3500); check("nor later", Car.get(Car.SCREEN + 0x1C) != 1, Car.get(Car.SCREEN + 0x1C))
+
+
+def adapterend():
+    """the app is closed then"""
+    adapted(takes=None); check("it waits", until(kept_off, 100)); advance(300); ends_well()
+
+
+def adapterpulled():
+    """the adapter is pulled out then"""
+    adapted(takes=None); check("it waits", until(kept_off, 100)); advance(300); n = Car.says.count(3); Car.unplug(); advance(600); check("that is seen at once, and nobody is asked", props["car"] == 1 and Car.get(Car.SCREEN + 0x1C) == 0 and Car.says.count(3) == n, (props, Car.get(Car.SCREEN + 0x1C), Car.says))
+    Car.connect(); check("and CarPlay comes with the next connection", back_now(12000), (props, Car.asked_menu)); ends_well()
+
+
+def adapterhome():
+    """the driver leaves full view then"""
+    adapted(); check("it waits", until(kept_off, 100)); advance(300); place(3); advance(4000); check("this app stays, and the car's own page does not come", not Car.asked_menu and props["live"] == 0 and Car.get(Car.STATUS) == Car.OTHER, (Car.asked_menu, props, Car.took_at))
+    check("the screen is the car's again", Car.get(Car.SCREEN + 0x1C) == 0 and not Car.stream, Car.get(Car.SCREEN + 0x1C)); place(4); press(2, 1); check("back in full view it comes", back_now(12000), props); ends_well()
+
+
+def adapterleft(how=lambda: place(3)):
+    """he leaves full view, or stops it, and the iPhone does not take the screen again: it is not asked for a screen that nobody wants"""
+    adapted(takes=None); check("it waits", until(kept_off, 100)); advance(300); how(); check("the page says so at once", until(lambda: props["live"] == 0, 500), props); advance(7000)
+    check("it is not asked any more", len(Car.asked_phone) == 1 and not Car.asked_menu, (Car.asked_phone, Car.asked_menu)); check("the screen is the car's again", Car.get(Car.SCREEN + 0x1C) == 0 and Car.get(Car.STATUS) == Car.OTHER and not Car.stream, (Car.get(Car.SCREEN + 0x1C), Car.get(Car.STATUS)))
+    place(4); press(2, 1); check("afterwards it opens as ever", back_now(12000), (props, Car.asked_menu)); ends_well()
+
+
+def adapterstop(): adapterleft(lambda: press(2, 0))
+
+
+def adapterstopgo():
+    """he stops it and wants it again, both while it is waited for"""
+    adapted(); advance(200); press(2, 0); advance(200); check("stopped", props["live"] == 0, props); press(2, 1); check("wanted again: the page says so at once", until(lambda: props["live"] == 1, 500), props); adapter_shown(); ends_well()
+
+
+def adapterslow():
+    """the decoder is still being opened when it gives the screen back"""
+    gave = by_adapter(); Plane.busy_until = now + 2500; check("it gives the screen back", until(lambda: gave, 9000), (gave, props)); check("noted as lent soon after", until(kept_off, 200), Car.get(Car.SCREEN + 0x1C)); adapter_shown(12000); ends_well()
+
+
+def adapternew():
+    """a further session begins then, which may never take the screen: it is allowed once more"""
+    adapted(takes=None); check("it waits", until(kept_off, 100)); advance(300); Car.tell(); check("the picture comes", back_now(15000), (props, Car.asked_menu)); advance(1000); ends_well()
+
+
+def adapterseen():
+    """pictures of a usual iPhone have been seen when it gives the screen back: it is let go, as ever"""
+    connected(); live(); advance(2000); Car.put(Car.PHONE_SAYS, 2); Car.put(Car.SCREEN + 0x1C, 0); Car.stop(); advance(1500); check("the page is there again", props["live"] == 0 and Car.get(Car.SCREEN + 0x1C) == 0, props); advance(5000); check("and it is not asked again", props["live"] == 0 and len(Car.asked_phone) == 1, (props, Car.asked_phone))
+
+
 def reverse_left():
     """an app before this one broke off while the camera was on: "CarPlay" is still noted"""
     connected(); Car.menu(0); advance(300); Car.put(Car.STATUS, 3); Car.put(Car.INPUT + 0x38, 0); press(2, 1); advance(5000)
@@ -2880,5 +3012,5 @@ broken = [hex(a) for a, n in sizes.items() if bytes(uc.mem_read(a + n, 16)) != b
 check("no write behind a block of memory", not broken, broken)
 errors = [x for x in the_log().splitlines() if "ERROR" in x or " there is no " in x]
 if VERBOSE: print(the_log())
-check("no errors in the log but those expected", STORY in ("drawncut", "drawnturn", "drawnpile", "drawnfails", "mapslow", "mapwrong", "mapdeaf", "mapother", "mapdown", "maptries", "mapdriver", "sharedown", "sharetwice", "directstart", "broken", "silent", "busy", "lastcall", "secondchance", "nothing", "gone", "stale", "other", "wrongplaces", "pinchother", "closed", "refused", "race", "race2", "toolate", "slow", "strange", "nolist", "notjoined", "nokey", "camerafirst", "covered", "notmade", "reverse_late", "rejoinpending", "rejoinsilent", "rejoinmutekept", "rejoinendjam", "rejoinlost", "rejointired", "rejoinmend", "rejoinmend2", "reverse_jam", "rejoinjam", "beginjam", "beginlost", "crossed") or CASE == "map_new" or not errors, errors)
+check("no errors in the log but those expected", STORY in ("adapteralways", "drawncut", "drawnturn", "drawnpile", "drawnfails", "mapslow", "mapwrong", "mapdeaf", "mapother", "mapdown", "maptries", "mapdriver", "sharedown", "sharetwice", "directstart", "broken", "silent", "busy", "lastcall", "secondchance", "nothing", "gone", "stale", "other", "wrongplaces", "pinchother", "closed", "refused", "race", "race2", "toolate", "slow", "strange", "nolist", "notjoined", "nokey", "camerafirst", "covered", "notmade", "reverse_late", "rejoinpending", "rejoinsilent", "rejoinmutekept", "rejoinendjam", "rejoinlost", "rejointired", "rejoinmend", "rejoinmend2", "reverse_jam", "rejoinjam", "beginjam", "beginlost", "crossed") or CASE == "map_new" or not errors, errors)
 sys.exit(1 if fails else 0)
