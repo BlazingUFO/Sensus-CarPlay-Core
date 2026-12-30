@@ -36,7 +36,7 @@ touches, so they always have to fit the iPhone that is connected at the moment.
 
 There is a set of `+0x2C` for each connection, though, and the client has the newest. `DipoClient.dll` keeps them all in a list and tells every iPhone what is in
 the first. So that is the one to write to: `told_32()`. The list is where `DiPO.exe` has the address of `dipo_command_request_ui`, less `0x730E8`, plus `0xA24FC`;
-it begins with `0x156`, at `+0x1C` is how many, at `+0x20` where they are. This is from Zephyre195's Lysview 2.1.0 and has not been proven in a car yet. The log
+it begins with `0x156`, at `+0x1C` is how many, at `+0x20` where they are. This is from Zephyre195's Lysview 2.1.0. The code of the `DipoClient.dll` that belongs to `4971FD1F` was read too: `0x572B4` adds a screen to the list, and `0x576B4` gives the first one. The log
 says at each connection what both hold. In `0F5D5C05` the place is not known, so the newest is still written to there.
 
 How many pictures really come is up to the iPhone.
@@ -358,7 +358,7 @@ For another version, these have to be found again, and a row with its checksum a
 
 * **The size after an update.** When the app was updated in the running car, the iPhone stayed at 748 × 480, even after it was connected again
   and although 748 × 856 was in the memory. A restart of the head unit without the iPhone helps: open the app, then connect the iPhone.
-  This fits the list above: the app wrote to the newest entry, and the iPhone was told the first. `told_32()` writes to the first now. Not tried in a car yet.
+  This fits the list above: the app wrote to the newest entry, and the iPhone was told the first. `told_32()` writes to the first now. In a car with an IHU 3.2 the size has reached the iPhone at later connections too since then (alew3). After an update it was not tried again.
 * **Drawn pictures.** Why only about 30 a second were drawn, although more were decoded.
 * **Touches in the tile.** Passing them on works: the picture's place is then the tile's, moved up by the rows that are not shown. But the head
   unit gets the same swipes and turns the pages of its home screen with them, so both move (tried in a car). A way to keep the swipes from the

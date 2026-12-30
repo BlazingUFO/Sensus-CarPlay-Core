@@ -347,7 +347,7 @@ static int word_came(void) { return !is.input || word(is.input + 0x40) != NOT_YE
 
 /* As on a 3.0 (told_first() in car30.c), DipoClient.dll makes a screen for each connection and keeps them all, but tells every iPhone what is in the first.
  * The client has the newest. What is written there reaches no iPhone from the second connection on: the size stayed until the unit restarted. From
- * Zephyre195's Lysview 2.1.0, and not proven in a car yet. So the first one counts only if it holds a size that we know. */
+ * Zephyre195's Lysview 2.1.0, and the library's code does the same. The first one counts only if it holds a size that we know. */
 static u32 told_32(u32 client)
 {
   enum { UI_AT = 0x730E8, LIST_AT = 0xA24FC, KIND = 0x156, COUNT = 7, ITEMS = 8, WORDS };      /* the first two: places in the library, see map.c */
