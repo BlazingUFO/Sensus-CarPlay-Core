@@ -2,9 +2,10 @@
 #pragma once
 #include "util.h"
 
-enum { INSIDE_MAGIC = 0x50414D3A, INSIDE_ROOM = 512 << 10, INSIDE_RING = 1 << 20, INSIDE_SETTINGS = 512 };      /* the magic is raised with every change of this file or of inside.c */
+enum { INSIDE_MAGIC = 0x50414D3B, INSIDE_ROOM = 512 << 10, INSIDE_RING = 1 << 20, INSIDE_SETTINGS = 512 };      /* the magic is raised with every change of this file or of inside.c */
 enum { HOOK_INFO, HOOK_SESSION, HOOK_SETUP, HOOK_REPORT, HOOK_OVER, HOOK_TELL, HOOK_ANSWER, HOOK_READER, HOOKS };      /* the last one: where our thread begins. An IHU 3.0 starts a thread as ARM code, whatever the address says */
-enum { DO_THREAD, DO_WAIT, DO_CLOSE, DO_ACCEPT, DO_RECV, DO_CLOSESOCKET, DO_IOCTL, DO_SELECT, DO_TICKS, DO_SLEEP, DO_READ, DOES };
+enum { DO_THREAD, DO_WAIT, DO_CLOSE, DO_ACCEPT, DO_RECV, DO_CLOSESOCKET, DO_IOCTL, DO_SELECT, DO_TICKS, DO_SLEEP, DO_READ, DO_ERROR, DOES };
+enum { END_NONE, END_CLOSED, END_ERROR, END_OURS, END_PIECE, END_PICTURE };      /* how the map's connection ended: the iPhone closed it; the network's error; we did, as the next one was asked for, as a piece was not as it can be, or as a picture could not be opened */
 /* Two fingers. A report has for each its number, whether it is down, and x and y from 0 to 32767, the lower byte first. The unit's own has one finger, without a number */
 enum { ONE_BYTES = 5, FINGER_BYTES = 6, TWO_BYTES = 2 * FINGER_BYTES, SCREEN_BYTES = 119, OWN_MOST = 72 };
 enum { MISSED_NOTHING, MISSED_SESSION, MISSED_CALLER, MISSED_OTHER, MISSED_SCREEN, MISSED_TIE };      /* no session was seen; another caller; another session's; the library has no touch screen; that belongs to no or another session */
@@ -54,6 +55,8 @@ typedef struct {
   char url[96];
   /* written inside */
   volatile u32 infos, sessions, setups, asked, came, ended, bad, port, error, sealed;
+  volatile u32 end_how, end_what, end_part, end_at;    /* of the last connection of the map that ended, written before `ended` counts it: END_...; the error, or the piece's bytes; how much of a piece had come, or its kind; GetTickCount */
+  volatile u32 closing;                                /* we are closing it ourselves */
   volatile u32 missed;                                 /* MISSED_...: what was not as expected as this iPhone asked what the car has */
   volatile u32 fingers;                                /* TOLD_... */
   u32 client_session, second, last[2];                 /* second: the number of the second finger, 0: none; last: where it was */

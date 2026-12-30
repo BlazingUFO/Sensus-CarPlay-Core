@@ -200,7 +200,9 @@ tells the iPhone (`notifyRouteGuideStatus`). So the driver display has to show t
 its own. When ten of its pictures wait for the decoder for a tenth of a second, or two times five seconds in a row are bad (`dim_watch`), the map is not
 drawn any more. If that does not help, it is not decoded either, until the iPhone's next connection.
 
-The log says every five seconds how many pictures of the map came and were drawn, and what that took (`[map] a second: ...`).
+The log says every five seconds how many pictures of the map came and were drawn, and what that took (`[map] a second: ...`). When its connection ends, it says
+how and when (`[map] its connection ended at ...`): the iPhone has closed it, the network has an error (10054: it was broken off; 10053: given up; 10050 to 10052:
+the network is gone; 10060: nothing came any more), or we closed it, and why. The time is the log's own, to compare with when the middle screen's stream was over.
 
 The `DiPO.exe` `0F5D5C05` has the same `DipoClient.dll` as `4971FD1F`, byte for byte, and leads to it from the same place: `places.ui` is the entry of
 `dipo_command_request_ui` in the program's table of imports, `0xBF124` in both. Read in the files; the map has not been tried in a car with that build.

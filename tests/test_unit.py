@@ -18,10 +18,10 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 
 STORIES = ["show", "small", "menu", "jam", "silent", "nothing", "gone", "stale", "other", "closed", "refused", "back", "busy", "leave", "own", "faster", "clock", "swipes", "broken", "early", "again", "tile", "smalltile", "rival", "connecting", "wrongplaces", "show_new", "menu_new", "leave_new", "tile_new", "other_new", "connecting_new", "wrongplaces_new",
-           "map", "mapchip", "mapkeys", "mapslow", "mapother", "map_new", "nextphone_new", "mapdown", "maptries", "mapback", "mapwrong", "mapdeaf", "maptaken", "share", "shareknown", "shareother", "sharedown", "sharetwice", "early4", "direct", "directother", "directfew", "directstart", "sorting", "reverse", "reverse_call", "reverse_dark", "reverse_short", "reverse_end", "reverse_new", "lateword", "replug", "nextphone", "sametime", "lateend", "lastcall", "swapped", "secondchance", "fullline", "oldtouches", "camerareplug", "camerareplugsoon", "camerareplugafter", "camerareplugmoment", "stopcopy", "mapthreads", "twice", "twice_word", "queuelock"]
+           "map", "mapchip", "mapkeys", "mapslow", "mapother", "map_new", "nextphone_new", "mapdown", "maptries", "mapback", "mapwrong", "mapdeaf", "mapended", "mapbroken", "maptaken", "share", "shareknown", "shareother", "sharedown", "sharetwice", "early4", "direct", "directother", "directfew", "directstart", "sorting", "reverse", "reverse_call", "reverse_dark", "reverse_short", "reverse_end", "reverse_new", "lateword", "replug", "nextphone", "sametime", "lateend", "lastcall", "swapped", "secondchance", "fullline", "oldtouches", "camerareplug", "camerareplugsoon", "camerareplugafter", "camerareplugmoment", "stopcopy", "mapthreads", "twice", "twice_word", "queuelock"]
 STORIES += [s + unit for s in ("freedgone", "pinch", "pinchpulled", "pinchuntied", "pinchlate", "pinchother", "together", "otherleft") for unit in ("", "_new", "_30")]
 STORIES += ["freed", "freed_30", "fewslots"]
-STORIES += [s + "_30" for s in ("older", "map", "mapthreads", "mapother", "mapdown", "maptries", "mapback", "mapwrong", "mapdeaf", "mapslow", "maptaken", "mapover", "mapforced", "mapnospare", "mapneeds", "mapneedsdrawn", "mapdriver", "plane", "small", "menu", "jam", "playerless", "lateend", "silent", "nothing", "gone", "stale", "other", "wrongplaces", "closed", "refused", "back", "busy", "leave", "own", "faster", "clock", "swipes", "broken", "early", "again",
+STORIES += [s + "_30" for s in ("older", "map", "mapthreads", "mapother", "mapdown", "maptries", "mapback", "mapwrong", "mapdeaf", "mapended", "mapbroken", "mapslow", "maptaken", "mapover", "mapforced", "mapnospare", "mapneeds", "mapneedsdrawn", "mapdriver", "plane", "small", "menu", "jam", "playerless", "lateend", "silent", "nothing", "gone", "stale", "other", "wrongplaces", "closed", "refused", "back", "busy", "leave", "own", "faster", "clock", "swipes", "broken", "early", "again",
                                 "rival", "connecting", "swapped", "secondchance", "nextphone", "away", "strange", "handed", "nolist", "toolate", "slow", "race", "race2", "covered", "coveredlong", "camerareplug", "camerareplugsoon", "camerareplugafter", "camerareplughome", "camerareplugend", "camerareplugcall", "camerareplugmoment", "camerastream", "camerarace", "cameratwice", "camerafirst", "reverse", "reverse_call", "reverse_short", "reverse_end", "reverse_late", "reverse_twice", "reverse_left", "reverse_cross", "reverse_pending", "owner2", "reverse_gap", "reverse_jam", "reverse_popup", "camerahomesees", "camerahome", "camerahomeback", "camerahomecall", "camerahomeend", "camerahomeother", "camerahomeunplug", "saysno", "notjoined", "nokey", "opening", "twice", "notmade", "queuelock",
                                 "rejoin", "rejoinpause", "rejoinsilent", "rejoinmutekept", "rejoinagain", "rejoinagain2", "rejoinagain3", "rejoinagain4", "rejoinagain5", "rejoinagain6", "rejoinagain7", "rejoincall", "rejoinlost", "rejoinself", "rejoinpulled", "rejoinend", "rejoinyank", "rejoinlate", "rejoinjam", "rejointired", "rejoinmark", "rejoinmend", "rejoinmend2", "stillfull", "notfull", "beginjam", "beginlost", "crossed", "rejoincamera", "rejoinpending", "rejoincovered", "rejoinring", "rejoinonce", "rejoinoff", "rejoinother", "otherphone", "rejoinendjam",
                                 "drawnwell", "drawncut", "drawnturn", "drawnpile", "drawnfails", "drawnslower",
@@ -867,7 +867,7 @@ class Dim:
     WORD = {0x7E460: "displays", 0x7E14C: "type", 0x7E39C: "uuid", 0x82050: "maxFPS", 0x82038: "widthPhysical", 0x82020: "heightPhysical", 0x8200C: "widthPixels", 0x81FF4: "heightPixels", 0x7EC34: "features",
             0x7E8F8: "streams", 0x7FC48: "streamConnectionID", 0x81A98: "dataPort", 0x7F5CC: "extendedFeatures", 0x811AC: "forceKeyFrame", 0x7F38C: "params", 0x80BFC: "url"}
     things, count, sent, commands, streams = {}, 0, [], [], []                # sent: what the stream has for its reader
-    given, alive, waits, taken, room_at, closed = 0, False, False, 0, ROOM, False
+    given, alive, waits, taken, room_at, closed, broken = 0, False, False, 0, ROOM, False, 0      # broken: the network's error, with which the stream breaks off
     DU, CAR, PIECE = 0xFEB00000, (0x80100000, 0x8022C000 if OLD else 0x80400000), 0x90000000
     SPARE = (0x81000000, 0x81300000)                                             # a 3.0's: a layer that is on no output, as large as the middle screen
     REG, reg, version = lambda layer, part: 0x197 + (layer - 1) * 22 + part, {}, True      # a 3.0's display is reached through its driver, which has a number for each register
@@ -1008,7 +1008,10 @@ class Dim:
         before = current
         watch = uc.hook_add(UC_HOOK_CODE, lambda _u, a, _s, _: Dim.strayed.append(hex(a)), begin=base, end=base + 0xFFFFF)      # the app's own code, which DiPO.exe does not have
         how = run(t)
-        while how != "ended": assert t.on(), "it waits in the library: " + how; then, t.on, t.then = t.then, None, None; how = run(t, then())
+        while how != "ended":
+            since = now
+            while not t.on(): assert how == "Wait" and now - since < 2000, "it waits in the library: " + how; advance(1)      # for our own thread, which ends meanwhile
+            then, t.on, t.then = t.then, None, None; how = run(t, then())
         uc.hook_del(watch); w32(Car.AT_INPUT, own)
         current = before
 
@@ -1097,7 +1100,7 @@ class Dim:
     def recv():
         a, n = arg(1), arg(2)
         def go():
-            if not Dim.sent: return 0
+            if not Dim.sent: return 0xFFFFFFFF if Dim.broken else 0
             b = Dim.sent[0][:n]; uc.mem_write(a, b); Dim.sent[0] = Dim.sent[0][n:]
             if not Dim.sent[0]: Dim.sent.pop(0)
             return len(b)
@@ -1121,7 +1124,7 @@ class Dim:
         if arg(0) == 0x7B000000: Dim.pieces -= 1
         else: del Share.pieces[arg(0) - 0x7B000010]; assert not Share.images or STORY != "leave"
         return 0
-    CALLS = {"DeviceIoControl": driver, "accept": accept, "select": select, "recv": recv, "closesocket": closesocket, "ioctlsocket": lambda: 0, "VirtualAllocEx": allocate, "FlushInstructionCache": lambda: 1, "LoadKernelLibrary": lambda: handle("memory"),
+    CALLS = {"DeviceIoControl": driver, "accept": accept, "select": select, "recv": recv, "closesocket": closesocket, "WSAGetLastError": lambda: Dim.broken, "ioctlsocket": lambda: 0, "VirtualAllocEx": allocate, "FlushInstructionCache": lambda: 1, "LoadKernelLibrary": lambda: handle("memory"),
              "KernelLibIoControl": kernel, "NGFX_CreatePixmapSurface": piece, "NGFX_DeletePixmapSurface": piece_end, "?GetCurrent3DRenderAddress@NSurface@@QAAKXZ": lambda: Dim.PIECE if arg(0) == 0x7B000000 else Share.AT + (arg(0) - 0x7B000010) * Share.STEP}
 
 
@@ -2379,6 +2382,40 @@ def mapdeaf():
     advance(8000); check("it was asked three times, and no more", len(asked_for()) == 3 and props["live"] == 2, len(asked_for()))
     Dim.answers = "map"; Dim.alive = False; Car.unplug(); advance(1000); Dim.server(); advance(200); Dim.connect(); Car.connect()
     check("the next connection has the map again", until(lambda: props["dim"] == 5, 6000), props)
+
+
+# the map's connection ends while CarPlay runs: the log says how, and when
+def map_ends(what, how, does):
+    n = len(the_log()); then = now; does(); advance(500)
+    said = re.findall(r"\[map\] its connection ended at (\d+)\.(\d{3}): (.*)", the_log()[n:])
+    check(what, len(said) == 1 and re.search(how, said[0][2]) and -1 <= int(said[0][0]) * 1000 + int(said[0][1]) - then <= 260, (said, then))
+    check("the car has its display back, and CarPlay goes on", Dim.untouched() and props["live"] == 2, props)
+
+
+def map_again():
+    Dim.alive = False; Dim.broken = 0; Dim.sent.clear(); Car.unplug(); advance(1000); Dim.server(); advance(200); Dim.connect(); Car.connect(); advance(1200); press(2, 1)
+    check("the next connection has the map", until(lambda: props["dim"] == 5 and props["live"] == 2, 6000), props); advance(500)
+
+
+def map_breaks(error=0, part=b""): Dim.sent.clear(); part and Dim.sent.append(part); Dim.broken = error; Dim.alive = False
+
+
+def mapended():
+    """the iPhone, the network or the next connection ends it"""
+    map_on(30); advance(1200); live(); check("the map is there", until(lambda: props["dim"] == 5, 3000), props); advance(500)
+    check("nothing is said of an end before there is one", "its connection ended" not in the_log())
+    n = len(the_log()); Car.unplug(); advance(1000); Dim.server(); advance(200); Dim.connect(); Car.connect(); advance(1200); press(2, 1)
+    check("an iPhone that connects anew, with the old connection still open: that one is ours to close", until(lambda: props["dim"] == 5 and props["live"] == 2, 6000) and len(re.findall(r"its connection ended at \S+ we closed it, as the iPhone asked for the next one", the_log()[n:])) == 1, the_log()[n:][-700:]); advance(500)
+    map_ends("the iPhone closes it", r"^the iPhone has closed it, 0 bytes of a piece had come", map_breaks); map_again()
+    map_ends("the network breaks off", r"^the network's error 10054, 0 bytes of a piece had come", lambda: map_breaks(10054))
+
+
+def mapbroken():
+    """it ends in the middle of a piece, or with one that is not as it can be"""
+    map_on(30); advance(1200); live(); check("the map is there", until(lambda: props["dim"] == 5, 3000), props); advance(500)
+    map_ends("in the middle of a piece", r"^the network's error 10053, 40 bytes of a piece had come", lambda: map_breaks(10053, b"\1" * 40)); map_again()
+    map_ends("a piece that does not fit", r"^we closed it: a piece of 9437184 bytes, of kind 0", lambda: Dim.sent.insert(0, struct.pack("<IB", 9 << 20, 0) + b"\0" * 123)); map_again()
+    map_ends("a picture whose signature is wrong", r"^we closed it: a picture could not be opened", lambda: Dim.sent.append(struct.pack("<IB", 48, 0) + b"\0" * 123 + b"x" * 48)) if Dim.sealed else None
 
 
 def maptaken():

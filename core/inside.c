@@ -241,11 +241,17 @@ HERE u32 inside_on_session(inside *p, u32 *r)           /* sessionCreated(server
   return 0;
 }
 
+HERE static void end_as(inside *p, u32 how, u32 what, u32 part) { p->end_how = how; p->end_what = what; p->end_part = part; }
 HERE static int all(inside *p, u8 *to, u32 n)
 {
+  u32 whole = n;
   while (n) {
     int k = (int)FN(f4, p->does[DO_RECV])(p->conn, (u32)to, n, 0);
-    if (k <= 0) return 0;
+    if (k <= 0) {
+      u32 error = k ? FN(f1, p->does[DO_ERROR])(0) : 0;      /* at once, before anything else is called */
+      end_as(p, p->closing ? END_OURS : k ? END_ERROR : END_CLOSED, error, whole - n);
+      return 0;
+    }
     to += k; n -= (u32)k;
   }
   return 1;
@@ -325,18 +331,19 @@ HERE u32 inside_reader(inside *p)
   p->came++;
   while (more(p)) {
     u32 n = *(u32 *)(void *)p->head, kind = p->head[4], head[2];
-    if (n > INSIDE_ROOM - 4 || !all(p, p->room, n)) break;
+    if (n > INSIDE_ROOM - 4) { end_as(p, END_PIECE, n, kind); break; }
+    if (!all(p, p->room, n)) break;
     if (kind == OP_PICTURE && p->sealed == 2) {        /* ChaCha20-Poly1305: a number for each picture, the 128 bytes are signed too, 16 bytes of signature behind */
       int e = 0;
-      if (n < 16) break;
+      if (n < 16) { end_as(p, END_PIECE, n, kind); break; }
       n -= 16;
       FN(f3, LIB(p->at.chacha_begin))((u32)p->chacha, (u32)p->key, (u32)p->nonce);
       FN(f3, LIB(p->at.chacha_also))((u32)p->chacha, (u32)p->head, 128);
       u32 done = FN(f4, LIB(p->at.chacha_run))((u32)p->chacha, (u32)p->room, n, (u32)p->room);
       done += FN(f4, LIB(p->at.chacha_end))((u32)p->chacha, (u32)p->room + done, (u32)p->room + n, (u32)&e);
-      if (e || done != n) { p->bad++; p->error = 0x100; break; }
+      if (e || done != n) { p->bad++; p->error = 0x100; end_as(p, END_PICTURE, n, kind); break; }
       for (int i = 0; i < 8 && !++p->nonce[i]; i++) ;
-    } else if (kind == OP_PICTURE && p->sealed == 1 && FN(f4, LIB(p->at.aes_run))((u32)p->aes, (u32)p->room, n, (u32)p->room)) { p->bad++; break; }
+    } else if (kind == OP_PICTURE && p->sealed == 1 && FN(f4, LIB(p->at.aes_run))((u32)p->aes, (u32)p->room, n, (u32)p->room)) { p->bad++; end_as(p, END_PICTURE, n, kind); break; }
     if (kind == OP_SETTINGS && !n) continue;           /* an IHU 3.0's iPhone begins with an empty one: those before are still good */
     if (kind == OP_SETTINGS && n <= INSIDE_SETTINGS) {
       p->settings_bytes = 0;
@@ -353,8 +360,10 @@ HERE u32 inside_reader(inside *p)
       p->put = at + 8 + whole;
     }
   }
+  p->end_at = FN(f1, p->does[DO_TICKS])(0);
   FN(f1, p->does[DO_CLOSESOCKET])(p->conn);
   p->conn = (u32)NO_SOCKET;
+  SYNC();
   p->ended++;
   return 0;
 }
@@ -362,11 +371,12 @@ HERE u32 inside_reader(inside *p)
 HERE static int still_reading(inside *p)               /* the reader before this one: its sockets are closed, so it ends */
 {
   if (!p->thread) return 0;
+  p->closing = 1; SYNC();
   if (p->listener != (u32)NO_SOCKET) FN(f1, p->does[DO_CLOSESOCKET])(p->listener);
   if (p->conn != (u32)NO_SOCKET) FN(f1, p->does[DO_CLOSESOCKET])(p->conn);
   if (FN(f2, p->does[DO_WAIT])(p->thread, 2000)) return 1;
   FN(f1, p->does[DO_CLOSE])(p->thread);
-  p->thread = 0;
+  p->thread = 0; p->closing = 0;
   return 0;
 }
 

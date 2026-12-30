@@ -133,7 +133,7 @@ static int install(void)                               /* 1: it is there; 0: not
   into_has_map = LIBRARY[which].map;
   HANDLE core = dll_load("coredll.dll"), ws = dll_load("ws2.dll");
   BOOL (*flush)(HANDLE, const void *, DWORD) = dll_function(core, "FlushInstructionCache");
-  static const struct { int net; const char *name; } DOES_NAME[DOES] = { { 0, "CreateThread" }, { 0, "WaitForSingleObject" }, { 0, "CloseHandle" }, { 1, "accept" }, { 1, "recv" }, { 1, "closesocket" }, { 1, "ioctlsocket" }, { 1, "select" }, { 0, "GetTickCount" }, { 0, "Sleep" }, { 0, "ReadProcessMemory" } };
+  static const struct { int net; const char *name; } DOES_NAME[DOES] = { { 0, "CreateThread" }, { 0, "WaitForSingleObject" }, { 0, "CloseHandle" }, { 1, "accept" }, { 1, "recv" }, { 1, "closesocket" }, { 1, "ioctlsocket" }, { 1, "select" }, { 0, "GetTickCount" }, { 0, "Sleep" }, { 0, "ReadProcessMemory" }, { 1, "WSAGetLastError" } };
   void (*const HOOK[HOOKS])(void) = { inside_info, inside_session, inside_setup, inside_report, inside_over, inside_tell, inside_answer, (void (*)(void))inside_reader };
   u32 from = (u32)inside_begin & ~1u;                  /* a function's address has the lowest bit set: Thumb */
   u32 code = ((u32)inside_end & ~1u) - from, data = (sizeof(inside) + 15) & ~15u, front = (data + code + 4095) & ~4095u;

@@ -63,6 +63,21 @@ static int ready(u32 now)
   return 1;
 }
 
+/* How the map's connection ended, as only the code inside sees it: whether the iPhone, the network or we ended it. With the time in the log's own numbers, it can be compared
+ * with when the middle screen's stream was over ("iPhone 4, ..., stream 0", at most a look later). Three times both ended at once while CarPlay ran, and nothing said why */
+static void say_end(void)
+{
+  struct { u32 how, what, part, at; } end;
+  if (!dipo_peek(AT(end_how), &end, sizeof end)) return;
+  char why[96];
+  if (end.how == END_CLOSED) fmt(why, sizeof why, "the iPhone has closed it, %u bytes of a piece had come", end.part);
+  else if (end.how == END_ERROR) fmt(why, sizeof why, "the network's error %u, %u bytes of a piece had come", end.what, end.part);
+  else if (end.how == END_OURS) fmt(why, sizeof why, "we closed it, as the iPhone asked for the next one");
+  else if (end.how == END_PIECE) fmt(why, sizeof why, "we closed it: a piece of %u bytes, of kind %u", end.what, end.part);
+  else fmt(why, sizeof why, "we closed it: a picture could not be opened, %u bytes", end.what);
+  LOG("[map] its connection ended at %d.%03d: %s", end.at / 1000, end.at % 1000, why);
+}
+
 /* ---- the stream ---- */
 static u8 *record;
 static u32 at, frames;
@@ -245,7 +260,7 @@ void map_beat(u32 now, int session)                    /* session: 3, 4: an iPho
     if (display_state == DISPLAY_MAP) display_show(0);
     if (!active || now - taken < 8) return;
     taken = now;
-    if (!dipo_peek(AT(infos), &is, sizeof is) || is.came != was.came || is.came == is.ended) { stop(); active = stream = 0; return; }
+    if (!dipo_peek(AT(infos), &is, sizeof is) || is.came != was.came || is.came == is.ended) { if (is.ended != was.ended) say_end(); stop(); active = stream = 0; return; }
     if (stream && slow < 2) take(now);
     return;
   }
@@ -275,6 +290,7 @@ void map_beat(u32 now, int session)                    /* session: 3, 4: an iPho
     if (!dipo_peek(AT(infos), &is, sizeof is)) return;
     if (memcmp(&is, &was, sizeof is))
       LOG("[map] told %u times, connected %u, asked for streams %u, for the map %u; the stream has come %u, ended %u; port %u, kind of key %u, bad %u, error %x", is.infos, is.sessions, is.setups, is.asked, is.came, is.ended, is.port, is.sealed, is.bad, is.error);
+    if (is.ended != was.ended) say_end();
     if (is.infos != was.infos) {
       told = dim_rate; since = now;
       map_trying(1);
