@@ -135,7 +135,8 @@ Look through a log before you post it.
 * **Salru13** and **KxP**, [Android Auto+](https://github.com/aaayd/SensusAndroidAutoPlus): the filters and the video plane of an IHU 3.0.
 * **mazzarin**: CarPlay on an IHU 3.0, and from [Mjolnir](https://github.com/mazzarin/sensus-apps) the thread that draws up to 60 pictures a second there, even steps, and the way straight into the display; from Stormbreaker, where the library passes a touch on, its places on an IHU 3.0, the map on the driver display there, and that the build `08B3C81F` has the same places.
 * **kaamo5**, [Lysview](https://github.com/kaamo5/lysviewv2.0): the addresses of `D9E75D0D`, and how an IHU 3.0 lets the iPhone have the screen.
-* **zengchao0215**: the addresses of `0F5D5C05` ([Lysview, pull request 2](https://github.com/Lystic317/lysviewv2.0/pull/2)).
+* **zengchao0215**: the addresses of `0F5D5C05` ([Lysview, pull request 2](https://github.com/Lystic317/lysviewv2.0/pull/2)),
+  and the files of that build, from which the place for the map was read.
 * **sls13n**, [sensus-capture](https://github.com/sls13n/sensus-capture): research on the Qt interface, and the width that the decoder has to be told.
 * [OpenIHU](https://github.com/x119/OpenIHU), which also showed that CarPlay can fill a Sensus screen, and the [FFmpeg](https://ffmpeg.org) developers.
 * **nis057489**: 60 pictures a second, redraw on arrival, the faster copy, CarPlay in the tile, and this split.

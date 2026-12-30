@@ -26,7 +26,7 @@ static const car car_32;
 enum { PLACES = 9 };                                   /* from status to stream: looked for in its code */
 static const places BUILDS[] = {
   { 0x4971FD1F, 0xC2ADC, 0xD038C, 0xD0390, 0xD0398, 0xD03A8, 0xD03AC, 0xD03B9, 0xD03BC, 0xD03ED, 0xBF124, 0x3C, 0x2C, 6, 3, 60, &car_32 },
-  { 0x0F5D5C05, 0xC2ACC, 0xD037C, 0xD0380, 0xD0388, 0xD0398, 0xD039C, 0xD03A9, 0xD03AC, 0xD03DD, 0, 0x3C, 0x2C, 6, 3, 60, &car_32 },      /* found by zengchao0215 (Lysview, pull request 2) */
+  { 0x0F5D5C05, 0xC2ACC, 0xD037C, 0xD0380, 0xD0388, 0xD0398, 0xD039C, 0xD03A9, 0xD03AC, 0xD03DD, 0xBF124, 0x3C, 0x2C, 6, 3, 60, &car_32 },      /* found by zengchao0215 (Lysview, pull request 2); ui is from its table of imports, where it did not move with the others */
   { 0xD9E75D0D, 0xBBA60, 0xC9150, 0xC9154, 0xC915C, 0xC916C, 0xC9170, 0xC917D, 0xC9180, 0xC91B1, 0, 0x34, 0x24, 4, 2, 30, &car_30 },      /* an IHU 3.0, found by kaamo5 */
   { 0x08B3C81F, 0xBBA60, 0xC9150, 0xC9154, 0xC915C, 0xC916C, 0xC9170, 0xC917D, 0xC9180, 0xC91B1, 0, 0x34, 0x24, 4, 2, 30, &car_30 },      /* that of 1 July 2018: mazzarin compared both, function by function, and each of these is at the same place (Stormbreaker 0.1.16, PORT-IHU30.md) */
 };
@@ -366,7 +366,7 @@ static int word_came(void) { return !is.input || word(is.input + 0x40) != NOT_YE
 
 /* DipoClient.dll makes a screen for each connection, adds it to a list (its 0x572B4) and never takes one out. What it tells an iPhone is always the first one's
  * (0x576B4), while the client leads to the newest. So from the second connection on, what is written to the client's reaches nobody. Read in the DipoClient.dll
- * that belongs to 4971FD1F; for 0F5D5C05 places.ui is not known, and the client's is used as before.
+ * that belongs to 4971FD1F; the one of 0F5D5C05 is the same file.
  * As none is ever taken out, the first one stays the first: the list is only gone through when a new connection has brought a new screen. */
 static u32 told_32(u32 client)
 {

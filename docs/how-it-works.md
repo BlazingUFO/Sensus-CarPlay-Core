@@ -17,7 +17,7 @@ The core replaces none of them. It works on the memory of `DiPO.exe` with `ReadP
 ## Before anything is written
 
 `known()` reads the code from `0x1E000` to `0x38000` and makes a checksum of it (FNV-1a over 32-bit words). Four builds are known: `4971FD1F`,
-`0F5D5C05`, whose places are all `0x10` lower (found by zengchao0215 for Lysview), `D9E75D0D` of an IHU 3.0 (found by kaamo5 for Lysview), and the older `08B3C81F` of an IHU 3.0, which has the same places (compared by mazzarin for Stormbreaker). The code also has to use each of our places. If it is another one, nothing is
+`0F5D5C05`, whose places are all `0x10` lower but for `places.ui` (found by zengchao0215 for Lysview), `D9E75D0D` of an IHU 3.0 (found by kaamo5 for Lysview), and the older `08B3C81F` of an IHU 3.0, which has the same places (compared by mazzarin for Stormbreaker). The code also has to use each of our places. If it is another one, nothing is
 written, and `carplay_link` is `LINK_OTHER`. Then `alone()` takes the name `CarPlayCoreOwner`, so that only one app does all this.
 
 ## 1. The larger picture, and 60 a second
@@ -202,7 +202,8 @@ drawn any more. If that does not help, it is not decoded either, until the iPhon
 
 The log says every five seconds how many pictures of the map came and were drawn, and what that took (`[map] a second: ...`).
 
-With the `DiPO.exe` `0F5D5C05` there is no map: where it has the library's address is not known (`places.ui`).
+The `DiPO.exe` `0F5D5C05` has the same `DipoClient.dll` as `4971FD1F`, byte for byte, and leads to it from the same place: `places.ui` is the entry of
+`dipo_command_request_ui` in the program's table of imports, `0xBF124` in both. Read in the files; the map has not been tried in a car with that build.
 
 ## An IHU 3.0
 
