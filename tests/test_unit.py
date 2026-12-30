@@ -18,9 +18,9 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 
 STORIES = ["show", "small", "menu", "jam", "silent", "nothing", "gone", "stale", "other", "closed", "refused", "back", "busy", "leave", "own", "faster", "clock", "swipes", "broken", "early", "again", "tile", "smalltile", "rival", "connecting", "wrongplaces", "show_new", "menu_new", "leave_new", "tile_new", "other_new", "connecting_new", "wrongplaces_new",
-           "map", "mapchip", "mapkeys", "mapslow", "mapother", "map_new", "mapdown", "maptries", "mapback", "mapwrong", "mapdeaf", "maptaken", "share", "shareknown", "shareother", "sharedown", "sharetwice", "early4", "direct", "directother", "directfew", "directstart", "sorting", "reverse", "reverse_call", "reverse_dark", "reverse_short", "reverse_end", "reverse_new", "lateword", "replug", "nextphone", "sametime", "lateend", "lastcall", "swapped", "secondchance", "fullline", "oldtouches", "stopcopy", "mapthreads", "twice", "twice_word", "queuelock"]
+           "map", "mapchip", "mapkeys", "mapslow", "mapother", "map_new", "mapdown", "maptries", "mapback", "mapwrong", "mapdeaf", "maptaken", "share", "shareknown", "shareother", "sharedown", "sharetwice", "early4", "direct", "directother", "directfew", "directstart", "sorting", "reverse", "reverse_call", "reverse_dark", "reverse_short", "reverse_end", "reverse_new", "lateword", "replug", "nextphone", "sametime", "lateend", "lastcall", "swapped", "secondchance", "fullline", "oldtouches", "camerareplug", "camerareplugsoon", "camerareplugafter", "camerareplugmoment", "stopcopy", "mapthreads", "twice", "twice_word", "queuelock"]
 STORIES += [s + "_30" for s in ("plane", "small", "menu", "jam", "playerless", "lateend", "silent", "nothing", "gone", "stale", "other", "wrongplaces", "closed", "refused", "back", "busy", "leave", "own", "faster", "clock", "swipes", "broken", "early", "again",
-                                "rival", "connecting", "swapped", "secondchance", "nextphone", "away", "strange", "handed", "nolist", "toolate", "slow", "race", "race2", "covered", "coveredlong", "camerastream", "camerarace", "cameratwice", "camerafirst", "reverse", "reverse_call", "reverse_short", "reverse_end", "reverse_late", "reverse_twice", "reverse_left", "reverse_cross", "reverse_pending", "owner2", "reverse_gap", "reverse_jam", "reverse_popup", "camerahomesees", "camerahome", "camerahomeback", "camerahomecall", "camerahomeend", "camerahomeother", "camerahomeunplug", "saysno", "notjoined", "nokey", "opening", "twice", "notmade", "queuelock",
+                                "rival", "connecting", "swapped", "secondchance", "nextphone", "away", "strange", "handed", "nolist", "toolate", "slow", "race", "race2", "covered", "coveredlong", "camerareplug", "camerareplugsoon", "camerareplugafter", "camerareplughome", "camerareplugend", "camerareplugcall", "camerareplugmoment", "camerastream", "camerarace", "cameratwice", "camerafirst", "reverse", "reverse_call", "reverse_short", "reverse_end", "reverse_late", "reverse_twice", "reverse_left", "reverse_cross", "reverse_pending", "owner2", "reverse_gap", "reverse_jam", "reverse_popup", "camerahomesees", "camerahome", "camerahomeback", "camerahomecall", "camerahomeend", "camerahomeother", "camerahomeunplug", "saysno", "notjoined", "nokey", "opening", "twice", "notmade", "queuelock",
                                 "rejoin", "rejoinpause", "rejoinsilent", "rejoinmutekept", "rejoinagain", "rejoinagain2", "rejoinagain3", "rejoinagain4", "rejoinagain5", "rejoinagain6", "rejoinagain7", "rejoincall", "rejoinlost", "rejoinself", "rejoinpulled", "rejoinend", "rejoinyank", "rejoinlate", "rejoinjam", "rejointired", "rejoinmark", "rejoinmend", "rejoinmend2", "stillfull", "notfull", "beginjam", "beginlost", "crossed", "rejoincamera", "rejoinpending", "rejoincovered", "rejoinring", "rejoinonce", "rejoinoff", "rejoinother", "otherphone", "rejoinendjam",
                                 "drawnwell", "drawncut", "drawnturn", "drawnpile", "drawnfails", "drawnslower",
                                 "takes", "takescamera", "takescall", "takesmenu", "takesend", "takesnew", "takeslate", "noyes", "noyessoon", "noyeslate", "noyesnever", "noyesafter", "noyescamera", "noyescall", "noyesmenu", "noyesend", "noyescovered", "noyesnew")] + ["race", "race2"]
@@ -2507,6 +2507,35 @@ def reverse_cross():
     connected(); live(); advance(1500); Car.menu(0); advance(1000); check("lent", props["lent"] == 1, props)
     Car.crossing = 1; Car.menu(1); check("the picture comes back", until(lambda: props["live"] == 2, 6000) and not Car.crossing, (props, Car.crossing))
     advance(4000); check("and the page is told that it is over", props["lent"] == 0, props)
+
+
+def replugged(first=0, away=1000, there=3000, home=False, after=lambda: None):
+    """the iPhone's connection ends and comes back while the camera or a call has the screen: seen in a car by mazzarin. DiPO.exe then has the car as the owner, though the menu's last word is still the camera's"""
+    connected(); live(); advance(2000); Car.menu(first); advance(2000)
+    if home: place(3); advance(1000)
+    Car.unplug(); advance(away); Car.connect(); advance(there); n = len(Car.says); after(); Car.menu(3); advance(300)
+    check("the menu says CarPlay at the end: the car's own page is not called up", not Car.asked_menu, (Car.asked_menu, props))
+    if home: advance(5000); place(4)
+    check("and the picture is back", until(lambda: props["live"] == 2 and Car.stream, 9000) and not Car.asked_menu and tap(), (Car.asked_menu, props)); return n
+def camerareplug(): replugged()
+def camerareplugsoon():
+    """each moment at which the camera can end around the iPhone's return"""
+    replugged(there=350)
+    for there in (0, 100, 290, 310, 420, 700, 1200, 2500):
+        Car.asked_menu.clear(); advance(3000); Car.menu(0); advance(1500); Car.unplug(); advance(700); Car.connect(); advance(there); Car.menu(3)
+        check("%d ms after it connects" % there, until(lambda: props["live"] == 2 and Car.stream, 12000) and not Car.asked_menu, (Car.asked_menu, props))
+def camerareplughome(): replugged(home=True)
+def camerareplugcall(): replugged(1)
+def camerareplugmoment(): replugged(away=5)
+def camerareplugafter():
+    """the camera ends while the iPhone is still away"""
+    connected(); live(); advance(2000); Car.menu(0); advance(2000); Car.unplug(); advance(1500); check("the page says that there is no iPhone", now_is("car", "live") == (1, 0), props)
+    Car.menu(3); advance(1500); check("nothing is lent any more", Car.get(Car.SCREEN + 0x1C) == 0 and Car.get(Car.STATUS) not in (0, 1) and props["lent"] != 1, (Car.get(Car.SCREEN + 0x1C), Car.get(Car.STATUS), props))
+    Car.connect(); check("the iPhone comes back: so does the picture", until(lambda: props["live"] == 2 and Car.stream, 9000) and not Car.asked_menu and tap(), (Car.asked_menu, props))
+    Car.menu(0); advance(2000); Car.menu(3); check("and after the next camera", until(lambda: props["live"] == 2 and Car.stream, 9000) and not Car.asked_menu, (Car.asked_menu, props))
+def camerareplugend():
+    connected(); live(); advance(2000); Car.menu(0); advance(2000); Car.unplug(); advance(1000); Car.connect(); advance(2000); timers.clear(); threads.append(gui); gui.wake, gui.then = now, lambda: 0; advance(3000)
+    check("the app is closed meanwhile: the menu's word is the camera's again", Car.get(Car.STATUS) == 0 and "exit 0" in the_log(), Car.get(Car.STATUS))
 
 
 def camera_home(first=0):

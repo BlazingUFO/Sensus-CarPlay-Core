@@ -546,14 +546,33 @@ static int loan_ends(void)                             /* 0: DiPO.exe could not 
   return 1;
 }
 
+/* The iPhone's connection can end and come back while the camera or a call has the screen (seen in a car by mazzarin, Mjolnir 0.1.30). DiPO.exe notes the car as the owner then, though the camera is still there, and the
+ * "CarPlay" at its end would bring up the car's own page, which ends this app. So a loan goes on until the menu says something else, with an iPhone or without: its last word is still in the queue's memory. */
+static int menu_word(void) { return words_stay && calls && !calls->data[0] ? (int)calls->data[1] : -1; }      /* -1: not known */
+static int without_phone;                              /* it was away during the loan: it may be too soon to ask it afterwards */
+static int loan_stays(void)                            /* LENT, and the iPhone is away: lent_look() finds out when the loan is over. 0: it could not */
+{
+  if (ending || menu_word() < 0) return 0;
+  if (!without_phone) LOG("[car] the iPhone is gone; the screen stays lent until the menu says something else");
+  without_phone = 1;
+  return 1;
+}
+
 /* LENT, after each look() */
 static void lent_look(u32 now)
 {
-  int marked = is.input && word(is.input + 0x38) == 1;
+  int marked = is.input && word(is.input + 0x38) == 1, w = menu_word();
   if (marked && ours_to_come) { ours_to_come = marked = 0; poke_word(is.input + 0x38, 0); }
   if (is_lent() && is.status != SAID_CARPLAY) { lend(); return; }      /* a call during the camera, or the like */
+  if (is.owner == OWNER_CAR && is.status == SAID_CARPLAY && !marked && w >= 0 && w <= SAID_CALL) {      /* another session has begun or ended */
+    poke_word(is.screen + 0x1C, is.owner = build->phone - 1); is.status = lent_word;
+    return;
+  }
   if (not_before && (int)(now - not_before) >= 0) not_before = 0;
-  if (is_lent() && (!marked || not_before)) { is.status = lent_word; return; }
+  static int ended;                                    /* at the last look, too: by now DiPO.exe has come to it */
+  int ends = without_phone && !ours_to_come && w > SAID_CALL, over = marked || (ends && ended);      /* without an iPhone DiPO.exe leaves no mark, and one may have come since */
+  ended = ends;
+  if (is_lent() && (!over || not_before)) { is.status = lent_word; return; }
   turn_to(WAITING); carplay_lent = 2; lent_over = now;
   LOG("[car] no longer lent; the menu says %u, owner %u, \"CarPlay\" %d", is.status, is.owner, marked);
   if (is_lent()) { if (!loan_ends()) { turn_to(LENT); carplay_lent = 1; is.status = lent_word; return; } }      /* the menu's "CarPlay" still has to be passed over: at the next look */
@@ -797,7 +816,7 @@ static __attribute__((noinline)) void end_live(int how)
   LOG("[car] end (%d): %u pictures, %u key pictures, %u kB, the largest %u bytes, emptied %u times; decoded %u, drawn %u", how, count.pictures, count.keys, count.bytes >> 10, count.most, count.freed, video_pictures, its_way->shown());
   if (gate.hidden) LOG("[ring] the unit's player: %u pictures kept from it, %u times it was faster", gate.hidden, gate.slipped);
   gate.hidden = gate.slipped = 0;
-  lent_end(); give_back();
+  lent_end(); give_back(); without_phone = 0;
   if (area_was[2]) place_touches(area_was);
   if (its_way->under) { carplay_w = 0; place_under(); }  /* before the filters go: an opening one would still put the picture up */
   its_way->stop();
@@ -898,6 +917,8 @@ IN_RUN int run(const picture_way *way, u32 looked)
     map_beat(now, (int)is.session);
     static int opened;
     if (!opened && carplay_link == LINK_PHONE) { opened = 1; open_ring(); }
+    /* the camera was there before the iPhone */
+    if (phase < WAITING && looked == now && go && carplay_link == LINK_PHONE && is_lent() && is.status <= SAID_CALL) { without_phone = 1; lend(); carplay_live = LIVE_ASKED; }
     if (phase < WAITING) {
       if (!go) { connecting = 0; if (phase) turn_to(IDLE); if (carplay_live > 0) carplay_live = LIVE_NO; continue; }
       /* An iPhone that is still connecting (3) is not asked yet: its connection then takes the screen anew, and DiPO.exe has the menu switch to its
@@ -931,8 +952,10 @@ IN_RUN int run(const picture_way *way, u32 looked)
      * picture goes on anyway */
     int waits = way->under && !go && carplay_lent && carplay_link == LINK_PHONE;
     if (waits && carplay_live > 0) { LOG("[car] not in full view any more: the end of the loan is waited for"); carplay_live = LIVE_NO; }
-    if (way->under && go && carplay_live == LIVE_NO) carplay_live = LIVE_ASKED;
-    if (!waits && (!go || carplay_link != LINK_PHONE)) { LOG("[car] %s", !wanted ? "stopped" : !full ? "not on the screen any more" : "the iPhone is gone"); end_live(LIVE_NO); continue; }
+    int away = phase == LENT && carplay_link != LINK_PHONE && (go || way->under) && loan_stays();
+    if (way->under && go && !away && carplay_live == LIVE_NO) carplay_live = LIVE_ASKED;
+    if (away && carplay_live > 0) carplay_live = LIVE_NO;
+    if (!waits && !away && (!go || carplay_link != LINK_PHONE)) { LOG("[car] %s", !wanted ? "stopped" : !full ? "not on the screen any more" : "the iPhone is gone"); end_live(LIVE_NO); continue; }
     if (once_more) { LOG("[car] the iPhone's picture is small, and it may connect once more now"); end_live(LIVE_ASKED); continue; }      /* it had to wait: a call, the camera */
 
     if (phase == OURS && is.status != said) {          /* the menu shows something else: a call, the camera, a message. It has taken the screen back itself */
@@ -944,6 +967,7 @@ IN_RUN int run(const picture_way *way, u32 looked)
     else if (phase == LENT && looked == now) {
       lent_look(now);
       if (phase != LENT) { tries = 0; changed = now; }
+      if (phase != LENT && without_phone) { without_phone = 0; if (!go) carplay_lent = 0; turn_to(IDLE); continue; }      /* it is asked as after any connection */
     }
     if (carplay_lent == 2 && now - lent_over > 3000) carplay_lent = 0;
     if (waits && phase == WAITING) { if (is_lent()) lend(); changed = now; continue; }      /* the phone is not asked before the page is in full view again */
