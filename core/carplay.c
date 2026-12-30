@@ -345,7 +345,19 @@ static void await_word(void)                           /* at each look, whether 
 }
 static int word_came(void) { return !is.input || word(is.input + 0x40) != NOT_YET; }
 
-static u32 told_32(u32 client) { return client ? word(client + build->told) : 0; }
+/* DipoClient.dll makes a screen for each connection, adds it to a list (its 0x572B4) and never takes one out. What it tells an iPhone is always the first one's
+ * (0x576B4), while the client leads to the newest. So from the second connection on, what is written to the client's reaches nobody. Read in the DipoClient.dll
+ * that belongs to 4971FD1F; for 0F5D5C05 places.ui is not known, and the client's is used as before. */
+static u32 told_32(u32 client)
+{
+  enum { UI = 0x730E8, SCREENS = 0xA24FC, ARRAY = 0x156, COUNT = 0x1C / 4, ITEMS = 0x20 / 4 };      /* UI: see map.c. An array: its kind, ..., how many, where they are */
+  u32 newest = client ? word(client + build->told) : 0, ui = build->ui ? word(build->ui) : 0, array[ITEMS + 1], size[4];
+  if (ui <= UI || (ui - UI) & 0xFFF) return newest;
+  u32 list = word(ui - UI + SCREENS);
+  if (!list || !peek(list, array, sizeof array) || (array[0] & 0xFFFF) != ARRAY || !array[COUNT]) return newest;
+  u32 first = word(array[ITEMS]);
+  return first && peek(first + 0x18, size, sizeof size) && size_in(size, 4) >= 0 ? first : newest;      /* nothing is written to what does not look like a screen of ours */
+}
 
 static void who_has(void)                              /* what the menu said last, and who has the screen */
 {

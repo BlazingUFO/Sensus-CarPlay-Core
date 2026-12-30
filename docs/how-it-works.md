@@ -34,6 +34,10 @@ The first iPhone after a start of the head unit is told the settings, which are 
 written, and before the iPhone connects. The core writes 748 × 856 pixels, 134 × 153 mm and 60 pictures a second. The settings also scale
 touches, so they always have to fit the iPhone that is connected at the moment.
 
+There is a set of `+0x2C` for each connection. `DipoClient.dll` keeps them all in a list and tells every iPhone what is in the first, while the client leads to the
+newest. So on an IHU 3.2 `told_32()` takes the first from that list: `0xA24FC` in the library, where `+0x1C` is how many there are and `+0x20` leads to them. That
+was read in the library's code (`0x572B4` adds one, `0x576B4` gives the first) and has not been tried in a car.
+
 How many pictures really come is up to the iPhone.
 
 ## 2. Getting the picture
