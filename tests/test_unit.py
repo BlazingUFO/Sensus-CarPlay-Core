@@ -18,7 +18,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 
 STORIES = ["show", "small", "menu", "jam", "silent", "nothing", "gone", "stale", "other", "closed", "refused", "back", "busy", "leave", "own", "faster", "clock", "swipes", "broken", "early", "again", "tile", "smalltile", "rival", "connecting", "wrongplaces", "show_new", "menu_new", "leave_new", "tile_new", "other_new", "connecting_new", "wrongplaces_new",
-           "map", "mapchip", "mapkeys", "mapslow", "mapother", "map_new", "mapdown", "maptries", "mapback", "mapwrong", "mapdeaf", "maptaken", "share", "shareknown", "shareother", "sharedown", "sharetwice", "early4", "direct", "directother", "directfew", "directstart", "sorting", "reverse", "reverse_call", "reverse_dark", "reverse_short", "reverse_end", "reverse_new", "lateword", "replug", "nextphone", "sametime", "lateend", "lastcall", "swapped", "secondchance", "fullline", "stopcopy", "mapthreads", "twice", "twice_word", "queuelock"]
+           "map", "mapchip", "mapkeys", "mapslow", "mapother", "map_new", "mapdown", "maptries", "mapback", "mapwrong", "mapdeaf", "maptaken", "share", "shareknown", "shareother", "sharedown", "sharetwice", "early4", "direct", "directother", "directfew", "directstart", "sorting", "reverse", "reverse_call", "reverse_dark", "reverse_short", "reverse_end", "reverse_new", "lateword", "replug", "nextphone", "sametime", "lateend", "lastcall", "swapped", "secondchance", "fullline", "oldtouches", "stopcopy", "mapthreads", "twice", "twice_word", "queuelock"]
 STORIES += [s + "_30" for s in ("plane", "small", "menu", "jam", "playerless", "lateend", "silent", "nothing", "gone", "stale", "other", "wrongplaces", "closed", "refused", "back", "busy", "leave", "own", "faster", "clock", "swipes", "broken", "early", "again",
                                 "rival", "connecting", "swapped", "secondchance", "nextphone", "away", "strange", "handed", "nolist", "toolate", "slow", "race", "race2", "covered", "coveredlong", "camerastream", "camerarace", "cameratwice", "camerafirst", "reverse", "reverse_call", "reverse_short", "reverse_end", "reverse_late", "reverse_twice", "reverse_left", "reverse_cross", "reverse_pending", "owner2", "reverse_gap", "reverse_jam", "reverse_popup", "camerahomesees", "camerahome", "camerahomeback", "camerahomecall", "camerahomeend", "camerahomeother", "camerahomeunplug", "saysno", "notjoined", "nokey", "opening", "twice", "notmade", "queuelock",
                                 "rejoin", "rejoinpause", "rejoinsilent", "rejoinmutekept", "rejoinagain", "rejoinagain2", "rejoinagain3", "rejoinagain4", "rejoinagain5", "rejoinagain6", "rejoinagain7", "rejoincall", "rejoinlost", "rejoinself", "rejoinpulled", "rejoinend", "rejoinyank", "rejoinlate", "rejoinjam", "rejointired", "rejoinmark", "rejoinmend", "rejoinmend2", "stillfull", "notfull", "beginjam", "beginlost", "crossed", "rejoincamera", "rejoinpending", "rejoincovered", "rejoinring", "rejoinonce", "rejoinoff", "rejoinother", "otherphone", "rejoinendjam",
@@ -396,7 +396,7 @@ def on_call(_uc, at, _size, _):
     # the unit's CarPlay program
     elif n == "OpenProcess": assert arg(2) == Car.ID; r = 0 if STORY == "closed" else handle("DiPO.exe"); last_error = 5
     elif n == "ReadProcessMemory":
-        a, size = arg(1), arg(3)
+        a, size = arg(1), arg(3); Car.copied.append(size)
         assert files[arg(0)] == "DiPO.exe"
         if Car.lives and Dim.LIB <= a and a + size <= Dim.END: uc.mem_write(arg(2), bytes(uc.mem_read(a, size))); w32(arg(4), size); r = 1
         elif Car.lives and Car.LOW <= a and a + size <= Car.HIGH:
@@ -556,6 +556,7 @@ class Car:
     UNIT, OURS = (748, 480, 134, 86, 8, 60), (748, 856, 134, 153, 8, RATE)
     mem, lives, written, says, asked_menu, asked_phone, fingers, sent, lost = bytearray(HIGH), True, [], [], [], [], [], [], 0
     whole = False                                                            # a whole picture is sent next
+    copied = []                                                              # how much each read of it was
     writable, listed = STORY != "refused", 0xBF124 if not OLD and not NEW else 0      # listed: what leads into the library of a 3.2
     signalled, woken, locked, waits, todo, busy, slow = False, False, False, False, [], 0, 0
     answers, plays, phone_sends, stream, size, touches = True, True, True, False, None, []
@@ -1886,6 +1887,15 @@ def swipes():
     check("then a tap as ever", tap())
     said = re.findall(r"\[touch\] finger .*", the_log())
     check("the log, which other apps can read, does not tell where a finger was", said and not any(re.search(r"\d,\d", s) for s in said), said)
+
+
+def oldtouches():
+    """DiPO.exe keeps sixty touches that were not for the picture, and nobody touches the screen: they are not copied again and again"""
+    connected(); live(); advance(500); Car.touch(1, *[(5, 20 + i) for i in range(70)]); advance(3000); check("it keeps sixty", Car.get(Car.THREAD + 0x10C) - Car.get(Car.THREAD + 0x108) == 1200)
+    Car.copied.clear(); advance(1000); n = sum(x >= 100 and x % 20 == 0 for x in Car.copied)
+    check("none of them is copied in a second", n == 0, "%d times, %d bytes in %d reads in all" % (n, sum(Car.copied), len(Car.copied))); print("       read: %d bytes in %d reads" % (sum(Car.copied), len(Car.copied)))
+    way = [(600 - 10 * i, 500) for i in range(40)]; Car.touch(1, *way); advance(1000)
+    check("a swipe is seen all the same, though the list was full, and arrives whole", Car.touches == [(int(i < 39), x - 10, y - 56) for i, (x, y) in enumerate(way)], Car.touches); check("then a tap", tap())
 
 
 def broken():

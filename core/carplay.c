@@ -1043,11 +1043,29 @@ static int (*finger_call(void))(BYTE, const u32 *, u32)
 static u32 whole(u32 time) { u32 now = GetTickCount() + 1000; return now - (u16)(now - time); }
 static int apart(u32 a, u32 b) { int d = (int)(a - b); return d < 0 ? -d : d; }
 
+/* The touches that DiPO.exe keeps, copied only when there are new ones: this is asked 125 times a second, and mostly nobody touches the screen. A new one goes
+ * behind the last, so the end of the list moves; once it has KEPT_MOST of them the end stays, and the last one is another. DiPO.exe may be at work on the list
+ * during a copy, so what was found changed is copied once more the next time, and is taken as it is only then. */
+enum { KEPT_MOST = 60 };
+static struct { u32 first, end; int settled; touch t[64]; } fingered;      /* settled: 2 once the copy is what is there */
+static int kept_now(u32 first, u32 end)                /* how many there are in fingered.t */
+{
+  touch last;
+  int n = (int)(end - first) / (int)sizeof(touch);
+  if (n < 1 || n > 64) { fingered.settled = 0; return 0; }
+  if (fingered.settled && (first != fingered.first || end != fingered.end)) fingered.settled = 0;
+  if (fingered.settled == 2 && n >= KEPT_MOST && (!peek(end - sizeof last, &last, sizeof last) || memcmp(&last, &fingered.t[n - 1], sizeof last))) fingered.settled = 0;
+  if (fingered.settled == 2) return n;
+  if (!peek(first, fingered.t, (u32)n * sizeof(touch))) { fingered.settled = 0; return 0; }
+  fingered.first = first; fingered.end = end; fingered.settled++;
+  return n;
+}
+
 /* A touch is passed on when the page says that it was pressed. The unit does not tell the page of every swipe, so one that begins on the
  * picture is passed on without that; a tap is not, as it may be meant for something of the unit's over the picture. */
 static DWORD fingers(void *unused)
 {
-  static touch t[64];
+  const touch *t = fingered.t;
   int (*name_finger)(BYTE, const u32 *, u32) = 0;
   int done = 0, waits = 0, named = 0, tried = 0, mode = PLACE_NONE;
   u32 before = 0, named_at = 0;
@@ -1056,16 +1074,14 @@ static DWORD fingers(void *unused)
   for (;; Sleep(carplay_live == LIVE_YES ? 8 : 200)) {
     u32 k[4] = { 0 }, thread, now = GetTickCount();
     int n = 0, i, from = -1;
-    if (full != mode) { mode = full; done = presses; waits = 0; before = now | 1; }      /* what was touched in the other place is not for this one */
+    if (full != mode) { mode = full; fingered.settled = 0; done = presses; waits = 0; before = now | 1; }      /* what was touched in the other place is not for this one */
     if (carplay_live == LIVE_YES && !tried++) name_finger = finger_call();
-    if (carplay_live != LIVE_YES || !name_finger) { waits = 0; done = presses; continue; }
+    if (carplay_live != LIVE_YES || !name_finger) { fingered.settled = 0; waits = 0; done = presses; continue; }
     if (full != PLACE_FULL) { waits = 0; done = presses; continue; }      /* in the tile a tap is for the page, and a swipe for the unit */
     int pressed = done != presses;
     thread = word(is.input + 8);
-    if (thread && peek(thread + 0x100, k, 16) && !k[0]) {
-      n = (int)(k[3] - k[2]) / (int)sizeof(touch);
-      if (n < 1 || n > 64 || !peek(k[2], t, (u32)n * sizeof(touch))) n = 0;
-    }
+    if (thread && peek(thread + 0x100, k, 16) && !k[0]) n = kept_now(k[2], k[3]);
+    else fingered.settled = 0;                             /* meanwhile the list is emptied, and can come to the same length again */
     if (k[0]) { done = presses; waits = 0; continue; } /* one is being passed on, and all further ones of that number */
     for (i = n - 1; i >= 0 && t[i].finger == t[n - 1].finger && (!before || (int)(whole(t[i].time) - before) > 0); i--) {
       if (t[i].down) from = i; else if (from >= 0) break;      /* the touch before, of the same number */
@@ -1090,6 +1106,7 @@ static DWORD fingers(void *unused)
     if (carplay_plane) trace(PATH_FINGER);
     /* shortcut: of a touch during which the 16 bits begin anew, what came after that and before this call is left out; matters once in thousands */
     int e = name_finger(1, &t[from].finger, t[from].time);
+    fingered.settled = 0;                                  /* it empties the list */
     /* not where it was: other apps can read the log, and places on a keyboard are what was typed */
     LOGD("[touch] finger %u from %u: %d; %d kept%s", t[from].finger, t[from].time, e, n, swipe ? "; a swipe that the page was not told of" : "");
   }
