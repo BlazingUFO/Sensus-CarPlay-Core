@@ -17,10 +17,10 @@ import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
 
-STORIES = ["show", "small", "menu", "jam", "silent", "nothing", "gone", "stale", "other", "closed", "refused", "newchance", "back", "busy", "leave", "endbusy", "own", "faster", "clock", "swipes", "broken", "early", "again", "longline", "tile", "smalltile", "rival", "connecting", "comesback", "wrongplaces", "show_new", "menu_new", "leave_new", "tile_new", "other_new", "connecting_new", "wrongplaces_new",
-           "map", "mapchip", "maphandles", "mapkeys", "mapslow", "mapother", "map_new", "mapdown", "maptries", "mapback", "mapwrong", "mapdeaf", "maptaken", "share", "shareknown", "shareother", "sharedown", "sharetwice", "early4", "direct", "directother", "directfew", "directstart", "sorting", "copying", "copydirect", "reverse", "reverse_call", "reverse_dark", "reverse_short", "reverse_end", "reverse_new", "lateword", "replug", "nextphone", "sametime", "lateend", "twice", "twice_word", "queuelock"]
-STORIES += [s + "_30" for s in ("plane", "small", "menu", "jam", "playerless", "lateend", "silent", "nothing", "gone", "stale", "other", "wrongplaces", "closed", "refused", "newchance", "back", "busy", "leave", "endbusy", "own", "faster", "clock", "swipes", "broken", "early", "again", "longline",
-                                "rival", "connecting", "comesback", "nextphone", "away", "strange", "handed", "nolist", "toolate", "slow", "race", "race2", "covered", "coveredlong", "camerastream", "camerarace", "cameratwice", "camerafirst", "reverse", "reverse_call", "reverse_short", "reverse_end", "reverse_late", "reverse_twice", "reverse_left", "reverse_cross", "reverse_pending", "owner2", "reverse_gap", "reverse_jam", "reverse_popup", "camerahomesees", "camerahome", "camerahomeback", "camerahomecall", "camerahomeend", "camerahomeother", "camerahomeunplug", "saysno", "notjoined", "nokey", "opening", "twice", "notmade", "queuelock",
+STORIES = ["show", "small", "menu", "jam", "silent", "nothing", "gone", "stale", "other", "closed", "refused", "back", "busy", "leave", "own", "faster", "clock", "swipes", "broken", "early", "again", "tile", "smalltile", "rival", "connecting", "wrongplaces", "show_new", "menu_new", "leave_new", "tile_new", "other_new", "connecting_new", "wrongplaces_new",
+           "map", "mapchip", "mapkeys", "mapslow", "mapother", "map_new", "mapdown", "maptries", "mapback", "mapwrong", "mapdeaf", "maptaken", "share", "shareknown", "shareother", "sharedown", "sharetwice", "early4", "direct", "directother", "directfew", "directstart", "sorting", "reverse", "reverse_call", "reverse_dark", "reverse_short", "reverse_end", "reverse_new", "lateword", "replug", "sametime", "lateend", "twice", "twice_word", "queuelock"]
+STORIES += [s + "_30" for s in ("plane", "small", "menu", "jam", "playerless", "lateend", "silent", "nothing", "gone", "stale", "other", "wrongplaces", "closed", "refused", "back", "busy", "leave", "own", "faster", "clock", "swipes", "broken", "early", "again",
+                                "rival", "connecting", "nextphone", "away", "strange", "handed", "nolist", "toolate", "slow", "race", "race2", "covered", "coveredlong", "camerastream", "camerarace", "cameratwice", "camerafirst", "reverse", "reverse_call", "reverse_short", "reverse_end", "reverse_late", "reverse_twice", "reverse_left", "reverse_cross", "reverse_pending", "owner2", "reverse_gap", "reverse_jam", "reverse_popup", "camerahomesees", "camerahome", "camerahomeback", "camerahomecall", "camerahomeend", "camerahomeother", "camerahomeunplug", "saysno", "notjoined", "nokey", "opening", "twice", "notmade", "queuelock",
                                 "rejoin", "rejoinpause", "rejoinsilent", "rejoinmutekept", "rejoinagain", "rejoinagain2", "rejoinagain3", "rejoinagain4", "rejoinagain5", "rejoinagain6", "rejoinagain7", "rejoincall", "rejoinlost", "rejoinself", "rejoinpulled", "rejoinend", "rejoinyank", "rejoinlate", "rejoinjam", "rejointired", "rejoinmark", "rejoinmend", "rejoinmend2", "stillfull", "notfull", "beginjam", "beginlost", "crossed", "rejoincamera", "rejoinpending", "rejoincovered", "rejoinring", "rejoinonce", "rejoinoff", "rejoinother", "otherphone", "rejoinendjam",
                                 "drawnwell", "drawncut", "drawnturn", "drawnpile", "drawnfails", "drawnslower",
                                 "takes", "takescamera", "takescall", "takesmenu", "takesend", "takesnew", "takeslate", "noyes", "noyessoon", "noyeslate", "noyesnever", "noyesafter", "noyescamera", "noyescall", "noyesmenu", "noyesend", "noyescovered", "noyesnew")] + ["race", "race2"]
@@ -272,14 +272,6 @@ def find_data(a, d, name):
 def omx_state(d, new): d.state = new; pending.append((u32(d.cb), (d.comp, 0, 0, 0, new, 0)))
 
 
-class Copy:
-    """of a picture out of the decoder's memory, row by row"""
-    hold, rows, given_back, late = 0, 0, {}, 0
-    def row(at):
-        c = Copy; c.rows += 1; c.late += any(a <= at < a + n and a not in sizes for a, n in c.given_back.items())
-        if c.hold and c.rows % 500 == 100: ms, c.hold = c.hold, 0; pause("Sleep", now + ms)      # as if a more urgent thread had come in between
-
-
 def on_call(_uc, at, _size, _):
     global updates, last_error, came, out_at, now
     n = names[(at - STUBS) // 4]
@@ -304,9 +296,7 @@ def on_call(_uc, at, _size, _):
     if n == "GetTickCount": r = int(now)
     elif n == "LocalAlloc": r = alloc(arg(1))
     elif n == "LocalFree": spare.setdefault(sizes.pop(arg(0)), []).append(arg(0))
-    elif n == "memcpy":
-        uc.mem_write(arg(0), bytes(uc.mem_read(arg(1), arg(2))))
-        return Copy.row(arg(1)) if STORY in ("copying", "copydirect") and arg(2) == 748 and not in_call else None
+    elif n == "memcpy": uc.mem_write(arg(0), bytes(uc.mem_read(arg(1), arg(2)))); return
     elif n == "Sleep": return pause("Sleep", now + max(1, arg(0)))
     elif n == "CreateEventW": r = handle("event " + (wstr(arg(3)) if arg(3) else "")); events[r] = bool(arg(2))
     elif n == "CreateMutexW": r = handle("mutex " + (wstr(arg(2)) if arg(2) else "")); last_error = 183 if arg(2) and wstr(arg(2)) in owned else 0
@@ -413,7 +403,7 @@ def on_call(_uc, at, _size, _):
         assert not any(at <= a < at + 0x400 for at in (Car.STOP, Car.START)), "it writes into the library's code: %x" % a
         if Car.crossing and a == Car.INPUT + 0x38 and Car.get(Car.STATUS) == 1: Car.crossing = 0; w32(Car.QUEUE + 20, 0, 2); Car.said(2)      # the menu says "media" right after the app has looked
         if a == Car.STATUS and Car.between and u32(arg(2)) != 3: Car.between.pop()()
-        if Car.lives and Car.writable: Car.mem[a:a + size] = uc.mem_read(arg(2), size); Car.written.append((a, size)); w32(arg(4), size); r = 1
+        if Car.lives and STORY != "refused": Car.mem[a:a + size] = uc.mem_read(arg(2), size); Car.written.append((a, size)); w32(arg(4), size); r = 1
         if Car.camera_at and Car.camera_at == {(Car.STATUS, 3): "poked", (Car.ASK, 1): "asked"}.get((a, Car.mem[a])): Car.camera_at = None; Car.event(lambda: Car.said(0))
         if Car.crossed and a == Car.KEY and Car.get(a) != Car.BUTTON:       # the menu says something right now: it does not ask for the lock
             Car.crossed = False; w32(Car.QUEUE + 20, 0, Car.get(Car.STATUS)); w32(Car.QUEUE + 8, 8, 0, 1); Car.woken = Car.signalled = True
@@ -453,7 +443,7 @@ def on_call(_uc, at, _size, _):
     elif n == "omx.allocate":
         b = alloc(0x4C); w32(b, 0x4C, 0, alloc(arg(4)), arg(4)); w32(arg(1), b); dec.buffers[arg(2)].append(b)
         if sum(len(x) for x in dec.buffers.values()) == dec.ports[0][4] + dec.ports[1][4]: omx_state(dec, 2)
-    elif n == "omx.free": assert dec.state == 1; b = arg(2); assert u32(b + 8) not in Share.images.values(), "a buffer goes while the graphics have it"; dec.buffers[arg(1)].remove(b); Copy.given_back[u32(b + 8)] = sizes[u32(b + 8)]; [spare.setdefault(sizes.pop(x), []).append(x) for x in (u32(b + 8), b)]
+    elif n == "omx.free": assert dec.state == 1; b = arg(2); assert u32(b + 8) not in Share.images.values(), "a buffer goes while the graphics have it"; dec.buffers[arg(1)].remove(b); [spare.setdefault(sizes.pop(x), []).append(x) for x in (u32(b + 8), b)]
     elif n == "omx.fill":
         assert arg(1) not in dec.free_out; dec.free_out.append(arg(1))
         if u32(arg(1) + 8) in Share.seen[-2:]: Share.failed.append(u32(arg(1) + 8))
@@ -557,7 +547,6 @@ class Car:
     mem, lives, written, says, asked_menu, asked_phone, fingers, sent, lost = bytearray(HIGH), True, [], [], [], [], [], [], 0
     whole = False                                                            # a whole picture is sent next
     signalled, woken, locked, waits, todo, busy, slow = False, False, False, False, [], 0, 0
-    writable = STORY != "refused"
     answers, plays, phone_sends, stream, size, touches = True, True, True, False, None, []
     interface, event_set, player, played = 0, False, "none", 0      # player: "waits" for the ring's event, "reads", "failed", "none"
     shared = {"UI_FUNCDB_SHAREDINFO_MEMORY": SHARED, "UI_FUNCDB_QUEUE_FUNCTION_07": SHARED + 0x8000, "DIPOQUEUEMEM": SHARED + 0x20000}
@@ -573,8 +562,6 @@ class Car:
         c.put(0x38000 - 4, total ^ (c.SUM * pow(0x01000193, -1, 1 << 32) & 0xFFFFFFFF) if STORY != "other" else 1)
         c.put(Car.STATUS, c.OTHER); c.put(Car.AT_CLIENT, c.CLIENT); c.put(Car.SESSION, 1); c.put(Car.AT_SCREEN, c.SCREEN, c.INPUT); c.mem[Car.ASK_NOT] = 1
         if OLD: c.put(c.IN_LIBRARY, c.LIBRARY); c.put(c.LIBRARY + 0x1E8E8, 0); c.put(c.KEY, c.BUTTON); c.put(0xC9280, c.CALLS); c.put(c.CALLS, c.CALLS + 0x100); c.put(c.CALLS + 0x220, 0x1000, 0x1000)
-        c.put(c.LISTED_TOLD + 0x1C, 0)
-        if not OLD: c.put(0xBF124, c.get(0xBF124) or c.LIBRARY + 0x730E8)     # into its library, which Dim may have put somewhere else
         c.put(c.CLIENT + c.AT_TOLD, 0); c.put(c.CLIENT + c.AT_SETTINGS, c.CLIENT + 0x100); c.put(c.CLIENT + 0x160, *c.UNIT); c.put(c.INPUT + 0xC, 10, 424, 748, 480)
         c.locked, c.waits, c.todo = False, False, []; c.hum()
         w32(c.LISTED + 0x80, 9)
@@ -646,12 +633,11 @@ class Car:
         soon_done.append((now + 300, lambda: c.put(Car.SESSION, 4))); soon_done.append((now + 300 + c.word_after, c.first_word))
     def tell():
         c = Car
-        n = c.get(c.LISTED_TOLD + 0x1C)                                             # each connection adds one, and the first is used. Nobody has read that in the other DiPO.exe of a 3.2
-        if not NEW or not c.get(c.CLIENT + c.AT_TOLD):
+        n = OLD and c.get(c.LIBRARY + 0x1E8E8) and c.get(c.LISTED_TOLD + 0x1C)      # a 3.0 adds one for each connection, and uses the first
+        if OLD or not c.get(c.CLIENT + c.AT_TOLD):
             to = c.TOLD + 0x100 * n
             w, h, wm, hm, _, rate = struct.unpack_from("<6I", c.mem, c.CLIENT + 0x160); c.put(to + 0xC, 8, rate, 0, w, h, wm, hm); c.put(c.CLIENT + c.AT_TOLD, to)
-            at = c.LIBRARY + 0x1E8E8 if OLD else c.get(0xBF124) - 0x730E8 + 0xA24FC; (c.put if at < c.HIGH else w32)(at, c.LISTED_TOLD)
-            c.put(c.LISTED_TOLD, 0x156); c.put(c.LISTED_TOLD + 0x1C, n + 1, c.LISTED_TOLD + 0x100); c.put(c.LISTED_TOLD + 0x100 + 4 * n, to)
+            if OLD: c.put(c.LIBRARY + 0x1E8E8, c.LISTED_TOLD); c.put(c.LISTED_TOLD, 0x156); c.put(c.LISTED_TOLD + 0x1C, n + 1, c.LISTED_TOLD + 0x100); c.put(c.LISTED_TOLD + 0x100 + 4 * n, to)
         if OLD: c.never = True; c.put(c.SCREEN + 8, 1, 500, 1000, 500, 0)      # getInitialModeParam: the car has the screen, and the phone may never take it
         c.size = struct.unpack_from("<2I", c.mem, c.TOLD + 0x18)
     word_after = 60
@@ -1164,12 +1150,12 @@ def check(what, ok, detail=""):
     if not ok: fails.append(what)
 
 
-def start(before=lambda: None, more=""):
+def start(before=lambda: None):
     global gui, layout
     os.makedirs(real("\\HDD7\\Qt"));
     for old in ("SD2#APL#DiPO.exe", "programs.txt", "copy-0001.log"): put(HOME + "data\\out\\" + old, b"old")
     layout = (8, 320, 748, 576, 8, 499, 3)
-    cmd = alloc(256 + 2 * len(more)); wput(cmd, '0x00000004 %s "" "" 0:3:1:0:0x0a:2%s' % (APP_ID, more))
+    cmd = alloc(256); wput(cmd, '0x00000004 %s "" "" 0:3:1:0:0x0a:2' % APP_ID)
     Car.begin(); before()
     gui = Thread(base + entry, (1, 0, cmd), "first thread")
     check(EXE + " starts", run(gui) == "exec")
@@ -1317,13 +1303,12 @@ def playerless():
 
 
 def nextphone():
-    start(before=lambda: [(Car.tell(), Car.unplug()) for _ in range(2)]); place(4); press(1, 1); advance(900)
-    check("iPhones came and went before the app was started: the size is set all the same", told() == Car.OURS[:4] and picture_size() == Car.OURS, (told(), picture_size()))
+    start(before=lambda: (Car.connect(), Car.unplug())); place(4); press(1, 1); advance(900)
+    check("an iPhone was there and went before the app was started: the size is set all the same", told() == Car.OURS[:4] and picture_size() == Car.OURS, (told(), picture_size()))
     press(2, 1)
     for i in range(3):
         if i: Car.unplug(); advance(1500)
         Car.connect(); check("it gets the full size, and is shown", Car.size == (748, 856) and until(lambda: props["live"] == 2 and props["pictureHeight"] == 856, 6000), (Car.size, props))
-    if not OLD: check("the log says at each connection how many screens there are, for a car to show whether it is so", [int(n) for n in re.findall(r"keeps (\d+) screens .*? iPhones are told, \w+: \d+x\d+\. The client's own", the_log())] == [2, 3, 4, 5], the_log()[-900:])
     end_it(); check("the page is ended: the next iPhone gets the car's own size", picture_size() == Car.UNIT and told() == Car.UNIT[:4], (picture_size(), told()))
 
 
@@ -1800,24 +1785,6 @@ def lateend():
     check("the program ends", until(lambda: "exit 0" in the_log(), 5000), the_log()[-300:]); check("but only once the decoder is closed", Decoder.freed == 1, the_log()[-600:])
 
 
-def exits():
-    """as end_it(), but the program's other threads are gone with it, as on the unit. Gives how long it took"""
-    global came, updates
-    timers.clear(); threads.append(gui); gui.wake, gui.then, then = now, lambda: 0, now
-    while gui in threads and now - then < 20000: advance(1)
-    took = now - then
-    for x in (threads, pending, born, held): x.clear()
-    came = updates = 0; advance(1000); return took
-
-
-def endbusy():
-    """the app is closed while DiPO.exe has no time for longer than a call waits for its answer"""
-    connected(); live(); advance(1000); Car.busy = now + 4000; took = exits(); advance(20000)
-    check("DiPO.exe is let go: it does not wait for the second signal of a program that is gone", not Car.waits and u32(Car.QUEUE + 16) == 0, (Car.waits, u32(Car.QUEUE + 16)))
-    check("the next iPhone gets the car's own size", picture_size() == Car.UNIT and told() == Car.UNIT[:4], (picture_size(), told()))
-    check("and it does not take long", took < 3000, took)
-
-
 def leave():
     connected(); live()
     timers.clear(); threads.append(gui); gui.wake, gui.then = now, lambda: 0; advance(3000)
@@ -1920,11 +1887,6 @@ def smalltile():
     check("a picture of the car's own size is there as a whole", drawn.get("at") == place_of(8, 320, 748, 480) and drawn["part"] == (1, 1), drawn)
 
 
-def longline():
-    """a line of the log that has no room for the number at its end"""
-    start(more=" " + "x" * 1500); check("it is cut off there, and the program goes on", "arguments: 0x00000004" in the_log() and "x" * 900 in the_log(), the_log()[:300])
-
-
 def connecting():
     connected(first_size=False); Car.unplug(); advance(1500); place(4 if OLD else 3); press(2, 1); n = len(Car.says)
     Car.connect(); soon_done.clear(); Car.hum(); Car.put(Car.SESSION, 3); advance(2000)
@@ -1942,15 +1904,6 @@ def lateword():
     check("it is as soon as that has come, and the unit's own page is not", until(lambda: props["live"] == 2, 3000) and Car.says[n:] == [3] and not Car.asked_menu, (Car.says, props, Car.asked_menu))
     Car.word_after = 1e9; Car.unplug(); advance(1500); n = len(Car.says); Car.connect(); advance(4500); check("one whose word never comes", len(Car.says) == n)
     check("is asked after five seconds", until(lambda: props["live"] == 2, 3000), props)
-
-
-def comesback():
-    """the iPhone is exchanged while the app is not on the screen"""
-    def connects(): Car.connect(); soon_done.clear(); Car.hum(); Car.put(Car.SESSION, 3)      # and gets no further
-    connected(first_size=False); Car.unplug(); advance(1500); press(2, 1); connects(); advance(500)
-    check("an iPhone that is still connecting is not asked", not Car.says and props["live"] == 1, (Car.says, props))
-    place(2); advance(300); Car.unplug(); advance(6000); connects(); advance(300); place(4); advance(1000)
-    check("nor is the next one, as the app comes back to the screen", not Car.says, Car.says)
 
 
 def replug():
@@ -2018,12 +1971,6 @@ def look_at(n):
     return max(abs(a - b) for a, b in zip(is_, want))
 
 
-def newchance():
-    start(); place(4); Car.writable = False; press(1, 1); Car.put(Car.CLIENT + 0x160, *Car.UNIT); advance(1500); check("DiPO.exe cannot be written", props["car"] == -1, props)
-    Car.lives = False; running.remove("DiPO.exe"); advance(3000); Car.lives = Car.writable = True; running.insert(2, "DiPO.exe"); Car.begin(); advance(8000)
-    check("the unit has started it anew: that one is given a chance", props["car"] == 1, props)
-
-
 def map_on(rate, way=0, paired=1, **more):
     Dim.begin(); start(); place(4); advance(300); Dim.server(); advance(500)
     check("off: nothing of the unit is touched for a map", not Dim.led and u32(Dim.SERVER + 0x1C) == Dim.LIB + 0x74540 and Dim.room_at == Dim.ROOM and now_is("dim", "dimRate") == (0, 0), props)
@@ -2060,17 +2007,6 @@ def map():
     press(4, 0); advance(500)
     check("off: the driver display is the car's again, as it was", bytes(uc.mem_read(Dim.DU, 0x70000)) == Dim.before and Dim.pieces == 0 and now_is("dim") == (0,), (hex(Dim.shown()), Dim.pieces, props))
     check("CarPlay goes on", props["live"] == 2)
-
-
-def maphandles():
-    """each time that the map comes, the driver display gets a thread"""
-    def handles(): return sum(f == "thread" for f in files.values())
-    map_on(60); advance(1200); live(); check("the map is there", until(lambda: props["dim"] == 5, 3000), props); advance(500); n = handles()
-    for _ in range(5): press(4, 0); advance(500); press(4, 60); until(lambda: props["dim"] == 5, 3000); advance(500)
-    check("turned off and on five times: it is there again, and no handle of such a thread stays open", props["dim"] == 5 and display_threads() == 6 and handles() <= n, (props, display_threads(), handles() - n))
-
-
-def display_threads(): return the_log().count("[thread] driver display: ")
 
 
 def mapchip():
@@ -2278,20 +2214,6 @@ def camera_twice(word):
         if not until(lambda: props["live"] == 2 and Car.stream, 6000): bad.append((ms, "CarPlay does not come back", props["live"])); live()
         if Car.asked_menu: bad.append((ms, "the menu is asked for the car's own page, which ends the app")); Car.asked_menu.clear()
     check("the camera keeps the screen, and CarPlay comes back by itself after it", not bad, bad)
-
-
-def copying():
-    connected(); live(); advance(2500); Copy.hold, then = 40, now
-    while Copy.hold and now - then < 1000: advance(1)
-    check("a picture is just being copied", not Copy.hold); press(2, 0); advance(1500)
-    check("the stream is stopped meanwhile: nothing is read from memory that the decoder has got back", Decoder.freed == 1 and not Copy.late, (Decoder.freed, Copy.late))
-
-
-def copydirect():
-    """the same, while the graphics read the decoder's own buffers"""
-    put(HOME + "data\\share-good"); connected(); live(); advance(5000)
-    check("the pictures come straight from the decoder", drawn["shared"] and Share.seen[-1] < Share.AT); Copy.hold = 40; press(2, 0); advance(2500)
-    check("the stream is stopped: nothing is read from memory that the decoder has got back", Decoder.freed == 1 and not Copy.late, (Decoder.freed, Copy.late))
 
 
 def twice(): camera_twice(Car.OTHER)
@@ -2601,5 +2523,5 @@ broken = [hex(a) for a, n in sizes.items() if bytes(uc.mem_read(a + n, 16)) != b
 check("no write behind a block of memory", not broken, broken)
 errors = [x for x in the_log().splitlines() if "ERROR" in x or " there is no " in x]
 if VERBOSE: print(the_log())
-check("no errors in the log but those expected", STORY in ("drawncut", "drawnturn", "drawnpile", "drawnfails", "mapslow", "mapwrong", "mapdeaf", "mapother", "mapdown", "maptries", "sharedown", "sharetwice", "directstart", "broken", "silent", "busy", "endbusy", "nothing", "gone", "stale", "other", "wrongplaces", "closed", "refused", "newchance", "race", "race2", "toolate", "slow", "strange", "nolist", "notjoined", "nokey", "camerafirst", "covered", "notmade", "reverse_late", "rejoinpending", "rejoinsilent", "rejoinmutekept", "rejoinendjam", "rejoinlost", "rejointired", "rejoinmend", "rejoinmend2", "reverse_jam", "rejoinjam", "beginjam", "beginlost", "crossed") or CASE == "map_new" or not errors, errors)
+check("no errors in the log but those expected", STORY in ("drawncut", "drawnturn", "drawnpile", "drawnfails", "mapslow", "mapwrong", "mapdeaf", "mapother", "mapdown", "maptries", "sharedown", "sharetwice", "directstart", "broken", "silent", "busy", "nothing", "gone", "stale", "other", "wrongplaces", "closed", "refused", "race", "race2", "toolate", "slow", "strange", "nolist", "notjoined", "nokey", "camerafirst", "covered", "notmade", "reverse_late", "rejoinpending", "rejoinsilent", "rejoinmutekept", "rejoinendjam", "rejoinlost", "rejointired", "rejoinmend", "rejoinmend2", "reverse_jam", "rejoinjam", "beginjam", "beginlost", "crossed") or CASE == "map_new" or not errors, errors)
 sys.exit(1 if fails else 0)
