@@ -180,7 +180,7 @@ the changes below it has run in an XC40 too.
 
 * **Asking for it** (`into.c`, `inside.c`, `map.c`). An iPhone draws a map of its own for a car's instrument cluster if the car names a second screen when it
   connects. The car's `DipoClient.dll` does not, so a piece of code is put into `DiPO.exe`'s memory, and two pointers in the library's server, which
-  it calls on the way, lead there. It adds the second screen, answers the iPhone's request for stream 111, reads that, has the library's own functions
+  it calls on the way, lead there. It adds the second screen, with its type (111: an iPhone does without, an Ottocast U2-Air did not get past its own page), answers the iPhone's request for stream 111, reads that, has the library's own functions
   decrypt it, and puts it into a ring. Before this, the places of the library that are used are compared by a checksum (`into.c`).
 * **Decoding** (`map_video.c`, `h264/`): on the processor, with FFmpeg's decoder, so that the video chip is CarPlay's alone. `dim_way(1)` has the chip do it.
 * **Drawing** (`display.c`). The driver display's map is a layer of the unit's display chip. Its two addresses are led to memory of our own, and

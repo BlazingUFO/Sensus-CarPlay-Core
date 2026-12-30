@@ -215,6 +215,7 @@ HERE u32 inside_on_info(inside *p, u32 *r)
   number(p, d, p->at.k_features, 0); number(p, d, p->at.k_fps, p->fps);
   number(p, d, p->at.k_width, p->width); number(p, d, p->at.k_height, p->height); number(p, d, p->at.k_wide, p->wide_mm); number(p, d, p->at.k_high, p->high_mm);
   word(p, d, LIB(p->at.k_uuid), p->id);
+  number(p, d, p->at.k_type, MAP_STREAM);              /* an iPhone tells the two screens apart by their uuid. A wireless adapter may go by the type */
   u32 key = text(p, p->key_url);
   if (key) word(p, d, key, p->url);
   drop(p, key);
