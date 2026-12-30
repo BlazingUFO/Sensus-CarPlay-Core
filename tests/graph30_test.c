@@ -343,7 +343,7 @@ static void own_thread(void)
 /* ---- direct.c, which has a test of its own: here it only says how it was asked ---- */
 volatile int direct_state;
 static volatile int begins, ends;                      /* once each for each thread that draws, before the first picture and after the last */
-static struct { volatile int checks, draws, seens, waits; int bad, says_on, refuses, scale_ms, seen_ms, fails, out_at_seen, on_way, stays; u32 rest, checked, drawn, came_at[200]; void *renderer; } Y;
+static struct { volatile int checks, draws, seens, waits; int bad, says_on, refuses, scale_ms, seen_ms, fails, out_at_seen, on_way, stays, late_ms; u32 rest, checked, drawn, came_at[200]; void *renderer; } Y;
 void direct_begin(void) { if (begins != ends || drawing) Y.bad++; begins++; }
 void direct_end(void) { if (begins != ends + 1 || drawing || Y.on_way) Y.bad++; ends++; }
 static void until_gone(plane_ours ours) { Y.waits++; for (int i = 0; ours(0) && i < 1000; i++) Sleep(1); }
@@ -359,6 +359,7 @@ int direct_draw(void *renderer, u32 at, plane_ours ours)
   if (direct_state < DIRECT_ON) return 0;
   if (W.in_renderer || !drawing || !inside || !samples_out() || renderer != G.ren || Y.on_way) Y.bad++;
   if (Y.refuses) { Y.refuses--; return 0; }
+  if (Y.late_ms) { Y.waits++; Sleep((DWORD)Y.late_ms); Y.late_ms = 0; return 0; }
   if (Y.stays == 1) { until_gone(ours); return ours(0) ? 0 : -1; }
   Y.drawn = at; if (Y.scale_ms) Sleep((u32)Y.scale_ms); Y.on_way = 1; Y.draws++;
   return 1;
@@ -453,6 +454,11 @@ static void directly(void)
     if (!(how / 2)) check("it is not counted as drawn", (int)I.drawn == drawn);
     graph30_close(); the_mode = 2; graph30_tidy(); check("all is given back", ALL_BACK() && !older && !W.read_late && !W.order_bad && begins == ends && !Y.bad);
   }
+  fresh(); W.steps = 1; wants_direct(DIRECT_ON); SHOWN(); picture(0); until(&Y.seens, 1, 1000); Sleep(30); { int last = W.last; Y.late_ms = 2 * INSIDE_MS + 300; picture(0); check("the scaler is at work for long", until(&Y.waits, 1, 1000)); graph30_close(); check("closing gives up waiting, and says so", strstr(said, "still on its way") != 0);
+    check("it comes back and wants the renderer to draw, which is not to be had any more: the thread just ends", until((volatile int *)&drawers, 0, 2000) && W.last == last && !samples_out() && !inside); }
+  for (int i = 0; i < KINDS; i++) things[i].refs = 0;
+  graph30_tidy(); been_up = 0; display = OFF; state = G30_NONE; blocks = 0; W.com = file_there = left_behind = 0; the_mode = 2;
+
   { int was = begins; fresh(); W.steps = 1; wants_direct(DIRECT_ON); SHOWN(); picture(0); until(&Y.seens, 1, 1000); check("each thread that draws begins once", begins == was + 1 && ends == was); graph30_close(); check("and ends once, after its last picture", ends == was + 1 && !Y.bad); }
 
   fresh(); W.steps = 1; wants_direct(DIRECT_SOON); up(); until_state(G30_PICTURE, 3000); picture(0); until(&Y.checks, 1, 1000); check("a picture of which only a part is shown: the place of that part is told", Y.checked == W.address && P.from && Y.checks == 1);

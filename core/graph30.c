@@ -657,9 +657,10 @@ static hr draw(void *sample, int newer)                /* by one thread at a tim
   trace(newer ? PATH_DRAW_OLDER : PATH_DRAW);
   drawn_since = now_not_0();
   int direct = may && d ? direct_draw(renderer(), *(u32 *)d, plane_is_ours) : 0;
-  hr r = direct ? 0 : M(mid.to_mem, 6, void *)(mid.to_mem, sample);
+  void *to = mid.to_mem;                               /* 0: down() has not waited for this any longer, and has left all where it was. Found by mazzarin (Stormbreaker 0.2.0) */
+  hr r = direct || !to ? 0 : M(to, 6, void *)(to, sample);
   drawn_since = 0;
-  if (direct < 0) { if (moved) *(u32 *)d -= (u32)P.from; return 0; }
+  if (direct < 0 || (!direct && !to)) { if (moved) *(u32 *)d -= (u32)P.from; return 0; }
   if (direct) { on_way = 1; direct_no = number_of(sample); } else if (!r) seen(number_of(sample), GetTickCount());
   if (!r && !direct && may && d) direct_check(renderer(), *(u32 *)d, readable, plane_is_ours);
   if (moved) *(u32 *)d -= (u32)P.from;
