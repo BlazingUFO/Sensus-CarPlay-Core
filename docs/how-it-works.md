@@ -128,7 +128,7 @@ In the tile nothing is passed on, see the open questions.
 
 ### Two fingers
 
-**Not tried in a car yet**, on no unit. Off until an app calls `carplay_fingers(2)`, and then from the iPhone's next connection on.
+**Zooming works in a car with an IHU 3.2.** On an IHU 3.0 nobody has told us yet. Off until an app calls `carplay_fingers(2)`, and then from the iPhone's next connection on.
 
 `DiPO.exe` tells the iPhone of a touch screen for one finger, and passes on one. Its `DipoClient.dll` sends each report through a pointer. The core puts a
 piece of code into `DiPO.exe`'s memory (`into.c`) and has that pointer lead there (`inside.c`):
@@ -138,8 +138,6 @@ piece of code into `DiPO.exe`'s memory (`into.c`) and has that pointer lead ther
   nothing has to be waited for. A report has 12 bytes then.
 * **Nothing of `DiPO.exe`'s that can go is read directly**, as the iPhone may be unplugged during a touch: its touches are copied with `ReadProcessMemory`, which
   says no where a plain read would end the program, and where the picture is is noted for our code by the app (`tell_place()` in `pinch.c`). If anything is missing, the first finger goes on alone.
-* Two fingers that go the same way to the side, 110 dots within 1.2 seconds, are a slide: the iPhone is told that both are gone, and `carplay_slides`
-  goes up. The example then asks for the home screen, or, where the unit has no function for that, does what the car's icon in CarPlay does.
 
 What an iPhone was told stays true until it goes: one that connected before gets reports for one finger, as ever.
 
@@ -149,8 +147,8 @@ compared by a checksum. There are two that are known, one of an IHU 3.2 and one 
 In a car with an IHU 3.2 the first form of this (CarPlay Full 0.6.10) did nothing: it looked for the connection in a register that the library has set to 0 by then. The log now says
 what was not as expected (`[pinch] it asked what the car has`).
 
-What only a car can show: whether the head unit's screen reports both fingers all the time, whether the iPhone takes the description, and whether the slide leads
-out. In Apple Maps, zooming with two fingers needs iOS 26.
+A slide with two fingers that led back to the home screen was in here for a while (CarPlay Full 0.6.10 to 0.6.15, up to commit 1580863). It got in the way of zooming, so it was taken out. What it had found: `requestPageGroupView(false)`
+of `IVIExtension.dll` leads from full view to the home screen within 0.4 seconds, and nothing is known that leads to the screens beside it. In Apple Maps, zooming with two fingers needs iOS 26.
 
 ### Shared memory
 

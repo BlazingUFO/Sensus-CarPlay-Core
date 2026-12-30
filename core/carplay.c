@@ -1141,11 +1141,9 @@ static DWORD fingers(void *unused)
     if (k[0]) {                                        /* one is being passed on, and all further ones of that number */
       touch t2;
       if (k[3] - k[2] >= sizeof t2 && k[3] - k[2] <= sizeof fingered.t && peek(k[3] - sizeof t2, &t2, sizeof t2) && t2.down) second = t2.finger;
-      if (pinch_wakes) pinch_look();
       done = presses; waits = 0; continue;
     }
     if (second) {                                      /* the first one has let go. The other one was there with it: what it still does is no touch of its own */
-      if (pinch_wakes) pinch_look();
       if (n && t[n - 1].finger == second && t[n - 1].down && now - whole(t[n - 1].time) < 300) { before = whole(t[n - 1].time); done = presses; waits = 0; continue; }
       second = 0; before = now | 1;
     }

@@ -82,7 +82,6 @@ extern volatile int pinch_wakes;                       /* 1: the two below have 
 void pinch_beat(u32 now, int session);                 /* on carplay.c's thread */
 void pinch_end(void);                                  /* the app ends, after the car has its own size again */
 int touch_place(u32 *p);                               /* carplay.c: x, y, width, height of the picture, for touches; 0: not known */
-void pinch_look(void);                                 /* on the thread for the fingers */
 void pinch_gone(void), pinch_remembered(void);
 
 /* ---- map.c ---- */

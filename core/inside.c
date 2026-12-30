@@ -7,7 +7,7 @@
  *
  *   inside_info:     the description in the answer to /info is replaced by one with two fingers, and the screen's pointer leads to us, both or neither
  *   inside_report:   the second finger is taken from DiPO.exe's list and added to the report, on the library's own thread: nothing is asked again and
- *                    again, and nothing waits. Two that slide to the side together are not for the iPhone: they lead back to the car's own screen
+ *                    again, and nothing waits
  *
  * That it can be done at this pointer was found by mazzarin (Stormbreaker, GPL 2), and so were the places in the library of an IHU 3.0.
  *
@@ -148,7 +148,7 @@ HERE static void two_fingers(inside *p, const u32 *r)
   if (!p->pinch && p->fingers != TOLD_TWO) { p->fingers = TOLD_OWN; return; }
   p->fingers = (MEM(screen + p->at.report) == LIB(p->at.event) || MEM(screen + p->at.report) == ours) && describe(p, kept[1]) ? TOLD_TWO : TOLD_ONE;
   SYNC();
-  if (MEM(screen + p->at.report) == LIB(p->at.event)) MEM(screen + p->at.report) = ours;      /* also for one finger: then only the slide is looked for */
+  if (p->fingers == TOLD_TWO) MEM(screen + p->at.report) = ours;
 }
 
 typedef struct { u32 finger, time, down, x, y; } touch;
@@ -177,13 +177,6 @@ HERE static int second_now(inside *p, touch *is)
   }
   return 0;
 }
-HERE static int far(int d) { return d < 0 ? -d : d; }
-enum { SLIDE = 110, SLIDE_MS = 1200 };                 /* 110 dots are 2 cm */
-HERE static int slid(inside *p, int x, int y, const touch *t)      /* both came to the same side, about as far, and not much up or down */
-{
-  int ax = x - (int)p->began_at[0], ay = y - (int)p->began_at[1], bx = (int)(t->x - p->began_at[2]), by = (int)(t->y - p->began_at[3]), both = far(ax) + far(bx);
-  return far(ax) >= SLIDE && far(bx) >= SLIDE && (ax ^ bx) >= 0 && 2 * (far(ay) + far(by)) <= both && 4 * far(ax - bx) <= both;
-}
 HERE static void put(u8 *to, u32 number, u32 down, u32 x, u32 y) { to[0] = (u8)number; to[1] = (u8)down; to[2] = (u8)x; to[3] = (u8)(x >> 8); to[4] = (u8)y; to[5] = (u8)(y >> 8); }
 
 /* deviceEvent(screen, 2: a report, how it went, report, bytes, session), on the library's thread for its touch screen */
@@ -192,37 +185,20 @@ HERE u32 inside_on_report(inside *p, u32 *r)
   enum { REPORT = 2 };
   const u8 *from = (const u8 *)r[3];
   if (r[1] != REPORT || r[2] || r[13] != ONE_BYTES || r[14] != p->client_session) return LIB(p->at.event);
+  if (p->fingers != TOLD_TWO) return LIB(p->at.event);
   u32 down = from[0] & 1, x = from[1] | (u32)from[2] << 8, y = from[3] | (u32)from[4] << 8, there = 0;
-  if (!down) p->second = p->over = 0;                  /* the second one ends with the first: DiPO.exe passes nothing on after that */
-  else if (!p->over) {
-    touch t;
-    there = (u32)second_now(p, &t);
-    if (!there) p->second = 0;
-    else {
-      u32 placed = p->placed; SYNC();
-      u32 w = p->size[0], h = p->size[1], by_x = p->scale[0], by_y = p->scale[1];
-      t.x -= p->area[0]; t.y -= p->area[1];
-      SYNC();
-      if (!placed || !p->placed || t.x > w || t.y > h) there = 0;      /* the app is just writing it anew */
-      else {
-        int at_x = (int)(x * w >> 15), at_y = (int)(y * h >> 15);
-        u32 now = FN(u32 (*)(void), p->does[DO_TICKS])();
-        if (!p->second) { p->second = t.finger; p->since = now; p->began_at[0] = (u32)at_x; p->began_at[1] = (u32)at_y; p->began_at[2] = t.x; p->began_at[3] = t.y; }
-        p->last[0] = t.x * by_x >> 16; p->last[1] = t.y * by_y >> 16;
-        if (now - p->since < SLIDE_MS && slid(p, at_x, at_y, &t)) {
-          p->over = 1; p->slides++;
-          u32 client = MEM(LIB(p->at.client));
-          if (p->by_car && client && MEM(p->client_session + p->at.s_ui) == LIB(p->at.ui)) FN(f3, LIB(p->at.ui))(p->client_session, 0, client);
-        }
-      }
-    }
-  }
-  if (p->over) down = there = 0;
-  if (p->fingers == TOLD_TWO) {
-    put(p->report, 0, down, x, y); put(p->report + FINGER_BYTES, 1, there, p->last[0], p->last[1]);      /* one that is up is where it was last */
-    r[13] = TWO_BYTES;
-  } else { p->report[0] = (u8)down; for (int i = 1; i < ONE_BYTES; i++) p->report[i] = from[i]; }
-  r[3] = (u32)p->report;
+  touch t;
+  if (down) there = (u32)second_now(p, &t);
+  if (there) {
+    u32 placed = p->placed; SYNC();
+    u32 w = p->size[0], h = p->size[1], by_x = p->scale[0], by_y = p->scale[1];
+    t.x -= p->area[0]; t.y -= p->area[1];
+    SYNC();
+    if (!placed || !p->placed || t.x > w || t.y > h) there = 0;      /* the app is just writing it anew, or it is outside */
+    else { p->second = t.finger; p->last[0] = t.x * by_x >> 16; p->last[1] = t.y * by_y >> 16; }
+  } else p->second = 0;                                /* it ends with the first at the latest: DiPO.exe passes nothing on after that */
+  put(p->report, 0, down, x, y); put(p->report + FINGER_BYTES, 1, there, p->last[0], p->last[1]);      /* one that is up is where it was last */
+  r[13] = TWO_BYTES; r[3] = (u32)p->report;
   return LIB(p->at.event);
 }
 
@@ -253,7 +229,7 @@ HERE u32 inside_on_info(inside *p, u32 *r)
 HERE u32 inside_on_session(inside *p, u32 *r)           /* sessionCreated(server, session, ours): the library's client fills in the session's functions */
 {
   FN(f4, LIB(p->at.made))(r[0], r[1], r[2], r[3]);
-  p->client_session = r[1]; p->fingers = TOLD_NOTHING; p->missed = MISSED_NOTHING; p->second = p->over = 0;
+  p->client_session = r[1]; p->fingers = TOLD_NOTHING; p->missed = MISSED_NOTHING; p->second = 0;
   if (!p->room) return 0;                              /* there has been no map since DiPO.exe was started */
   if (MEM(r[1] + p->at.s_setup) != LIB(p->at.setup) || (p->at.async && MEM(r[1] + p->at.s_over) != LIB(p->at.over))) p->error = 2;
   else {

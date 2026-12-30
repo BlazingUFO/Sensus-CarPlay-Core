@@ -78,9 +78,8 @@ void screen_hole(int x, int y, int r);                 /* a round place left out
 extern void (*volatile video_came)(void);              /* called for each decoded picture, on the decoder's thread: only pass a signal on */
 extern volatile unsigned video_pictures, screen_drawn; /* how many have been decoded, and drawn */
 
-/* ---- two fingers on the picture in full view: zoom, where the iPhone's app has that (Apple Maps from iOS 26 on), and a slide to the side, which is not for
- * the iPhone: carplay_slides counts it, and your page leaves full view. Off until you ask for it; from the iPhone's next connection on. NOT TRIED IN A CAR
- * YET: if CarPlay takes no touches with it, turn it off and connect the iPhone again. ---- */
+/* ---- two fingers on the picture in full view: zoom, where the iPhone's app has that (Apple Maps from iOS 26 on). Off until you ask for it;
+ * from the iPhone's next connection on. Works in a car with an IHU 3.2. If CarPlay takes no touches with it, turn it off and connect the iPhone again. ---- */
 enum {
   PINCH_ONE = -2,                                      /* this iPhone could not be told of two fingers: it has one, as ever */
   PINCH_OTHER,                                         /* this unit's DipoClient.dll is not known. Nothing was changed */
@@ -88,9 +87,8 @@ enum {
   PINCH_REPLUG,                                        /* it had connected before: it has to be unplugged and connected again */
   PINCH_TWO                                            /* this iPhone knows of two */
 };
-extern volatile int pinch_state, carplay_slides;
+extern volatile int pinch_state;
 void carplay_fingers(int fingers);                     /* 2 or 1. Remembered for the next starts */
-void carplay_slide_by_car(int yes);                    /* 1: a slide also does what the car's own icon in CarPlay does. For a page that has no way out of full view */
 
 /* ---- the iPhone's own map on the driver display (DIM), whatever is open on the middle screen. Off until you ask for it. EXPERIMENTAL: it may
  * stutter, freeze or stop CarPlay, and the unit may restart. It is there from the iPhone's next connection on, in the place of the car's own map,

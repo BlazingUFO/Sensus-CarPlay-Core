@@ -49,7 +49,7 @@ Item {
         MouseArea {
             objectName: "touch"
             anchors.fill: parent
-            property bool inFull: false                // a finger that came down in full view and lets go on the home screen, as after a slide out, is no tap there
+            property bool inFull: false                // a finger that came down in full view and lets go on the home screen is no tap there
             onPressed: { inFull = plane.full; if (plane.showing && plane.full) plane.command(3, 1) }
             onClicked: if (!plane.full) { if (!inFull) plane.fullScreenAsked() } else if (plane.car === 2 && plane.live < 1) { if (plane.size === 0) plane.command(1, 1); plane.command(2, 1) }
         }

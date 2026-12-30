@@ -19,7 +19,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 STORIES = ["show", "small", "menu", "jam", "silent", "nothing", "gone", "stale", "other", "closed", "refused", "back", "busy", "leave", "own", "faster", "clock", "swipes", "broken", "early", "again", "tile", "smalltile", "rival", "connecting", "wrongplaces", "show_new", "menu_new", "leave_new", "tile_new", "other_new", "connecting_new", "wrongplaces_new",
            "map", "mapchip", "mapkeys", "mapslow", "mapother", "map_new", "mapdown", "maptries", "mapback", "mapwrong", "mapdeaf", "maptaken", "share", "shareknown", "shareother", "sharedown", "sharetwice", "early4", "direct", "directother", "directfew", "directstart", "sorting", "reverse", "reverse_call", "reverse_dark", "reverse_short", "reverse_end", "reverse_new", "lateword", "replug", "nextphone", "sametime", "lateend", "lastcall", "swapped", "secondchance", "fullline", "oldtouches", "camerareplug", "camerareplugsoon", "camerareplugafter", "camerareplugmoment", "stopcopy", "mapthreads", "twice", "twice_word", "queuelock"]
-STORIES += [s + unit for s in ("freedgone", "pinch", "pinchpulled", "pinchuntied", "pinchlate", "pinchother", "slide", "slideother", "slidecar", "otherleft") for unit in ("", "_new", "_30")]
+STORIES += [s + unit for s in ("freedgone", "pinch", "pinchpulled", "pinchuntied", "pinchlate", "pinchother", "together", "otherleft") for unit in ("", "_new", "_30")]
 STORIES += ["freed", "freed_30"]
 STORIES += [s + "_30" for s in ("older", "map", "mapthreads", "mapother", "mapdown", "maptries", "mapback", "mapwrong", "mapdeaf", "mapslow", "maptaken", "mapover", "mapforced", "mapnospare", "mapneeds", "mapdriver", "plane", "small", "menu", "jam", "playerless", "lateend", "silent", "nothing", "gone", "stale", "other", "wrongplaces", "closed", "refused", "back", "busy", "leave", "own", "faster", "clock", "swipes", "broken", "early", "again",
                                 "rival", "connecting", "swapped", "secondchance", "nextphone", "away", "strange", "handed", "nolist", "toolate", "slow", "race", "race2", "covered", "coveredlong", "camerareplug", "camerareplugsoon", "camerareplugafter", "camerareplughome", "camerareplugend", "camerareplugcall", "camerareplugmoment", "camerastream", "camerarace", "cameratwice", "camerafirst", "reverse", "reverse_call", "reverse_short", "reverse_end", "reverse_late", "reverse_twice", "reverse_left", "reverse_cross", "reverse_pending", "owner2", "reverse_gap", "reverse_jam", "reverse_popup", "camerahomesees", "camerahome", "camerahomeback", "camerahomecall", "camerahomeend", "camerahomeother", "camerahomeunplug", "saysno", "notjoined", "nokey", "opening", "twice", "notmade", "queuelock",
@@ -389,8 +389,7 @@ def on_call(_uc, at, _size, _):
     elif n == "CreateThread": r = handle("thread"); events[r] = False; born.append((arg(2), arg(3), r)); arg(5) and w32(arg(5), 0x500)
     elif n in ("CeSetThreadPriority", "AddVectoredExceptionHandler"): r = 1
     elif n == "LoadLibraryW": r = handle(wstr(arg(0)))
-    elif n == "GetProcAddressW": r = 0 if STORY == "slidecar" and "PageGroupView" in wstr(arg(1)) else stub(wstr(arg(1)))
-    elif "requestPageGroupView" in n: assert not arg(1) & 255, "true did nothing in a car"; Car.left += 1
+    elif n == "GetProcAddressW": r = stub(wstr(arg(1)))
     elif n == "??_FIPI_ExternalInterface@@QAAXXZ": uc.mem_write(arg(0), b"\1" * 0x600); Car.interface = arg(0)
     elif n == "?GetInstance@IPI_ExternalInterface@@KAPAV1@XZ": r = Car.interface
     elif n == "CreateToolhelp32Snapshot": r = handle([list(enumerate(running)), 0])
@@ -564,7 +563,6 @@ class Car:
     PHONE_SAYS, eager, took_at = 0xC9134, [], []                    # a 3.0's: the phone's last word of who has the screen, 1: it has it itself. eager: so many ms after each permission it takes the screen by itself; took_at: when it did, and who was noted as the owner
     UNIT, OURS = (748, 480, 134, 86, 8, 60), (748, 856, 134, 153, 8, RATE)
     mem, lives, written, says, asked_menu, asked_phone, fingers, sent, lost = bytearray(HIGH), True, [], [], [], [], [], [], 0
-    left = 0                                                                 # how often the page has asked for the home screen
     whole = False                                                            # a whole picture is sent next
     copied = []                                                              # how much each read of it was
     writable, listed = STORY != "refused", 0xBF124 if not OLD and not NEW else 0      # listed: what leads into the library of a 3.2
@@ -955,7 +953,6 @@ class Dim:
         elif n == "DATA_NEW": r = d.new(d.Data(uc.mem_read(a[1], a[2])))
         elif n == "DATA_AT": uc.mem_write(d.LIB + 0xAC000, bytes(th[a[0]][0])); r = d.LIB + 0xAC000
         elif n == "DATA_BYTES": r = len(th[a[0]][0])
-        elif n == "UI": assert a[0] == d.SESSION and a[2] == Car.CLIENT; d.to_car += 1
         elif n == "EVENT": assert a[:3] == [d.TOUCH, 2, 0] and a[5] == d.SESSION; d.reports.append(bytes(uc.mem_read(a[3], a[4])))
         elif n == "DICT_NUMBER": v = th[a[0]][0].get(d.key(a[1])); error(a[2], 0 if v is not None else 5); uc.reg_write(R[1], (v or 0) >> 32); r = (v or 0) & 0xFFFFFFFF
         elif n in ("DICT_TYPED", "LIST_TYPED"):
@@ -989,7 +986,7 @@ class Dim:
     def over():
         """the library ends the session"""
         d = Dim; d.went_on.clear(); d.enter(u32(d.SESSION + d.at["s_over"]), (d.SESSION, 3)); assert d.went_on[0][0] == "OVER"; d.is_there = False
-    reports, to_car, listens = [], 0, False                   # what goes to the iPhone; how often the car's icon in CarPlay was tapped; the library has begun with its touch screen
+    reports, listens = [], False                              # what goes to the iPhone; the library has begun with its touch screen
     went_on, strayed, answers = [], [], "map"            # what an iPhone does when it is asked for a whole picture: "map", "middle", "nothing"
     def asked(c):
         """as iOS has it: the screen is read from params, and is the middle one without that"""
@@ -1024,7 +1021,7 @@ class Dim:
     # two fingers: its touch screen
     def hello():
         """a session, and what the library does at its beginning"""
-        d = Dim; w32(d.SESSION + d.at["s_ui"], d.LIB + d.at["ui"]); d.went_on.clear(); d.enter(u32(d.SERVER + 0x24), (d.SERVER, d.SESSION, 3)); assert d.went_on == [("SESSION", [d.SERVER, d.SESSION, 3])], d.went_on
+        d = Dim; d.went_on.clear(); d.enter(u32(d.SERVER + 0x24), (d.SERVER, d.SESSION, 3)); assert d.went_on == [("SESSION", [d.SERVER, d.SESSION, 3])], d.went_on
         w32(d.TOUCH + d.at["report"], d.LIB + d.at["event"]); w32(d.TOUCH + d.at["context"], d.SESSION); d.listens = True
     def whose(at, session=None):
         """what lies there of the session. Seen by running the library's own function (3.2): r8 is 0 by then, and only its caller, 77 + 9 words further, still has the connection in r7"""
@@ -2060,7 +2057,7 @@ def pinch():
     check("two fingers that move apart arrive, both in the same report", len(got) == 50 and len(both) >= 45, (len(got), len(both)))
     off = [max(abs(g[0][1] - (a[i][0] - 10)), abs(g[1][1] - (b[i - 4][0] - 10)), abs(g[1][2] - (b[i - 4][1] - 56))) for i, g in enumerate(got) if g[1][0]]      # the second one came four steps later
     check("each where it is at that very step", max(off) <= 1, off)
-    check("both let go together", got[-1][0][0] == got[-1][1][0] == 0 and Car.left == 0 and "slid" not in the_log(), got[-1])
+    check("both let go together", got[-1][0][0] == got[-1][1][0] == 0, got[-1])
     got = two([(300, 300 + 5 * i) for i in range(30)], [(2, 2)] * 30)      # the other one is outside the picture
     check("one finger arrives as one, whatever is outside the picture", [g[0] for g in got] == [(int(i < 29), 290, 244 + 5 * i) for i in range(30)] and not any(g[1][0] for g in got), got[:3])
     check("then a tap", tap()); n = len(Dim.reports); check("in the same form", all(len(r) == 12 for r in Dim.reports) and n)
@@ -2106,28 +2103,13 @@ def pinchother():
     check("and touches go on as ever", pinch_phone() == Dim.OWN[:Dim.at["own_bytes"]] and tap())
 
 
-def slide_now(way, up=0): return two([(400 + way * 8 * i, 500 + up * i) for i in range(40)], [(300 + way * 8 * i, 560 + up * i) for i in range(40)])
-
-
-def slide():
-    pinch_on(); pinch_phone(); got = slide_now(1); down = [bool(g[0][0] or g[1][0]) for g in got]
-    check("two fingers that slide to the side together ask the unit for its home screen, once", (Dim.to_car, Car.left) == (0, 1), (Dim.to_car, Car.left))
-    check("the iPhone has both let go at that moment, and hears no more of it", True in down and False in down and not any(down[down.index(False):]) and down.index(False) < 25, down)
-    place(3); advance(1000); check("the log says how that went", "the slide led to state 3" in the_log(), the_log()[-300:]); place(4); advance(2700)
-    check("and to the other side too", slide_now(-1) and (Dim.to_car, Car.left) == (0, 2), (Dim.to_car, Car.left)); place(3); advance(300); place(4); advance(300); slide_now(1, up=8); check("not when they go down as much", Car.left == 2, Car.left)
-    two([(300 - 5 * i, 500) for i in range(40)], [(400 + 5 * i, 500) for i in range(40)]); check("nor when they go apart", Car.left == 2, Car.left)
-    two([(100 + 10 * i, 500) for i in range(40)], [(400, 700)] * 40); check("nor when only one moves", Car.left == 2, Car.left)
-    two([(100 + 10 * i, 500) for i in range(40)], [(2, 2)] * 40); check("nor with one finger", Car.left == 2 and tap(), Car.left)
-
-
-def slideother():
-    """a unit that stays where it is"""
-    pinch_on(); pinch_phone(); slide_now(1); advance(2700); check("the log says that it led nowhere", "the slide led nowhere" in the_log(), the_log()[-300:])
-    slide_now(1); check("the next one asks again, in the same way", (Dim.to_car, Car.left) == (0, 2), (Dim.to_car, Car.left)); check("then a tap", tap())
-
-
-def slidecar():
-    pinch_on(); pinch_phone(); slide_now(1); check("a unit without that way: the slide does what the car's icon in CarPlay does, once", Car.left == 0 and Dim.to_car == 1, (Car.left, Dim.to_car)); check("then a tap", tap())
+def together():
+    """two fingers that go to the side together are the iPhone's, like any others: both arrive to the end, and the page stays"""
+    pinch_on(); pinch_phone()
+    for way in (1, -1):
+        got = two([(400 + way * 8 * i, 500) for i in range(40)], [(300 + way * 8 * i, 560) for i in range(40)]); both = [g for g in got if g[1][0]]
+        check("both arrive, all the way", len(got) == 40 and len(both) >= 34 and all(g[0][0] for g in got[:-1]) and got[-1][0][0] == got[-1][1][0] == 0, (len(got), len(both), got[-2:]))
+    check("full view stays, and a tap arrives", props["layoutState"] == 4 and props["live"] == 2 and tap(), props)
 
 
 def otherleft():

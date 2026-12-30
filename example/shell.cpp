@@ -67,8 +67,6 @@ static QMetaObject shell_meta = { { 0 /* QObject's, set at start */, &shell_stri
 typedef void (*register_fn)(void *ui, void *name, void *spoken, void *picture, int slider, unsigned, unsigned, unsigned, int);
 static register_fn register_app;
 static wchar_t tile_picture[320];
-typedef void (*home_fn)(const void *ui, bool);
-static home_fn home_view;                              /* QIVIBuiltInSystemUI::requestPageGroupView: from full view to the home screen. 0: this unit has none */
 
 static void put_text(void *at, const wchar_t *s) { new (at) QString(QString::fromWCharArray((const ushort_t *)s, (int)ihu_wcslen(s))); }
 
@@ -258,30 +256,11 @@ private:
     if (shown != ((carplay_plane ? last.layoutState == 4 : open()) && carplay_live == LIVE_YES ? carplay_w * 4096 + carplay_h : 0)) show();
     if (!video_came) onPicture();                      /* only where its signal could not be connected */
     if (under != carplay_plane) { under = carplay_plane; set("under", under); }
-    if (slides != carplay_slides) { slides = carplay_slides; onSlide(); }
     if (beats++ % 20) return;
-    if (slid) afterSlide();
     if (carplay_link == LINK_OTHER) set("sum", (int)carplay_sum);
     set("car", carplay_link); set("size", carplay_size); set("live", carplay_live);
     set("dim", dim_state); set("dimRate", dim_rate); set("dimChip", dim_chip); set("route", carplay_route); set("lent", carplay_lent);
     if (pinch != pinch_state) { pinch = pinch_state; set("pinch", pinch); }
-  }
-
-  /* two fingers slid to the side: back to the home screen. In a car with an IHU 3.2 requestPageGroupView(false) led there within 0.4 seconds; true opens the view with four tiles, and
-   * what the car's icon in CarPlay does led nowhere. That is only for a unit without this request: inside.c has done it by now */
-  enum { SLID_FOR = 2500 };
-  void onSlide()
-  {
-    LOG("[view] a slide with two fingers, state %u: %s", last.layoutState, home_view ? "the home screen is asked for" : "as the car's icon in CarPlay");
-    if (last.layoutState != 4) return;
-    if (!slid) slid = GetTickCount() | 1;
-    if (home_view && sysui) home_view(sysui, false);
-  }
-  void afterSlide()                                    /* only for the log */
-  {
-    u32 ms = GetTickCount() - slid;
-    if (last.layoutState != 4) { LOG("[view] the slide led to state %u after %u ms", last.layoutState, ms); slid = 0; }
-    else if (ms >= SLID_FOR) { LOG("[view] the slide led nowhere"); slid = 0; }
   }
 
   void watch()
@@ -315,8 +294,6 @@ private:
   int shown;                                           /* the size of the picture that is on the screen, 0: none */
   int under = 0;                                       /* carplay_plane, as the page has it */
   int pinch = 99;                                      /* pinch_state, as the page has it. 99: it has not been told yet */
-  u32 slid = 0;                                        /* when two fingers slid to the side, until it is known whether that led out */
-  int slides = 0;                                      /* carplay_slides, as far as they have been answered */
   SystemUI_LayoutInfo last;
 };
 
@@ -363,8 +340,6 @@ static bool load_ivi()
     if (!*f->slot) { LOG("[view] IVIExtension.dll has no %s", f->name); return false; }
   }
   register_app = (register_fn)GetProcAddressW(m, L"?registerAppDescriptions@QIVIBuiltInSystemUI@@QAAXVQString@@00W4SliderType@1@III_N@Z");
-  home_view = (home_fn)GetProcAddressW(m, L"?requestPageGroupView@QIVIBuiltInSystemUI@@QBAX_N@Z");
-  if (!home_view) home_view = (home_fn)GetProcAddressW(m, L"?requestPageGroupView@QIVIBuiltInSystemUI@@QAAX_N@Z");
   if (!register_app) LOG("[view] IVIExtension.dll cannot register a name for the tile");
   wsprintfW(tile_picture, L"%sapp\\tile_icon.png", g_base);
   LOG("[view] IVIExtension.dll loaded");
@@ -379,7 +354,6 @@ ViewShell *shell_start(QQuickView *view)
   shell_meta.d.superdata = qobject_meta_import;
   ViewShell *shell = new (ihu_alloc(sizeof(ViewShell) + 64)) ViewShell(view, sysui);
   the_shell = shell;
-  carplay_slide_by_car(!home_view);
   if (link_signal(shell, "2came()", shell, "1onPicture()", "a new picture", Qt::QueuedConnection)) video_came = picture_came;      /* queued: from the decoder's thread to the window's */
   link_signal(view->object(), "2frameSwapped()", shell, "1onFrame()", "frameSwapped");
   if (screen_start()) link_signal(view->object(), "2afterRendering()", shell, "1onDraw()", "afterRendering", Qt::DirectConnection);

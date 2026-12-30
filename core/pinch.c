@@ -1,20 +1,20 @@
-/* pinch.c - two fingers on the iPhone's picture: zoom, and a slide to the side that leaves full view. Off until the page asks for it.
+/* pinch.c - two fingers on the iPhone's picture: zoom. Off until the page asks for it.
  *
  * inside.c does all of it in the unit's DiPO.exe, on the way of each touch; here is only what turns it on and tells how it stands. Nothing of this
  * file costs anything while it is off. */
 #include "internal.h"
 #include "inside.h"
 
-volatile int pinch_state, carplay_slides, pinch_wakes;
-static volatile int on, by_car, changed;               /* from the page */
+volatile int pinch_state, pinch_wakes;
+static volatile int on, changed;                       /* from the page */
 static volatile u32 where;                             /* our memory in DiPO.exe once it has our wishes; 0: not yet */
 #define AT(what) (where + (u32)__builtin_offsetof(inside, what))
 enum { SAID_BY = 5000 };                               /* an iPhone that is connected for so long has asked for all that it wants to know */
 
 static int tell(void)
 {
-  u32 wish[2] = { (u32)on, (u32)by_car };              /* pinch, by_car */
-  return dipo_poke(AT(pinch), wish, sizeof wish);
+  u32 wish = (u32)on;
+  return dipo_poke(AT(pinch), &wish, 4);
 }
 /* Where the picture is, for the second finger. It is read here, where a place in DiPO.exe that is gone is only an error, and noted for our code there, which so follows none of DiPO.exe's pointers for it */
 static u32 before[5];                                  /* what was noted, and in which memory of ours; there 0: nothing */
@@ -59,23 +59,10 @@ void pinch_beat(u32 now, int session)                  /* on carplay.c's thread.
 }
 void pinch_gone(void) { where = 0; if (on) pinch_state = PINCH_WAITS; }
 
-/* on the thread for the fingers, 125 times a second while one is down */
-void pinch_look(void)
-{
-  static u32 known, before;
-  u32 n;
-  if (!where || !dipo_peek(AT(slides), &n, 4)) return;
-  if (known != where) { known = where; before = n; }
-  if (n == before) return;
-  before = n; carplay_slides++;
-  LOG("[pinch] two fingers slid to the side: %s", by_car ? "the car was asked for its own screen" : "the page is told");
-}
-
 void carplay_fingers(int fingers)
 {
   on = fingers > 1; keep_mark(L"two-fingers", on);
   pinch_state = on ? PINCH_WAITS : PINCH_OFF;
   changed = 1; pinch_wakes = 1;
 }
-void carplay_slide_by_car(int yes) { by_car = yes != 0; if (on) changed = 1; }
 void pinch_remembered(void) { if (has_mark(L"two-fingers")) { on = 1; pinch_state = PINCH_WAITS; changed = 1; pinch_wakes = 1; } }

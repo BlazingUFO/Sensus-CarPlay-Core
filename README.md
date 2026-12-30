@@ -6,7 +6,7 @@ Shows the iPhone's CarPlay in your own app on a Volvo Sensus head unit: 748 × 8
 | | IHU 3.2 | IHU 3.0 |
 |---|---|---|
 | CarPlay in full view, with touches | yes | yes |
-| Two fingers: zoom, and a slide to the side. Off until an app asks for it | not tried in a car yet | not tried in a car yet |
+| Zoom with two fingers. Off until an app asks for it | yes | not tried in a car yet |
 | CarPlay comes back after the camera, a call or a message | yes | can fail, see [below](#ihu-30) |
 | CarPlay in the tile on the home screen, to look at | yes | no |
 | The iPhone's map on the driver display (experimental) | yes | yes, but only tried on a PC so far |
