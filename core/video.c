@@ -99,6 +99,7 @@ extern int omx_open;
 #endif
 static omx *dec;
 static volatile u32 at_state;
+static volatile int in_hand;                           /* taker() is at work on one of the decoder's buffers, without the lock */
 static volatile int broken;                            /* errors since the last picture */
 #define PORT_WORDS 24
 static u32 port[2][PORT_WORDS];
@@ -210,7 +211,9 @@ static int shut(void)
   LOG("[video] closing the decoder, %u pictures were given to it, %u kB", fed, fed_bytes >> 10);
   if (at_state == STATE_RUN && !go_to(STATE_IDLE, "idle")) reached(STATE_IDLE, "idle");
   if (at_state == STATE_IDLE) go_to(STATE_LOADED, "loaded");
-  lock_in(&lk); picture_mode = 0; lock_out(&lk);
+  lock_in(&lk); picture_mode = 0; lock_out(&lk);       /* from here on taker() takes no other one in hand */
+  for (int i = 0; in_hand && i < 500; i++) Sleep(1);
+  if (in_hand) LOGE("[video] a picture is still being copied after half a second");
   for (int i = 0; i < MOST; i++) {
     if (in_all[i]) dec->release(dec, first_port, in_all[i]);
     if (out_all[i]) dec->release(dec, first_port + 1, out_all[i]);
@@ -640,9 +643,9 @@ static DWORD taker(void *unused)
     for (;;) {
       omx_buffer *b = 0;
       int run;
-      lock_in(&lk); if (back_out != back_in) b = out_all[back[back_out++ % 64]]; run = picture_mode; lock_out(&lk);
+      lock_in(&lk); if (back_out != back_in) b = out_all[back[back_out++ % 64]]; run = picture_mode; in_hand = b && run; lock_out(&lk);
       if (b) { if (run) refill(b); continue; }
-      lock_in(&lk); run = picture_mode; if (out_got != out_put) b = out_full[out_got++ % 64]; lock_out(&lk);
+      lock_in(&lk); run = picture_mode; if (out_got != out_put) b = out_full[out_got++ % 64]; in_hand = b && run; lock_out(&lk);
       if (!b) break;
       if (!run) continue;
       if (b->filled) {
