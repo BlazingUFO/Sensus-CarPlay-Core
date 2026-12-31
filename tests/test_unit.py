@@ -1153,6 +1153,7 @@ class Plane:
         return int(p.joins)
     def give(at, n, *_):
         p, b = Plane, bytes(uc.mem_read(at, n)); assert p.due, "nothing is expected"
+        if p.state == p.FAILED: return 0              # as graph30_give() does
         if p.state == p.NONE or p.old: p.early.append(b)
         else: p.take(b)
         return 0

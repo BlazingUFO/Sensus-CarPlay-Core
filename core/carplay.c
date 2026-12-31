@@ -304,6 +304,13 @@ STEP const char *what_is_wrong(const picture_way *way, u32 now)
   return ring_count.pictures - shot.given > SOME && now - shot.decoded_at > (none ? way->first_ms : SILENT_MS) ? "pictures come, but none can be decoded" : 0;
 }
 
+static __attribute__((noinline)) void touches_here(void)      /* DiPO.exe is told where the picture is */
+{
+  const u32 a[4] = { (u32)carplay_x, (u32)carplay_y, (u32)carplay_w, (u32)carplay_h };
+  touch_area(a);
+  if (dipo.input && !dipo_word(dipo.input + 0x38)) dipo_poke_word(dipo.input + 0x38, 1);
+}
+
 /* OURS: do the pictures come, and are they seen? */
 STEP void watch(const picture_way *way, const rejoin_way *again, u32 now, int covered)
 {
@@ -315,16 +322,13 @@ STEP void watch(const picture_way *way, const rejoin_way *again, u32 now, int co
   int opens = way->under && way->opening() && now - shot.asked_at < OPENING_MOST_MS;
   speed(way, now);
   if (video_pictures != shot.decoded) {
+    if (shot.state != SEEN && carplay_w) touches_here();      /* before anybody is told of the picture: a tap right after that would be lost until the next look */
     shot.returned = 0; shot.decoded = video_pictures; shot.decoded_at = now; shot.given = ring_count.pictures; carplay_live = LIVE_YES;
     if (now - shot.since > LONG_MS) shot.tries = 0;
     shot.state = SEEN;
   }
   if (opens) await_first(OPENING, now); else if (shot.state == OPENING) shot.state = ASKED;      /* its times go on from the last look at the opening */
-  if (carplay_w && looked == now) {
-    const u32 a[4] = { (u32)carplay_x, (u32)carplay_y, (u32)carplay_w, (u32)carplay_h };
-    touch_area(a);
-    if (dipo.input && !dipo_word(dipo.input + 0x38)) dipo_poke_word(dipo.input + 0x38, 1);
-  }
+  if (carplay_w && looked == now) touches_here();
   if (now - reported > (now - shot.since < LONG_MS ? 1000u : 10000u)) {
     reported = now;
     LOGD("[ring] %u pictures, %u kB, the largest %u; decoded %u, drawn %u; used %u, %u kept from the unit's player; %u MB free", ring_count.pictures, ring_count.bytes >> 10, ring_count.most, video_pictures, way->shown(), ring_used(), ring_count.hidden, unit_free_memory());
