@@ -27,6 +27,7 @@ STORIES += [s + "_30" for s in ("older", "map", "mapthreads", "mapother", "mapdo
                                 "drawnwell", "drawncut", "drawnturn", "drawnpile", "drawnfails", "drawnslower",
                                 "takes", "takescamera", "takescall", "takesmenu", "takesend", "takesnew", "takeslate", "noyes", "noyessoon", "noyeslate", "noyesnever", "noyesafter", "noyescamera", "noyescall", "noyesmenu", "noyesend", "noyescovered", "noyesnew",
                                 "adapter", "adaptersoon", "adapterlate", "adapterterms", "adaptertwice", "adapternever", "adapteralways", "adaptercamera", "adaptercall", "adaptercovered", "adaptermenu", "adapterend", "adapterpulled", "adapterhome", "adapterleft", "adapterstop", "adapterstopgo", "adapterslow", "adapternew", "adapterseen")] + ["race", "race2"]
+STORIES += [s + unit for s in ("ownpage", "ownaway", "ownaside", "ownbusy", "ownasked", "owntile", "ownopen", "ownstale", "ownlast", "owndown", "ownturn") for unit in ("", "_30")]
 if "--shard" in sys.argv:                                                     # 2/6: only the second sixth of them, for several PCs at once
     i = sys.argv.index("--shard"); at, of = map(int, sys.argv[i + 1].split("/")); del sys.argv[i:i + 2]
     if not 1 <= at <= of: sys.exit("--shard is like 2/6")
@@ -1981,6 +1982,130 @@ def own():
     check("the unit's own CarPlay view asks for the large picture: its player gets none of it", Car.stream and len(Car.sent) > 50 and Car.played == 0 and Car.player == "waits", (len(Car.sent), Car.played, Car.player))
 
 
+def told_the_cars(): return told() == Car.UNIT[:4]
+
+
+def ownpage(tile=2):
+    """the car's own CarPlay is opened from the home screen, and the app goes on running behind it"""
+    connected(); live(); advance(2000); Car.menu(Car.OTHER); place(tile); advance(1500)
+    check("the home screen: the full size stays", told() == Car.OURS[:4], told())
+    Car.menu(3); advance(300)
+    check("the car's own CarPlay is opened: iPhones get its size at once, even if the app is ended now", told_the_cars(), told())
+    advance(1000); check("and that is kept for the next start", os.path.exists(real(HOME + "data\\theirs")) and not os.path.exists(real(HOME + "data\\full-try")))
+    Car.unplug(); advance(1500); Car.menu(Car.OTHER); advance(1500); Car.connect(); advance(2000)
+    check("the iPhone is unplugged and connected again: it has the car's size, touches with it", Car.size == Car.UNIT[:2] and picture_size() == Car.UNIT and told_the_cars(), (Car.size, picture_size(), told()))
+    n, played = len(Car.sent), Car.played; Car.menu(3); advance(4000)
+    check("and the car's own CarPlay shows it", Car.stream and len(Car.sent) - n > 50 and Car.played - played > 50 and Car.player in ("waits", "reads"), (Car.stream, len(Car.sent) - n, Car.played - played, Car.player))
+    Car.menu(Car.OTHER); place(4); advance(1000)
+    check("this app is in full view again: the next iPhone gets the full size", now_is("size") == (1,) and told() == Car.OURS[:4] and not os.path.exists(real(HOME + "data\\theirs")), (props, told()))
+    Car.unplug(); advance(1500); Car.connect()
+    check("and is shown in full", until(lambda: props["pictureHeight"] == 856, 9000) and Car.size == (748, 856) and picture_size() == Car.OURS, (props, Car.size))
+    Car.menu(3); place(tile); advance(1500); end_it()
+    check("the car's own CarPlay is opened again, and the app ends: its size is there", picture_size() == Car.UNIT and told_the_cars(), (picture_size(), told()))
+
+
+def ownaway():
+    """this app is closed and the iPhone is unplugged, in either order. The next one that is plugged in comes up on the car's own CarPlay page by itself, so it gets the size for that"""
+    connected(); live(); advance(1000); full = lambda: told() == Car.OURS[:4]
+    def gone(first): drops = lambda: (Car.car_takes(0), advance(300), Car.unplug(), advance(1500)); (drops(), place(2)) if first else (place(2), advance(1500), drops()); advance(1500)
+    def own_page(name):
+        n, played = len(Car.sent), Car.played; Car.connect(); advance(900); Car.menu(3); advance(4000)
+        check(name + ": the car's own CarPlay shows the next one", Car.size == Car.UNIT[:2] and Car.stream and len(Car.sent) - n > 50 and Car.played - played > 50, (Car.size, Car.stream, len(Car.sent) - n, Car.played - played, Car.player))
+    gone(True); check("unplugged, then this app is closed: the next iPhone gets the car's size", told_the_cars() and picture_size() == Car.UNIT, (told(), picture_size()))
+    check("this app was the one that showed CarPlay last, so its next start has the full size", not os.path.exists(real(HOME + "data\\theirs")))
+    place(3); advance(1000); check("opened again: the full size", full(), told()); place(2); advance(1500); check("and closed again: the car's", told_the_cars(), told())
+    own_page("then"); check("which is kept for the next start now", os.path.exists(real(HOME + "data\\theirs")))
+    Car.menu(Car.OTHER); place(4); advance(1000); Car.unplug(); advance(1500); check("in full view, and unplugged: the full size", full() and not os.path.exists(real(HOME + "data\\theirs")), told())
+    Car.connect(); check("the next one is shown in full", until(lambda: props["car"] == 2, 5000) and (press(2, 1), until(lambda: props["live"] == 2 and props["pictureHeight"] == 856, 9000))[1], (props, Car.size)); advance(1000)
+    gone(False); check("closed, then it is unplugged: the car's size", told_the_cars(), told()); own_page("then too")
+
+
+def ownaside():
+    """what does not count as closed: nothing has been plugged in yet, the camera or a call covers this app, or the iPhone stays there"""
+    full = lambda: told() == Car.OURS[:4] if Car.get(Car.CLIENT + Car.AT_TOLD) else picture_size() == Car.OURS
+    def shown(): Car.connect(); advance(1200); press(2, 1); check("an iPhone is shown in full", until(lambda: props["live"] == 2 and props["pictureHeight"] == 856, 9000), props)
+    start(); place(4); advance(1000); place(2); advance(3000); check("the first one after the start: the size of the page that was used last, which was this one", full(), (told(), picture_size()))
+    place(4); advance(500); shown(); advance(1000); Car.car_takes(0); advance(300); Car.unplug(); advance(1500)
+    for word, name in ((0, "the camera"), (1, "a call")):
+        Car.menu(word); place(2); advance(3000); check(name + " has the screen: the full size stays", full(), told()); Car.menu(Car.OTHER); place(4); advance(1000)
+    shown(); place(2); advance(5000); check("closed with the iPhone still there: also", full(), told())
+
+
+def ownbusy():
+    """this app is closed while DiPO.exe is busy, so the "CarPlay" that the app has noted there itself stays for a while. That is not the menu's word"""
+    connected(); live(); advance(1000); Car.slow = 7000; place(2); advance(5500)
+    check("closed, and DiPO.exe has not come to the app's word yet", Car.get(Car.STATUS) == 3, Car.get(Car.STATUS)); check("the full size stays", told() == Car.OURS[:4], told())
+    advance(4000); check("also afterwards, and for the next start", Car.get(Car.STATUS) == Car.OTHER and told() == Car.OURS[:4] and not os.path.exists(real(HOME + "data\\theirs")), (Car.get(Car.STATUS), told()))
+
+
+def ownasked():
+    """the car's own CarPlay has been opened with this app's tile behind it, and on the home screen again the page asks for the full size, as at a tap"""
+    connected(); live(); advance(1000); Car.menu(Car.OTHER); place(3); advance(1500); Car.menu(3); advance(1500); Car.menu(Car.OTHER); advance(1500); check("the car's own CarPlay was open: iPhones get its size", told_the_cars(), told())
+    press(1, 1); advance(1500); check("asked for: the full size, also at the next start", told() == Car.OURS[:4] and now_is("size") == (2,) and not os.path.exists(real(HOME + "data\\theirs")), (told(), props))
+    Car.menu(3); advance(500); check("the car's own CarPlay is opened once more: its size, as ever", told_the_cars() and os.path.exists(real(HOME + "data\\theirs")), told())
+
+
+def owntile():
+    """the same with the app's tile, which is still open behind it"""
+    ownpage(3)
+
+
+def ownopen():
+    """after the car's own CarPlay the iPhone is unplugged, this app is opened, and only then the iPhone is plugged in again. The app's page waits for that in its tile, and goes to full view by itself"""
+    def opened(): place(3); advance(600); press(2, 1); advance(600)
+    def shown(name):
+        Car.connect(); until(lambda: props["car"] == 2, 5000); advance(400); place(4); press(2, 1)
+        check(name, until(lambda: props["live"] == 2 and props["pictureHeight"] == 856, 9000) and Car.size == (748, 856) and picture_size() == Car.OURS, (props, Car.size, picture_size()))
+    put(HOME + "data\\theirs"); start(); advance(1500); opened()
+    check("opened with nothing plugged in: this app is the page that was used last", not os.path.exists(real(HOME + "data\\theirs")))
+    shown("the iPhone that comes then has the full size"); advance(2000)
+    Car.menu(Car.OTHER); place(3); advance(1500); Car.menu(3); advance(500); check("the car's own CarPlay is opened with the tile behind it: iPhones get its size", told_the_cars(), told())
+    Car.unplug(); advance(1500); Car.menu(Car.OTHER); advance(2000); check("on the home screen again, the tile that had stayed open does not count", told_the_cars(), told())
+    Car.menu(3); advance(500); place(2); advance(600); opened(); check("nor does one that is opened while the menu still says that the car's own CarPlay is there", told_the_cars(), told())
+    Car.menu(Car.OTHER); advance(600); check("but as soon as it says something else", told() == Car.OURS[:4] and not os.path.exists(real(HOME + "data\\theirs")), told())
+    if not OLD: shown("and so has the next one")                                # a 3.0 asks the phone twice then: DiPO.exe does it too, as the car's own page was opened without one
+
+
+def ownstale():
+    """the menu's last word was "CarPlay" already: it says it again, and DiPO.exe passes over it"""
+    connected(); Car.menu(3); advance(1500); place(2); Car.menu(3); advance(500)
+    check("full view is left, and the menu's word for it may still come", told() == Car.OURS[:4], told())
+    advance(1000); check("none has come, so it is the car's own CarPlay: iPhones get its size", told_the_cars(), told())
+    place(4); advance(1000); check("in full view again: ours", told() == Car.OURS[:4], told())
+    place(2); advance(300); Car.menu(Car.OTHER); advance(4000)
+    check("the home screen, whose word comes a moment later: the full size stays", told() == Car.OURS[:4] and not os.path.exists(real(HOME + "data\\theirs")), told())
+
+
+def ownlast():
+    """the app was behind the car's own CarPlay when the unit was turned off, and is started again there"""
+    def behind(): global layout; layout = (0, 0, 0, 0, 0, 0, 2)
+    put(HOME + "data\\theirs"); start(before=behind); Car.connect(); advance(2000); Car.mem[Car.ASK_NOT] = 0; Car.menu(3); advance(4000)
+    check("the first iPhone has the car's size, and the car's own CarPlay shows it", Car.size == Car.UNIT[:2] and told_the_cars() and Car.played > 50, (Car.size, told(), Car.played))
+    Car.menu(Car.OTHER); place(4); advance(1000)
+    check("in full view the next one gets the full size", told() == Car.OURS[:4] and picture_size() == Car.UNIT and not os.path.exists(real(HOME + "data\\theirs")), (told(), picture_size()))
+    check("a mark says that it is being tried, as after a start", os.path.exists(real(HOME + "data\\full-try")))
+    advance(60000); check("and is gone after a minute", not os.path.exists(real(HOME + "data\\full-try")))
+
+
+def owndown():
+    """the unit went down with the full size within a minute of the last start. The app is started behind the car's own CarPlay this time, and opened later"""
+    put(HOME + "data\\theirs"); put(HOME + "data\\full-try"); start(); place(4); advance(2000)
+    check("the size is left alone in full view too", not Car.written and props["size"] == 0, (Car.written, props)); check("but only this once", not os.path.exists(real(HOME + "data\\full-try")))
+    press(1, 1); advance(600); check("and a tap sets it", picture_size() == Car.OURS, picture_size())
+
+
+def ownturn(tile=2):
+    """to the car's own CarPlay and back, and the iPhone is not unplugged: it has the full size all the time"""
+    connected(); live(); advance(1000)
+    for word in (Car.OTHER, 3):                                                # what the menu says as this app is opened again. 3: nothing new
+        Car.menu(Car.OTHER); place(tile); advance(1500); Car.menu(3); advance(3000)
+        check("the car's own CarPlay is open, and its player gets none of the large pictures", told_the_cars() and Car.played == 0 and Car.player != "failed", (told(), Car.played, Car.player))
+        if word != 3: Car.menu(word)
+        place(4); press(2, 1); drawn.pop("at", None)
+        check("back in this app: the whole picture", until(lambda: "at" in drawn and props["live"] == 2, 40000) and drawn["at"] == place_of(10, 56, 748, 856) and drawn.get("part", (1, 1)) == (1, 1), (drawn.get("at"), props))
+        advance(1000); check("touches land where the finger is, and the next iPhone gets the full size too", tap() and picture_size() == Car.OURS and told() == Car.OURS[:4], (picture_size(), told()))
+
+
 def faster():
     connected(); signal = Car.signal
 
@@ -3095,5 +3220,5 @@ broken = [hex(a) for a, n in sizes.items() if bytes(uc.mem_read(a + n, 16)) != b
 check("no write behind a block of memory", not broken, broken)
 errors = [x for x in the_log().splitlines() if "ERROR" in x or " there is no " in x]
 if VERBOSE: print(the_log())
-check("no errors in the log but those expected", STORY in ("adapteralways", "drawncut", "drawnturn", "drawnpile", "drawnfails", "mapslow", "mapwrong", "mapdeaf", "mapother", "mapdown", "maptries", "mapdriver", "sharedown", "sharetwice", "directstart", "broken", "silent", "busy", "lastcall", "secondchance", "nothing", "gone", "stale", "other", "wrongplaces", "pinchother", "closed", "refused", "race", "race2", "toolate", "slow", "strange", "nolist", "notjoined", "nokey", "camerafirst", "covered", "notmade", "reverse_late", "rejoinpending", "rejoinsilent", "rejoinmutekept", "rejoinendjam", "rejoinlost", "rejointired", "rejoinmend", "rejoinmend2", "reverse_jam", "rejoinjam", "beginjam", "beginlost", "crossed") or CASE == "map_new" or not errors, errors)
+check("no errors in the log but those expected", STORY in ("ownbusy", "ownturn", "adapteralways", "drawncut", "drawnturn", "drawnpile", "drawnfails", "mapslow", "mapwrong", "mapdeaf", "mapother", "mapdown", "maptries", "mapdriver", "sharedown", "sharetwice", "directstart", "broken", "silent", "busy", "lastcall", "secondchance", "nothing", "gone", "stale", "other", "wrongplaces", "pinchother", "closed", "refused", "race", "race2", "toolate", "slow", "strange", "nolist", "notjoined", "nokey", "camerafirst", "covered", "notmade", "reverse_late", "rejoinpending", "rejoinsilent", "rejoinmutekept", "rejoinendjam", "rejoinlost", "rejointired", "rejoinmend", "rejoinmend2", "reverse_jam", "rejoinjam", "beginjam", "beginlost", "crossed") or CASE == "map_new" or not errors, errors)
 sys.exit(1 if fails else 0)

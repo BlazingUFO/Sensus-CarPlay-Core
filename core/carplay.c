@@ -5,6 +5,7 @@
  * So nothing of that is done again here. Who does what:
  *   dipo.c      finds DiPO.exe, knows its build, reads and writes its memory
  *   size.c      writes a larger picture size (the unit has 748 x 480) to where DiPO.exe takes it from when an iPhone connects
+ *   page.c      which page the next iPhone is for: the car's own CarPlay needs the unit's size
  *   menu.c      makes the menu's call
  *   turn.c      whose the screen is: says "CarPlay is on the screen" so that the phone sends its picture, and lends the screen to the car
  *   ring.c      reads along in the ring, gives the pictures to a decoder of our own, and keeps large ones from the unit's player
@@ -14,6 +15,7 @@
  * An iPhone that was connected before the app was opened was told the unit's size. If the app asks for it, it is made to connect once more: rejoin30.c.
  * Everything is in memory: when the unit restarts, it is as it was. No file or setting of the unit is changed. */
 #include "marks.h"
+#include "page.h"
 #include "ring.h"
 #include "size.h"
 #include "touch.h"
@@ -53,6 +55,7 @@ int carplay_look(void)
   if (told[0] != dipo.session || told[1] != dipo.status || told[2] != dipo.owner || told[3] != dipo.stream)
     LOG("[car] iPhone %u, on the screen %u, owner %u, stream %u", told[0] = dipo.session, told[1] = dipo.status, told[2] = dipo.owner, told[3] = dipo.stream);
   turn_await_word();
+  if (!carplay_ending) page_look(carplay_where);
   int size = refused ? 0 : size_keep();
   if (size < 0) refused = 1;
   if (refused) size = size_wish = 0;
@@ -192,10 +195,8 @@ STEP int begin(const picture_way *way, const rejoin_way *again, u32 now, int go)
   int due = again ? again->due() : DUE_NOT;
   if (due == DUE_NOW) {
     looked = 0;
-    if ((carplay_live = again->go()) == LIVE_REJOIN) turn_to(REJOINING, "the iPhone has the small size");
-    return AGAIN;
-  }
-  if (due) { carplay_live = LIVE_NOT_BACK; return AGAIN; }      /* until it is unplugged: the next look is in time for that */
+    if ((carplay_live = again->go()) == LIVE_REJOIN) { turn_to(REJOINING, "the iPhone has the small size"); return AGAIN; }      /* else it cannot do that, and is asked as it is */
+  } else if (due) { carplay_live = LIVE_NOT_BACK; return AGAIN; }      /* until it is unplugged: the next look is in time for that */
   LOG("[car] CarPlay is to be shown; size %d", carplay_size);
   shot.tries = 0; shot.changed = now - 1000; shot.returned = 0;
   video_failed = 0;                                    /* a failure of the last try does not end this one */
@@ -464,6 +465,7 @@ void carplay_start(void)
   lock_init(&placing); pieces_init();
   marks_map(); pinch_remembered();
   if (marks_size_may()) size_wish = 1;
+  page_remembered();
   thread_start("carplay", worker, 0, 128 * 1024, 249);
   touch_start();
 }

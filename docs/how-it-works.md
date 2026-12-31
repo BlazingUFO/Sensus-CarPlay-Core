@@ -20,6 +20,7 @@ In the core each job has one file, and only that file knows its details:
 |---|---|
 | [core/dipo.c](../core/dipo.c) | finds `DiPO.exe`, knows its build, reads and writes its memory |
 | [core/size.c](../core/size.c) | the picture's size that the iPhone is told |
+| [core/page.c](../core/page.c) | which page the next iPhone is for: this app's, or the car's own CarPlay, which needs the unit's own size |
 | [core/menu.c](../core/menu.c) | the menu's call |
 | [core/turn.c](../core/turn.c) | whose the screen is: the only place that changes it. Each change is in the log with its reason |
 | [core/ring.c](../core/ring.c) | the stream |
@@ -55,6 +56,17 @@ There is a set of `+0x2C` for each connection. `DipoClient.dll` keeps them all i
 newest. So on an IHU 3.2 `told_32()` takes the first from that list: `0xA24FC` in the library, where `+0x1C` is how many there are and `+0x20` leads to them. That
 was read in the library's code (`0x572B4` adds one, `0x576B4` gives the first) and has not been tried in a car.
 Its place is remembered, but looked for anew before each write, and nothing is written where no size that we know is (`told_sure()`).
+
+The car's own CarPlay page cannot show the larger picture ([why](#3-the-ring)), and the app may go on running behind that page. Until the app ended, every iPhone that connected was told our size, so that page
+stayed dead however often the iPhone was unplugged. Seen in a car with an IHU 3.2. So `page_look()` in [core/page.c](../core/page.c) keeps which page the next iPhone is for:
+
+* `PAGE_OURS`: this app was the last one to show CarPlay. The next iPhone gets the larger size.
+* `PAGE_THEIRS`: the menu has said "CarPlay" while the app was not in full view. The next one gets the unit's own size. `data\theirs` keeps that for the app's next start.
+* `PAGE_CLOSED`: the app has been closed for a second, and its iPhone is unplugged. The next one gets the unit's size too, as an iPhone that connects while the app is closed comes up on the car's own page by
+  itself (seen in a car). Not before the first iPhone, which may come late after the unit's start, and not while the camera or a call covers the app. Not kept for the next start.
+
+Both end when the app is in full view, or is opened: in its tile the app's page waits for an iPhone and shows it. A tile that stays open behind the car's own page does not count. An iPhone keeps its size while it is
+connected, so it has to be unplugged once after each change.
 
 How many pictures really come is up to the iPhone.
 
