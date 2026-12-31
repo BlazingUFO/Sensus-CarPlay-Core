@@ -20,6 +20,7 @@ In the core each job has one file, and only that file knows its details:
 |---|---|
 | [core/dipo.c](../core/dipo.c) | finds `DiPO.exe`, knows its build, reads and writes its memory |
 | [core/size.c](../core/size.c) | the picture's size that the iPhone is told |
+| [core/page.c](../core/page.c) | which page the next iPhone is for: this app's, or the car's own CarPlay, which needs the unit's own size |
 | [core/menu.c](../core/menu.c) | the menu's call |
 | [core/turn.c](../core/turn.c) | whose the screen is: the only place that changes it. Each change is in the log with its reason |
 | [core/ring.c](../core/ring.c) | the stream |
@@ -56,6 +57,18 @@ newest. So on an IHU 3.2 `told_32()` takes the first from that list: `0xA24FC` i
 was read in the library's code (`0x572B4` adds one, `0x576B4` gives the first) and has not been tried in a car.
 Its place is remembered, but looked for anew before each write, and nothing is written where no size that we know is (`told_sure()`).
 
+The car's own CarPlay page cannot show the larger picture ([why](#3-the-ring)), and the app may go on running behind that page. Until the app ended, every iPhone that connected was told our size, so that page
+stayed dead however often the iPhone was unplugged. Seen in a car with an IHU 3.2. So `page_look()` in [core/page.c](../core/page.c) keeps which page the next iPhone is for:
+
+* `PAGE_OURS`: this app was the last one to show CarPlay. The next iPhone gets the larger size.
+* `PAGE_THEIRS`: the menu has said "CarPlay" while the app was not in full view. The next one gets the unit's own size. `data\theirs` keeps that for the app's next start.
+
+An iPhone that is plugged in while the app is closed still gets the larger size. In one car the car's own page came up by itself then, and in another it did not, and the app was opened next. Where it comes up, the menu says
+"CarPlay", and the next connection has the unit's size.
+
+`PAGE_THEIRS` ends when the app is in full view, or is opened: in its tile the app's page waits for an iPhone and shows it. A tile that stays open behind the car's own page does not count. An iPhone keeps its size while it is
+connected, so it has to be unplugged once after each change.
+
 How many pictures really come is up to the iPhone.
 
 ## 2. Getting the picture
@@ -73,6 +86,11 @@ Before the call, `turn_take()` notes the screen as the phone's already. Then `Di
 the car's own CarPlay page, which would end the app.
 
 When the menu says something else (camera, call, message), the screen is the car's. The core waits, and asks again afterwards.
+
+When the app's page is closed, the core gives the screen back to the car. On an IHU 3.2 one case is left out, `turn_pass_on()`: the menu's last word was "CarPlay" already when the iPhone was asked, and its
+picture has the unit's own size. Then the car's own CarPlay page may be what comes next. `DiPO.exe` passes over the menu's "CarPlay" for it, as it has noted that word already, so without the iPhone's screen that page
+would stay black. On a 3.0 the screen is given back in this case too, as keeping it would not help: the app's picture has ended the unit's own player, and `DiPO.exe` loads that one only before the first picture of a
+stream ([below](#the-order-that-worked)). No car has shown that. It was seen only with a stand-in that was changed to do what is written there: the one in the tests lets that player live on.
 
 Who has the screen is one state, `turn_phase` in [core/turn.c](../core/turn.c): `IDLE` → `CONNECTING` → `WAITING` → `OURS` → `LENT` → `WAITING`. `LENT` is the camera, a call or a
 dark screen. What leads from one to the next is what `DiPO.exe` has noted, which stays until the menu's next word. `DiPO.exe` gives no signal that

@@ -134,6 +134,17 @@ void turn_give_back(void)
   if (dipo.owner >= dipo_at->phone) turn_car_takes();
 }
 
+/* "CarPlay" was the menu's last word before the phone was asked, and is it still. So the car's own CarPlay page may be what comes now, and DiPO.exe would pass over the menu's "CarPlay" for it: if the
+ * car took the screen here, that page would stay black. Not on a 3.0: this app's picture has ended the unit's own player there, and DiPO.exe loads that only before a stream's first picture (see graph30.c).
+ * The phone's stream would go on without that player, so the page would stay black all the same, and the ring would fill up. NOT seen in a car, only in the emulator, with a stand-in that was changed to do that */
+int turn_pass_on(void)
+{
+  if (turn_phase != OURS || !dipo_at->kind->player_stays || turn_said != SAID_CARPLAY || dipo_word(dipo_at->status) != SAID_CARPLAY) return 0;
+  LOG("[car] the menu says \"CarPlay\" as before: the phone keeps the screen, for the car's own page");
+  turn_to(WAITING, "it is passed on");
+  return 1;
+}
+
 /* The menu said "CarPlay" at the end of the loan, which was passed over: the car takes the screen, and then the phone is asked as ever */
 static int not_on_again(void) { return dipo_word(dipo_at->status) != SAID_CARPLAY || menu_unheard(SAID_CARPLAY) ? SAY_NOT : SAY_DONE; }      /* the camera may be on once more, and our word would wipe that out */
 static int loan_ends(void)                             /* SAY_DONE; NOT: the menu has just said something else; FAILED: DiPO.exe could not be told */
