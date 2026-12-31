@@ -189,7 +189,7 @@ int turn_anew(void)
  * The phone's stream would go on without that player, so the page would stay black all the same, and the ring would fill up. NOT seen in a car, only in the emulator, with a stand-in that was changed to do that */
 int turn_pass_on(void)
 {
-  if (turn_phase != OURS || dipo_at->kind->way->under || turn_said != SAID_CARPLAY || dipo_word(dipo_at->status) != SAID_CARPLAY) return 0;
+  if (turn_phase != OURS || !dipo_at->kind->player_stays || turn_said != SAID_CARPLAY || dipo_word(dipo_at->status) != SAID_CARPLAY) return 0;
   LOG("[car] the menu says \"CarPlay\" as before: the phone keeps the screen, for the car's own page");
   turn_to(WAITING, "it is passed on");
   return 1;
