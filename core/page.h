@@ -2,9 +2,11 @@
  *
  *   PAGE_OURS     this app was the last one to show CarPlay, or nothing else is known: the next iPhone gets the large size
  *   PAGE_THEIRS   the car's own page has been opened since: the next one gets the car's size. data\theirs keeps that for the app's next start
- *   PAGE_CLOSED   this app is closed and its iPhone is unplugged, so the next one comes up on the car's own page by itself, and gets that size too. Not kept for the next start
  *
- * OURS -> THEIRS or CLOSED; CLOSED -> THEIRS; from both to OURS as soon as this app is in full view or opened, or the page asks for the large size. */
+ * An iPhone that is plugged in while this app is closed is no reason for the car's size. In an XC40 with a 3.2 (0.8.2, run 66) the car's own page did not come up then, and this app was opened 8 seconds later: its picture
+ * would have been small until the iPhone was unplugged once more. Where the car's own page does come up, the menu says so.
+ *
+ * OURS -> THEIRS, and back as soon as this app is in full view or opened, or the page asks for the large size. */
 #pragma once
 #include "internal.h"
 
