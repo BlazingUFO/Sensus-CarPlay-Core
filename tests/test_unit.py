@@ -2297,6 +2297,7 @@ def map():
     check("the iPhone is told once to show the map, and never asked for a whole picture", [c["type"] for c in Dim.commands] == ["showUI"], Dim.commands)
     check("nothing of the library's is left behind or let go too often", all(v[1] >= 0 for v in Dim.things.values()))
     check("the middle screen has its 60 a second all the while", re.search(r"\[speed\] a second: (59|60) came, (59|60) decoded, (59|60) drawn" if not OLD else r"\[speed\] a second: (59|60) came, \d+ decoded, (59|60) drawn", (advance(11000), the_log())[1]), the_log()[-900:])
+    if not OLD: n = len(re.findall(r"\[video\] picture \d+, ", the_log())); check("only the first pictures of a stream have a line of their own in the log", 0 < n <= 6, n)      # two streams, three each. In a car it was one for each picture of the map, 88 % of the log
     check("the log says what the map takes", re.search(r"\[map\] a second: \d+ came, \d+ ready, \d+ drawn", the_log()), the_log()[-900:])
     press(4, 0); advance(500)
     check("off: the driver display is the car's again, as it was", Dim.untouched() and Dim.pieces == 0 and now_is("dim") == (0,), (hex(Dim.shown()), Dim.pieces, props))
