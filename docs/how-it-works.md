@@ -62,10 +62,11 @@ stayed dead however often the iPhone was unplugged. Seen in a car with an IHU 3.
 
 * `PAGE_OURS`: this app was the last one to show CarPlay. The next iPhone gets the larger size.
 * `PAGE_THEIRS`: the menu has said "CarPlay" while the app was not in full view. The next one gets the unit's own size. `data\theirs` keeps that for the app's next start.
-* `PAGE_CLOSED`: the app has been closed for a second, and its iPhone is unplugged. The next one gets the unit's size too, as an iPhone that connects while the app is closed comes up on the car's own page by
-  itself (seen in a car). Not before the first iPhone, which may come late after the unit's start, and not while the camera or a call covers the app. Not kept for the next start.
 
-Both end when the app is in full view, or is opened: in its tile the app's page waits for an iPhone and shows it. A tile that stays open behind the car's own page does not count. An iPhone keeps its size while it is
+An iPhone that is plugged in while the app is closed still gets the larger size. In one car the car's own page came up by itself then, and in another it did not, and the app was opened next. Where it comes up, the menu says
+"CarPlay", and the next connection has the unit's size.
+
+`PAGE_THEIRS` ends when the app is in full view, or is opened: in its tile the app's page waits for an iPhone and shows it. A tile that stays open behind the car's own page does not count. An iPhone keeps its size while it is
 connected, so it has to be unplugged once after each change.
 
 How many pictures really come is up to the iPhone.

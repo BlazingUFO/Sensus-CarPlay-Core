@@ -2006,19 +2006,18 @@ def ownpage(tile=2):
 
 
 def ownaway():
-    """this app is closed and the iPhone is unplugged, in either order. The next one that is plugged in comes up on the car's own CarPlay page by itself, so it gets the size for that"""
+    """this app is closed and the iPhone is unplugged, in either order, and plugged in again. The car's own page does not come up, and this app is opened: it has the full size. In our car in run 66 (0.8.2). Where the car's own page does come up, the next one has its size"""
     connected(); live(); advance(1000); full = lambda: told() == Car.OURS[:4]
-    def gone(first): drops = lambda: (Car.car_takes(0), advance(300), Car.unplug(), advance(1500)); (drops(), place(2)) if first else (place(2), advance(1500), drops()); advance(1500)
-    def own_page(name):
-        n, played = len(Car.sent), Car.played; Car.connect(); advance(900); Car.menu(3); advance(4000)
-        check(name + ": the car's own CarPlay shows the next one", Car.size == Car.UNIT[:2] and Car.stream and len(Car.sent) - n > 50 and Car.played - played > 50, (Car.size, Car.stream, len(Car.sent) - n, Car.played - played, Car.player))
-    gone(True); check("unplugged, then this app is closed: the next iPhone gets the car's size", told_the_cars() and picture_size() == Car.UNIT, (told(), picture_size()))
-    check("this app was the one that showed CarPlay last, so its next start has the full size", not os.path.exists(real(HOME + "data\\theirs")))
-    place(3); advance(1000); check("opened again: the full size", full(), told()); place(2); advance(1500); check("and closed again: the car's", told_the_cars(), told())
-    own_page("then"); check("which is kept for the next start now", os.path.exists(real(HOME + "data\\theirs")))
-    Car.menu(Car.OTHER); place(4); advance(1000); Car.unplug(); advance(1500); check("in full view, and unplugged: the full size", full() and not os.path.exists(real(HOME + "data\\theirs")), told())
-    Car.connect(); check("the next one is shown in full", until(lambda: props["car"] == 2, 5000) and (press(2, 1), until(lambda: props["live"] == 2 and props["pictureHeight"] == 856, 9000))[1], (props, Car.size)); advance(1000)
-    gone(False); check("closed, then it is unplugged: the car's size", told_the_cars(), told()); own_page("then too")
+    drops = lambda: (Car.car_takes(0), advance(300), Car.unplug(), advance(1500))
+    for first in (True, False):
+        (drops(), place(2)) if first else (place(2), advance(1500), drops()); advance(4000); name = "unplugged, then closed" if first else "closed, then unplugged"
+        check(name + ": the full size stays", full() and not os.path.exists(real(HOME + "data\\theirs")), told())
+        Car.connect(); advance(8000); place(3); advance(400); place(4); press(2, 1)
+        check("plugged in with this app closed, and opened later: shown in full", until(lambda: props["live"] == 2 and props["pictureHeight"] == 856, 9000) and Car.size == (748, 856), (props, Car.size)); advance(1000)
+    place(2); advance(1500); drops(); Car.connect(); advance(900); Car.menu(3); advance(1000)
+    check("the car's own page comes up by itself: from the next one on its size", told_the_cars() and os.path.exists(real(HOME + "data\\theirs")), told())
+    Car.unplug(); advance(1500); n, played = len(Car.sent), Car.played; Car.connect(); advance(2000); Car.menu(Car.OTHER); advance(300); Car.menu(3); advance(4000)
+    check("and it shows that", Car.size == Car.UNIT[:2] and Car.stream and len(Car.sent) - n > 50 and Car.played - played > 50, (Car.size, Car.stream, len(Car.sent) - n, Car.played - played))
 
 
 def ownaside():
