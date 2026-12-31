@@ -28,6 +28,7 @@ STORIES += [s + "_30" for s in ("older", "map", "mapthreads", "mapother", "mapdo
                                 "takes", "takescamera", "takescall", "takesmenu", "takesend", "takesnew", "takeslate", "noyes", "noyessoon", "noyeslate", "noyesnever", "noyesafter", "noyescamera", "noyescall", "noyesmenu", "noyesend", "noyescovered", "noyesnew",
                                 "adapter", "adaptersoon", "adapterlate", "adapterterms", "adaptertwice", "adapternever", "adapteralways", "adaptercamera", "adaptercall", "adaptercovered", "adaptermenu", "adapterend", "adapterpulled", "adapterhome", "adapterleft", "adapterstop", "adapterstopgo", "adapterslow", "adapternew", "adapterseen")] + ["race", "race2"]
 STORIES += [s + unit for s in ("ownpage", "ownaway", "ownaside", "ownbusy", "ownasked", "owntile", "ownopen", "ownstale", "ownlast", "owndown", "ownturn") for unit in ("", "_30")]
+STORIES += ["ownback", "ownend"]
 if "--shard" in sys.argv:                                                     # 2/6: only the second sixth of them, for several PCs at once
     i = sys.argv.index("--shard"); at, of = map(int, sys.argv[i + 1].split("/")); del sys.argv[i:i + 2]
     if not 1 <= at <= of: sys.exit("--shard is like 2/6")
@@ -2106,6 +2107,34 @@ def ownturn(tile=2):
         advance(1000); check("touches land where the finger is, and the next iPhone gets the full size too", tap() and picture_size() == Car.OURS and told() == Car.OURS[:4], (picture_size(), told()))
 
 
+def ownback():
+    """from the car's own CarPlay to this app and straight back, with an iPhone that has the car's size. The menu says "CarPlay" all the time. Not for a 3.0, see for_its_page()"""
+    def shows(what, high=480): press(2, 1); check(what, until(lambda: props["live"] == 2, 40000) and props["pictureHeight"] == high, props)
+    def who(): return props["live"], Car.stream, Car.get(Car.SCREEN + 0x1C)
+    def its_page_has_it(live=0): n = Car.played; advance(3000); return who() == (live, True, 3) and Car.played > n + 60
+    connected(first_size=False); Car.mem[Car.ASK_NOT] = 0; Car.menu(3); advance(2000)
+    check("the car's own CarPlay shows the iPhone", who() == (0, True, 3) and Car.played > 30, (who(), Car.played))
+    shows("now this app does"); place(2); Car.menu(3)
+    check("back to the car's own: that one has the picture at once", its_page_has_it(), who())
+    place(4); shows("this app once more"); Car.menu(3); place(2)
+    check("the same if the menu is quicker than the page", its_page_has_it(), who())
+    place(4); shows("and once more"); place(3); Car.menu(3)
+    check("and with the app's tile still open", its_page_has_it(2), who())
+    place(4); shows("and again"); place(2); Car.menu(Car.OTHER); advance(1500)
+    check("to another page: the car has its screen back", who() in ((0, False, 0), (0, False, 1)), who())
+    place(4); advance(1000); Car.unplug(); advance(1500); Car.connect(); advance(1500); Car.menu(3); advance(500); shows("an iPhone with the full size", 856)
+    place(2); Car.menu(3); advance(1500); check("that page could not show it, so the phone does not go on with it", who() in ((0, False, 0), (0, False, 1)), who())
+
+
+def ownend():
+    """the car ends the app as it opens its own CarPlay, and the menu's word was "CarPlay" all along. Not for a 3.0 either"""
+    connected(first_size=False); Car.mem[Car.ASK_NOT] = 0; Car.menu(3); advance(2000)
+    press(2, 1); check("the app shows it", until(lambda: props["live"] == 2, 40000), props)
+    Car.menu(3); end_it(); check("the program has ended", "exit 0" in the_log() and gui not in threads)
+    n = Car.played; advance(3000)
+    check("the car's own CarPlay has the picture", Car.stream and Car.get(Car.SCREEN + 0x1C) == 3 and Car.played > n + 60, (Car.stream, Car.get(Car.SCREEN + 0x1C), Car.played - n))
+
+
 def faster():
     connected(); signal = Car.signal
 
@@ -3220,5 +3249,5 @@ broken = [hex(a) for a, n in sizes.items() if bytes(uc.mem_read(a + n, 16)) != b
 check("no write behind a block of memory", not broken, broken)
 errors = [x for x in the_log().splitlines() if "ERROR" in x or " there is no " in x]
 if VERBOSE: print(the_log())
-check("no errors in the log but those expected", STORY in ("ownbusy", "ownturn", "adapteralways", "drawncut", "drawnturn", "drawnpile", "drawnfails", "mapslow", "mapwrong", "mapdeaf", "mapother", "mapdown", "maptries", "mapdriver", "sharedown", "sharetwice", "directstart", "broken", "silent", "busy", "lastcall", "secondchance", "nothing", "gone", "stale", "other", "wrongplaces", "pinchother", "closed", "refused", "race", "race2", "toolate", "slow", "strange", "nolist", "notjoined", "nokey", "camerafirst", "covered", "notmade", "reverse_late", "rejoinpending", "rejoinsilent", "rejoinmutekept", "rejoinendjam", "rejoinlost", "rejointired", "rejoinmend", "rejoinmend2", "reverse_jam", "rejoinjam", "beginjam", "beginlost", "crossed") or CASE == "map_new" or not errors, errors)
+check("no errors in the log but those expected", STORY in ("ownbusy", "ownturn", "ownback", "ownend", "adapteralways", "drawncut", "drawnturn", "drawnpile", "drawnfails", "mapslow", "mapwrong", "mapdeaf", "mapother", "mapdown", "maptries", "mapdriver", "sharedown", "sharetwice", "directstart", "broken", "silent", "busy", "lastcall", "secondchance", "nothing", "gone", "stale", "other", "wrongplaces", "pinchother", "closed", "refused", "race", "race2", "toolate", "slow", "strange", "nolist", "notjoined", "nokey", "camerafirst", "covered", "notmade", "reverse_late", "rejoinpending", "rejoinsilent", "rejoinmutekept", "rejoinendjam", "rejoinlost", "rejointired", "rejoinmend", "rejoinmend2", "reverse_jam", "rejoinjam", "beginjam", "beginlost", "crossed") or CASE == "map_new" or not errors, errors)
 sys.exit(1 if fails else 0)

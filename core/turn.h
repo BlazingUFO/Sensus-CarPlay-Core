@@ -31,6 +31,7 @@ int turn_news(u32 now);                                /* OURS and LENT: DiPO.ex
 extern u32 turn_said;                                  /* what the menu had said when the phone was asked. Another word is news */
 int turn_take(u32 no_after, int back);                 /* TAKE_..., see car.allow */
 void turn_give_back(void);
+int turn_pass_on(void);                                /* instead of that, when this page has gone and the car's own can show the picture. 1: that one may be what comes now, so the phone keeps the screen */
 
 /* ---- lending it to the car. The states of a loan are in turn.c; carplay_lent tells the page of them ---- */
 enum { PAST_MS = 3000 };                               /* so long carplay_lent is 2 */

@@ -113,7 +113,9 @@ static __attribute__((noinline)) void end_live(int how, const char *why)
 {
   const picture_way *way = its_way();
   LOG("[car] end (%d), %s: %u pictures, %u key pictures, %u kB, the largest %u bytes, emptied %u times; decoded %u, drawn %u", how, why, ring_count.pictures, ring_count.keys, ring_count.bytes >> 10, ring_count.most, ring_count.freed, video_pictures, way->shown());
-  turn_lent_end(); turn_give_back();
+  turn_lent_end();
+  int gone = carplay_where != PLACE_FULL || carplay_ending, small = carplay_w > 0 && carplay_w <= UNIT_W && carplay_h <= UNIT_H;
+  if (!gone || !small || !turn_pass_on()) turn_give_back();
   shot.state = QUIET;
   touch_put_back();
   if (way->under) { carplay_w = 0; place_under(); }    /* before the filters go: an opening one would still put the picture up */
