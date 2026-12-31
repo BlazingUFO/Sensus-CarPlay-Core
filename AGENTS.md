@@ -23,7 +23,89 @@ down the head unit. Wasted work shows as stutter.
   before `--accept` is run. Running it to note *less* work is welcome.
 - **The speed check counts work, it does not time it.** Claims about real speed need the times in a log from a car.
 
+## These rules are binding
+
+They hold for everyone, and for every line of a change. **A change that breaks one of them is not merged, even if it works and all tests pass.** Only the
+maintainer makes an exception, before the code is written, and it is noted in the pull request. If the code already there breaks a rule somewhere, that
+does not allow it a second time. If you cannot keep to a rule, stop and ask.
+
+Before you write anything, you must read the comment at the top of each file you touch, the part of `docs/how-it-works.md` about it, and the file named
+below for each pattern that you need.
+
+## Structure
+
+- **No file but `car32.c` and `car30.c` asks which unit it is on.** What differs in what has to be done is a function or a field in `struct car` (`car.h`). A
+  number or a place goes into `BUILDS` (`dipo.c`). How pictures are decoded and shown goes into `picture_way` (`internal.h`).
+- **Ask for what you mean.** `way->under` and `carplay_plane` say that the picture is drawn under the page, and nothing else. Never use a field because it
+  happens to be different on the right unit. If none says what you need, add one that does, with a comment.
+- **One job for each file, one place for each fact.** Search for a function that does it already before you write one. Never keep a second copy of
+  something that can be worked out or is noted elsewhere.
+- **Nothing changes for those who do not need it.** A fix for one adapter or unit leaves all others exactly as they were, and a test shows that.
+- **`carplay_core.h` is for apps, `internal.h` for the core's files.** Everything else is `static`, or in the header of its own file.
+
+## Patterns
+
+| For | Do it like this | Copy from |
+|---|---|---|
+| Something that goes on over time | A state machine: one `enum` of named states, one `static struct` with the state and `since`, one function that changes it. Above it, all states and what leads from one to the next | `loan_to()` in `turn.c` |
+| Which step comes next in a round | A `STEP` function that gives `ON` or `AGAIN`. No deep nesting, no flag that a later line looks at | `carplay.c` |
+| A difference between units | A table of functions and fields; 0 where there is nothing to do | `car_32`, `car_30` |
+| Numbers for each build | A row in a table, found by checksum | `BUILDS` in `dipo.c` |
+| Code of its own for each unit in the busiest loops | One source, built twice with a constant `way` | `read_32()`, `read_30()` in `ring.c` |
+| Work that is seldom needed | One word that says whether there is any, looked at before the call | `pinch_wakes` |
+| Something to remember for the next start | An empty file, by `has_mark()` and `keep_mark()` | `marks.h` |
+| Something new that may bring the unit down | A mark before, taken away after. If a start finds it, it is not tried again | `try_mark()` in `shared.c` |
+| Slow work: disk, opening a decoder | A thread of its own. Never on Qt's drawing thread | `log.c`, `plane.c` |
+
+Never:
+
+- several flags, set and read in several functions, that together are a state;
+- a longer wait, or asking again and again, to win a race. Find out what happens in which order, and act on that;
+- a wait without a limit, or a lock held while you wait, draw, write to a disk or call the unit's programs;
+- a number without a name and a reason. A time says what it was measured against;
+- an error passed over in silence. It goes into the log, once and not in each round.
+
+## Data structures
+
+- **Fixed arrays with a named size,** set aside at the start. A buffer may grow when a larger picture
+  comes, and is then kept (`slot` in `video.c`): no memory is asked for with each picture. There are no linked lists or trees.
+- **Queues are rings:** two counters that only go up, the place is the counter modulo the size, and how much is in it is the one minus the other. Take a size
+  that is a power of two, so that it holds when the counters begin at 0 again. Say what happens when it is full. See `trace.c` and `log.c`.
+- **From one thread to another** goes through a lock held for a few lines (`video.c`) or an atomic counter (`trace.c`). `volatile` alone is only for a single
+  word that one side writes. Say in a comment which thread owns what.
+- **Pictures are not passed on, their numbers are.** The drawing thread keeps the one it shows, and the writer takes one that nobody looks at: `to_fill()` in
+  `video.c`. Copy each picture once at most.
+- **Read `DiPO.exe`'s memory once in each look,** into `dipo` (`dipo_read()`), and decide from that. What lies side by side is read in one go. Right before
+  you write, read again what it depends on.
+- **Structures shared with another program** have a check of their size or places when they are compiled, like `counters_check` in `map.c`.
+- **Keep together what is used together,** and pack what is written often: `trace.c` has the time and the event in one word.
+
+## Algorithms
+
+- **The work grows with what is new,** never with how long the app runs or how much there is in all. Nothing new: return first, before anything else, as
+  `ring_read()` and `watch()` do.
+- **Use what the data says.** The pictures come with their lengths, so `h264_take()` goes from one to the next. Looking for start codes was 92 % of all code run.
+- **One pass, whole rows or blocks.** Never dot by dot, and never a call for each byte. Memory that is not cached is read in large pieces (`copy_large()`), and
+  colours are converted sixteen dots at a time (`convert.c`).
+- **Compare times by their difference,** `now - since > SOME_MS`, with `u32`, as the clock begins at 0 again. Read the clock once in each round and pass it on.
+- **Check every length and place that comes from outside** before you use it: from the iPhone, the ring or another program. If it is wrong, log it and go on
+  from a known state, as `read_on()` does.
+- **No recursion, and no large arrays on the stack.** A function with a large frame needs `touch_stack()`.
+- A plain loop over a small array is right. A cleverer way needs numbers that show it is needed.
+
+## Style
+
+- The same names, layout and tone as the file around you. No new library, no new language, no reformatting of lines that you do not change.
+- A comment says why, or what was seen in a car and in which version. Write "NOT seen in a car" where that is so.
+- Take out all that your change makes needless, and bring `docs/how-it-works.md` up to date in the same pull request.
+
 ## Before you push
 
-`python build.py`, `python tests/test_speed.py`, and the stories in `tests/test_unit.py` that belong to your change. GitHub runs all of them. One
-change for each commit; its message says what was wrong, how it was shown, and what has not been tried.
+All of this is required:
+
+1. `python build.py` and `python build.py --fake30` build without a new warning.
+2. `python tests/test_speed.py` passes with `tests/speed.json` as it was.
+3. The stories in `tests/test_unit.py` that belong to your change pass, for both units. A new one fails without your change. GitHub runs all of them.
+4. You have read your whole diff once more against each rule above, and put right what did not hold.
+5. One change for each commit. Its message says what was wrong, how it was shown, and what has not been tried.
+6. A pull request that needs another one says so in its first line. It names what was tried in a car, with which unit and version, or says that nothing was.
