@@ -398,6 +398,7 @@ STEP int run(const picture_way *way, u32 start)
       if (at_once || may_ask(now)) { ask(); settled = NOT_SETTLED; continue; }
     }
     if (dipo.status == SAID_CAMERA || dipo.status == SAID_CALL) shot.changed = now;      /* half a second after it ends */
+    if (!way->under && turn_phase == OURS && shot.state == ASKED) turn_hold(now - shot.since);
     ring_read(way, now);
     if (turn_phase == OURS) watch(way, again, now, covered);
     if (turn_phase != OURS) settled = NOT_SETTLED;

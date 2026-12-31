@@ -84,6 +84,9 @@ gone: not before one second, and after five in any case.
 Before the call, `turn_take()` notes the screen as the phone's already. Then `DiPO.exe` asks the iPhone, but does not ask the menu to switch to
 the car's own CarPlay page, which would end the app.
 
+Before it takes the screen the iPhone may say once more that the car has it (seen once in a car, 44 ms after it was asked). That takes the note back. So until its stream runs, `turn_hold()` puts the note there again,
+for two seconds at most, and not if the menu has said something else meanwhile.
+
 When the menu says something else (camera, call, message), the screen is the car's. The core waits, and asks again afterwards.
 
 When the app's page is closed, the core gives the screen back to the car. On an IHU 3.2 one case is left out, `turn_pass_on()`: the menu's last word was "CarPlay" already when the iPhone was asked, and its

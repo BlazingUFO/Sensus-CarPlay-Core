@@ -123,6 +123,16 @@ int turn_take(u32 no_after, int back)                /* TAKE_... see car.allow *
   return dipo_at->kind->taken(turn_wait_status(SAID_CARPLAY, turn_said));
 }
 
+/* Between being asked and taking the screen an iPhone may say once more that the car has it: seen once in a car, 44 ms after it was asked. That takes back the note of take_notes(), so its taking the screen would be news
+ * after all, and the menu would switch to the car's own CarPlay page, which ends this app. If it is the car that takes the screen, the menu has just said something else, and nothing is done */
+void turn_hold(u32 ms)
+{
+  enum { ANSWERS_MS = 2000 };                          /* its stream has begun within half a second in cars, each time */
+  if (dipo.stream || ms > ANSWERS_MS || dipo_word(dipo.screen + 0x1C) != OWNER_CAR || dipo_word(dipo_at->status) != turn_said || (menu_was_last() && menu_word() != (int)turn_said)) return;
+  LOG("[car] once more its word is that the car has the screen, %u ms after it was asked: that stays noted as the phone's", ms);
+  dipo_poke_word(dipo.screen + 0x1C, OWNER_PHONE);
+}
+
 void turn_give_back(void)
 {
   if (turn_phase != OURS) return;

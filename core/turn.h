@@ -30,6 +30,7 @@ int turn_news(u32 now);                                /* OURS and LENT: DiPO.ex
 /* ---- taking the screen for the phone, and giving it back ---- */
 extern u32 turn_said;                                  /* what the menu had said when the phone was asked. Another word is news */
 int turn_take(u32 no_after, int back);                 /* TAKE_..., see car.allow */
+void turn_hold(u32 ms);                                /* on a 3.2, in each round after that until the phone's picture is there: what turn_take() has noted stays noted. ms: since then */
 void turn_give_back(void);
 int turn_pass_on(void);                                /* instead of that, when this page has gone and the car's own can show the picture. 1: that one may be what comes now, so the phone keeps the screen */
 
