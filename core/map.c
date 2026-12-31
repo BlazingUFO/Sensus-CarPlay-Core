@@ -328,6 +328,7 @@ void map_beat(u32 now, int session)                    /* session: 3, 4: an iPho
     if (!stream) stop();
     was = is;
     int live = stream && frames && !need_key && !map_failed && !slow;
+    if (live && phone) tries = 0;                      /* it connects with the map: that a wireless adapter keeps losing it is no reason to turn the map off for good */
     dim_state = stream && map_failed ? DIM_NO_DECODER : slow ? DIM_TOO_SLOW : !phone && !stream ? DIM_WAITS : told != dim_rate || (stream && over) ? DIM_REPLUG : live ? DIM_LIVE : (stream && wants_key) || now - since < 20000 ? DIM_ASKED : DIM_NONE;
     if (live && display_state <= 0 && (display_state != DISPLAY_NONE || !drawn_at || now - drawn_at > 10000)) { drawn_at = now | 1; display_show(1); }
     if (!live && display_state == DISPLAY_MAP) display_show(0);
