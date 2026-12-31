@@ -37,7 +37,7 @@ typedef struct {
   u32 magic, bytes;                                    /* bytes: of all, the buffers too */
   u32 lib;                                             /* where DipoClient.dll is */
   lib_places at;
-  u32 input;                                           /* DiPO.exe's places.input: -> +8: the touch thread, +0xC: where the picture is */
+  u32 input;                                           /* DiPO.exe's car_places.input: -> +8: the touch thread, +0xC: where the picture is */
   u8 screen[SCREEN_BYTES + 1];                         /* the description with two fingers */
   u32 thunk[HOOKS][4];                                 /* ARM: ldr ip, [pc]; ldr pc, [pc]; this structure; the function */
   u32 does[DOES];                                      /* functions of coredll.dll and ws2.dll, which are at the same place in every program */

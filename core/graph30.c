@@ -137,7 +137,7 @@ static int ready(void)
   if (!gone) gone = CreateEventW(0, 1, 0, 0);
   return qm && pm && cm && qev && gone;
 }
-/* asked for by name, as in carplay.c: an app that needs what is not there does not start */
+/* asked for by name, as in dipo.c: an app that needs what is not there does not start */
 static void *named(const char *name) { return dll_function(LoadLibraryW(L"coredll.dll"), name); }
 static int take(HANDLE m, u32 ms) { u32 r = WaitForSingleObject(m, ms); return r == 0 || r == 0x80; }
 
