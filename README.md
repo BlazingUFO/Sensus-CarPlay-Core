@@ -110,7 +110,7 @@ has the other tests, and how to run them on your own app.
 **Performance and correctness cannot be compromised**: [AGENTS.md](AGENTS.md) says what that means for a change, whether a person or a coding agent makes it.
 
 * **Logs from an IHU 3.0**, above all with the reversing camera. Try that while parked.
-* **Other head units**, an IHU 3.1 for one. Send the checksum of your `DiPO.exe`, which the example shows on its page and writes in the log, and your IHU version. Please do not upload the car's files.
+* **Other head units.** An IHU 3.1 runs with it, as owners told us. Nothing is changed on a unit whose `DiPO.exe` is not known, so theirs has to be one of the four that are; which one, nobody has told us yet. For any other: send the checksum of your `DiPO.exe`, which the example shows on its page and writes in the log, and your IHU version. Please do not upload the car's files.
   [What has to be found](docs/how-it-works.md#another-dipoexe).
 * **More pictures a second.** The iPhone sent only about 31 to 35 a second in our car, though it is asked for 60.
 * **Touches in the tile**, and **the full size after an update**: see the [open questions](docs/how-it-works.md#open-questions).

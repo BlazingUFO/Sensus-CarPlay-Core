@@ -4,7 +4,7 @@
 int turn_phase;
 void turn_to(int next, const char *why)
 {
-  static const char *const names[] = { "idle", "connecting", "waiting", "ours", "lent" };
+  static const char *const names[] = { "idle", "connecting once more", "connecting", "waiting", "ours", "lent" };
   if (next == turn_phase) return;
   LOG("[car] the screen: %s -> %s; %s", names[turn_phase], names[next], why);
   turn_phase = next;
@@ -62,16 +62,37 @@ int turn_car_takes(void)                                    /* the menu says tha
  * the phone, and when that answers, has the menu switch to its own CarPlay page, which ends this app. Nothing done after that word would be sure to
  * come before the answer. But DiPO.exe passes over a word that it has noted already. So "CarPlay" is noted while the screen is still lent: then only
  * another word gives the screen back, and of "CarPlay" there remains the mark at input + 0x38, which stays. Both can be read at any later time. */
-int turn_ours_to_come;                               /* our own "CarPlay" is still on its way to DiPO.exe: the next mark is that one's */
-static u32 lent_word;                                  /* what the menu said */
-u32 turn_lent_over;
+
+/* Where the loan is. The first five are turn_phase LENT, and carplay_lent is 1:
+ *   LASTS       the car needs the screen
+ *   OURS_COMES  the same, but our own "CarPlay" is still on its way to DiPO.exe: the next mark is that one's -> LASTS
+ *   ENDS        without an iPhone DiPO.exe leaves no mark. The menu has said something else, and at the next look DiPO.exe has come to it, too
+ *   HELD        it is over, but the menu has said something just then, which DiPO.exe is to note first -> LASTS
+ * and PAST: the screen is the car's or the phone's again, and the page is told so for a while (carplay_lent 2). */
+enum { NO_LOAN, LASTS, OURS_COMES, ENDS, HELD, PAST };
+static struct {
+  int state;
+  u32 since;                                           /* in this state */
+  u32 word;                                            /* what the menu said when it began */
+  int alone;                                           /* the iPhone was away meanwhile: it may be too soon to ask it afterwards */
+} loan;
+static void loan_to(int state)
+{
+  loan.state = state; loan.since = GetTickCount();
+  carplay_lent = state == NO_LOAN ? 0 : state == PAST ? 2 : 1;
+}
 int turn_is_lent(void) { return lent_to_car(dipo.owner); }
 void turn_lend(void)
 {
-  turn_to(LENT, "the car needs it for a while"); lent_word = dipo.status; carplay_lent = 1; turn_ours_to_come = 0;
+  turn_to(LENT, "the car needs it for a while"); loan.word = dipo.status; loan_to(LASTS);
   if (dipo.input) dipo_poke_word(dipo.input + 0x38, 0);         /* DiPO.exe does the same, but only after it has noted the word: until then the mark is an old one */
   LOG("[car] the screen is lent; \"CarPlay\" is noted meanwhile: %d", dipo_poke_word(dipo_at->status, SAID_CARPLAY));
 }
+void turn_lend_alone(void) { loan.alone = 1; turn_lend(); }
+void turn_ours_comes(void) { loan_to(OURS_COMES); }
+int turn_was_alone(void) { int was = loan.alone; loan.alone = 0; return was; }
+void turn_loan_past(u32 now) { if (loan.state == PAST && (int)(now - loan.since) > PAST_MS) loan_to(NO_LOAN); }
+void turn_loan_forget(void) { loan_to(NO_LOAN); }
 
 /* As the screen is already noted as the phone's, DiPO.exe asks the phone but does not ask the menu to switch to its own CarPlay page,
  * which would end this one. Then its note of what the menu said is put back, so that the menu's next word counts as news. */
@@ -115,49 +136,57 @@ void turn_give_back(void)
 
 /* The menu said "CarPlay" at the end of the loan, which was passed over: the car takes the screen, and then the phone is asked as ever */
 static int not_on_again(void) { return dipo_word(dipo_at->status) != SAID_CARPLAY || menu_unheard(SAID_CARPLAY) ? SAY_NOT : SAY_DONE; }      /* the camera may be on once more, and our word would wipe that out */
-static u32 not_before;                                 /* the menu has just said something else, which DiPO.exe is to note first; 0: no */
-static int loan_ends(void)                             /* 0: DiPO.exe could not be told, or the menu has just said something else */
+static int loan_ends(void)                             /* SAY_DONE; NOT: the menu has just said something else; FAILED: DiPO.exe could not be told */
 {
   int wipes = dipo_at->kind->wiped != 0;
   int done = menu_say(SAID_OTHER, wipes ? not_on_again : 0);
-  if (done == SAY_NOT) not_before = (GetTickCount() + NOTED_MS) | 1;
-  if (done != SAY_DONE) return 0;
+  if (done != SAY_DONE) return done;
   u32 now = turn_wait_status(SAID_OTHER, SAID_CARPLAY);
   if (wipes && now != SAID_OTHER && now != NOT_TAKEN_IN) dipo_at->kind->wiped(SAID_OTHER, now);
-  return 1;
+  return SAY_DONE;
 }
 
 /* The iPhone's connection can end and come back while the camera or a call has the screen (seen in a car by mazzarin, Mjolnir 0.1.30). DiPO.exe notes the car as the owner then, though the camera is still there, and the
  * "CarPlay" at its end would bring up the car's own page, which ends this app. So a loan goes on until the menu says something else, with an iPhone or without: its last word is still in the queue's memory. */
-int turn_without_phone;                              /* it was away during the loan: it may be too soon to ask it afterwards */
 int turn_loan_stays(void)                            /* LENT, and the iPhone is away: turn_lent_look() finds out when the loan is over. 0: it could not */
 {
   if (carplay_ending || menu_word() < 0) return 0;
-  if (!turn_without_phone) LOG("[car] the iPhone is gone; the screen stays lent until the menu says something else");
-  turn_without_phone = 1;
+  if (!loan.alone) LOG("[car] the iPhone is gone; the screen stays lent until the menu says something else");
+  loan.alone = 1;
   return 1;
 }
 
-/* LENT, after each carplay_look() */
-void turn_lent_look(u32 now)
+/* 1: the loan is over, as far as DiPO.exe and the menu say. Else its state is brought up to date */
+static int loan_over(int marked, int word)
 {
-  int marked = dipo.input && dipo_word(dipo.input + 0x38) == 1, w = menu_word();
-  if (marked && turn_ours_to_come) { turn_ours_to_come = marked = 0; dipo_poke_word(dipo.input + 0x38, 0); }
+  if (loan.state == HELD) {
+    if ((int)(GetTickCount() - loan.since) < NOTED_MS) return 0;
+    loan_to(LASTS);
+  }
+  if (marked) return 1;
+  int ends = loan.alone && loan.state != OURS_COMES && word > SAID_CALL;
+  if (ends && loan.state == ENDS) return 1;
+  if (ends) loan_to(ENDS); else if (loan.state == ENDS) loan_to(LASTS);
+  return 0;
+}
+
+/* LENT, after each carplay_look() */
+void turn_lent_look(void)
+{
+  int marked = dipo.input && dipo_word(dipo.input + 0x38) == 1, word = menu_word();
+  if (marked && loan.state == OURS_COMES) { loan_to(LASTS); marked = 0; dipo_poke_word(dipo.input + 0x38, 0); }
   if (turn_is_lent() && dipo.status != SAID_CARPLAY) { turn_lend(); return; }      /* a call during the camera, or the like */
-  if (dipo.owner == OWNER_CAR && dipo.status == SAID_CARPLAY && !marked && w >= 0 && w <= SAID_CALL) {      /* another session has begun or ended */
-    dipo_poke_word(dipo.screen + 0x1C, dipo.owner = dipo_at->phone - 1); dipo.status = lent_word;
+  if (dipo.owner == OWNER_CAR && dipo.status == SAID_CARPLAY && !marked && word >= 0 && word <= SAID_CALL) {      /* another session has begun or ended */
+    dipo_poke_word(dipo.screen + 0x1C, dipo.owner = dipo_at->phone - 1); dipo.status = loan.word;
     return;
   }
-  if (not_before && (int)(now - not_before) >= 0) not_before = 0;
-  static int ended;                                    /* at the last look, too: by now DiPO.exe has come to it */
-  int ends = turn_without_phone && !turn_ours_to_come && w > SAID_CALL, over = marked || (ends && ended);      /* without an iPhone DiPO.exe leaves no mark, and one may have come since */
-  ended = ends;
-  if (turn_is_lent() && (!over || not_before)) { dipo.status = lent_word; return; }
-  turn_to(WAITING, "the loan is over");
-  carplay_lent = 2; turn_lent_over = now;
+  if (turn_is_lent()) {
+    int done = loan_over(marked, word) ? loan_ends() : SAY_FAILED;
+    if (done == SAY_NOT) loan_to(HELD);
+    if (done != SAY_DONE) { dipo.status = loan.word; return; }      /* the menu's "CarPlay" still has to be passed over: at a later look */
+  } else if (dipo.status == SAID_CARPLAY && !marked) dipo_poke_word(dipo_at->status, SAID_OTHER);      /* our note came just after the menu's word */
   LOG("[car] no longer lent; the menu says %u, owner %u, \"CarPlay\" %d", dipo.status, dipo.owner, marked);
-  if (turn_is_lent()) { if (!loan_ends()) { turn_to(LENT, "the car could not be told"); carplay_lent = 1; dipo.status = lent_word; return; } }      /* the menu's "CarPlay" still has to be passed over: at the next look */
-  else if (dipo.status == SAID_CARPLAY && !marked) dipo_poke_word(dipo_at->status, SAID_OTHER);      /* our note came just after the menu's word */
+  turn_to(WAITING, "the loan is over"); loan_to(PAST);
   turn_who_has();
 }
 
@@ -166,10 +195,10 @@ void turn_lent_end(void)
 {
   if (turn_phase == LENT && dipo_word(dipo_at->status) == SAID_CARPLAY) {
     int marked = dipo.input && dipo_word(dipo.input + 0x38) == 1;
-    dipo_poke_word(dipo_at->status, lent_word);
+    dipo_poke_word(dipo_at->status, loan.word);
     if (marked) menu_say(SAID_CARPLAY, 0);
   }
-  carplay_lent = 0;
+  loan_to(NO_LOAN); loan.alone = 0;
 }
 
 int turn_news(u32 now) { return menu_spoke(now) && dipo_word(dipo_at->status) != (turn_phase == OURS ? turn_said : SAID_CARPLAY); }

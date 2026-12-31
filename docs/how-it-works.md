@@ -78,6 +78,12 @@ Who has the screen is one state, `turn_phase` in [core/turn.c](../core/turn.c): 
 dark screen. What leads from one to the next is what `DiPO.exe` has noted, which stays until the menu's next word. `DiPO.exe` gives no signal that
 the core could wait for without taking it from the car, so the core looks every 4 ms, while it has something to show, whether the menu has made a call, and then reads what is noted; no step depends on how soon it sees it.
 
+Within it there are three more, each with its states listed where it is defined, and each changed in that file only:
+
+* a loan, in `turn.c`: `LASTS`, `OURS_COMES`, `ENDS`, `HELD`, `PAST`. `carplay_lent` is what the page sees of it.
+* one try to get a picture, `shot` in [core/carplay.c](../core/carplay.c): `QUIET`, `REFUSED`, `RETURNED` before the phone is asked, `ASKED`, `OPENING`, `SEEN` after it.
+* an iPhone that connects once more, in [core/rejoin30.c](../core/rejoin30.c), while `turn_phase` is `REJOINING`: one step in each round. Only the call to `DiPO.exe` itself is waited for, two seconds at most once its queue is ours.
+
 At the end of the camera or a call the menu sometimes says "CarPlay", though another app was there before. `DiPO.exe` then notes the screen as
 the car's, asks the iPhone, and has the menu switch to the car's own CarPlay page as soon as the iPhone answers. This ended the app in 2 of 5
 times in a car. It cannot be put right after that word without a race against the iPhone's answer. So it is done before: `DiPO.exe` passes over

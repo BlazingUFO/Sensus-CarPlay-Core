@@ -42,7 +42,7 @@ static int taken_32(u32 in)
     LOG("[car] the car took the screen at the same moment");
     dipo_poke(dipo_at->ask, &turn_no, 1);                          /* if DiPO.exe comes to our word only now, the phone must not be asked */
     turn_lend();
-    turn_ours_to_come = in != SAID_CARPLAY && menu_ours_is_last(SAID_CARPLAY);     /* the car's word came before ours. The other way round, its word is the last one in the queue */
+    if (in != SAID_CARPLAY && menu_ours_is_last(SAID_CARPLAY)) turn_ours_comes();     /* the car's word came before ours. The other way round, its word is the last one in the queue */
     return TAKE_DONE;
   }
   return in == SAID_CARPLAY ? TAKE_DONE : TAKE_FAILED;
