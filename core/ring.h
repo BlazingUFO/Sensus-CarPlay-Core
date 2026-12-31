@@ -5,6 +5,7 @@
 
 int ring_open(void);                                   /* also again: from here on. 0: there is none */
 void ring_read(const picture_way *way, u32 now);       /* all that has come goes to the decoder */
+void ring_rest(u32 ms);                                /* sleeps, but not longer than until a picture has come */
 void ring_look(void);                                  /* after each look: a stream that is over makes the next one new to the unit's player */
 void ring_gone(void);                                  /* DiPO.exe has ended */
 void ring_end(void);                                   /* the picture has ended: the log, and all counts from the beginning */

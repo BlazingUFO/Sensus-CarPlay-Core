@@ -8,7 +8,7 @@
 #define RING 0x70800u
 typedef struct { u32 magic, put, got, used, readers, stop; u8 data[RING]; } ring_map;      /* stop: the reader is to end, once it is empty */
 static volatile ring_map *ring;
-static HANDLE ring_lock, ring_event;
+static HANDLE ring_lock, ring_event, ring_news;         /* ring_news: of our own, from guard() to the thread that reads */
 static u8 *picture;
 static u32 at, seen, was_behind;                       /* where we are; `put` a round ago: what is before it has surely arrived in memory */
 static u32 first_seen, got_before, got_moved;
@@ -68,6 +68,7 @@ static DWORD guard(void *unused)
     int others = ring->used || ring->stop;
     if (others) SetEvent(ring_event);
     ReleaseMutex(ring_lock);
+    SetEvent(ring_news);                               /* what has come is whole, and can be read at once */
     if (others) Sleep(10);                             /* so that it is the other one that waits now */
   }
   return 0;
@@ -80,7 +81,8 @@ int ring_open(void)
     if (!r) return 0;
     if (r->magic != 0x11435612) { LOGE("[ring] another form: %x", r->magic); return 0; }
     ring_lock = CreateMutexW(0, 0, L"DIPOQUEUELOCK"); ring_event = CreateEventW(0, 0, 0, L"DIPOQUEUEEVENT");
-    if (!(picture = ihu_alloc(RING)) || !ring_lock || !ring_event) return 0;
+    if (!ring_news) ring_news = CreateEventW(0, 0, 0, 0);
+    if (!(picture = ihu_alloc(RING)) || !ring_lock || !ring_event || !ring_news) return 0;
     ring = r;
     if (thread_start("guard", guard, 0, 0, 100)) guarded = &r->used;
   }
@@ -133,6 +135,13 @@ IN_RUN void read_on(const picture_way *way, u32 now)
   __sync_synchronize();
   if (behind < was_behind) { LOGE("[ring] overtaken by the writer"); at = seen; was_behind = 0; ring_lost = 1; return; }
   if (ring->got != got_before || !ring->used) { got_before = ring->got; got_moved = now; if (first_seen) begun = 1; }
+  /* The writer has the lock from before it writes the time until after the picture is whole (DipoClient.dll, SHA-256 2486083652949008..., function at 1007C424). So if the lock can be had,
+   * all up to `put` is there, and nothing has to be waited for until the next round. If not, that is so, as ever */
+  if (begun && end != seen) {
+    DWORD r = WaitForSingleObject(ring_lock, 0);
+    if (!r) { end = seen = ring->put; behind = (end - at + RING) % RING; }
+    if (!r || r == 0x80) ReleaseMutex(ring_lock);      /* 0x80: a program ended while it had it, perhaps halfway through a picture */
+  }
   if (!begun) {                                        /* the unit's player goes first: it gets its decoder before we ask for one */
     was_behind = behind;
     if (behind && !first_seen) { first_seen = now; got_moved = now; LOG("[ring] something comes"); }
@@ -172,6 +181,7 @@ void ring_read(const picture_way *way, u32 now)
   if (way->under) read_30(now); else read_32(now);
 }
 
+void ring_rest(u32 ms) { if (ring) WaitForSingleObject(ring_news, ms); else Sleep(ms); }
 void ring_look(void) { if (guarded && !dipo.stream && (player_gets == ALL || !*guarded)) player_gets = FIRST; }
 void ring_gone(void) { player_gets = ALL; }
 u32 ring_used(void) { return ring->used; }

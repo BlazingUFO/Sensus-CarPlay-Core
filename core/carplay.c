@@ -340,20 +340,21 @@ STEP void watch(const picture_way *way, const rejoin_way *again, u32 now, int co
   turn_give_back(); shot.state = QUIET; shot.changed = now; carplay_w = 0; carplay_live = LIVE_ASKED;
 }
 
-/* All that is done while DiPO.exe is there, every 4 ms. 1: the app ends; 0: DiPO.exe has ended.
+/* All that is done while DiPO.exe is there, every 4 ms, on a 3.2 every 5, and as soon as a picture has come. 1: the app ends; 0: DiPO.exe has ended.
  * What a step decides follows from the last look, from the page (go) and from the state it left. So once a round has come through with all of these as they are (`settled`), the steps are passed over until
  * there is something new: in most rounds only the ring is read. While there is nothing to show, it wakes 50 times a second and not 250.
  * It is in the program twice, from this one source: worker() gives each its `way` as a constant, so the compiler leaves out of the one for a 3.2 all
  * that asks for way->under, and calls the decoder directly: a round costs a 3.2 no more than without a 3.0. */
 STEP int run(const picture_way *way, u32 start)
 {
-  enum { PROGRAMS_MS = 2000, NOT_SETTLED = -1, SOON_MS = 4, IDLE_MS = 20 };
+  enum { PROGRAMS_MS = 2000, NOT_SETTLED = -1, IDLE_MS = 20 };
+  const int SOON_MS = way->under ? 4 : 5;              /* a 3.2 is woken by each picture, so this is for the menu alone */
   const rejoin_way *again = way->under ? dipo_at->kind->again : 0;
   static int opened;
   u32 listed = 0;
   int settled = NOT_SETTLED, rest = SOON_MS;
   looked = start; shot.state = QUIET;
-  for (;; Sleep((DWORD)rest)) {
+  for (;; ring_rest((u32)rest)) {
     u32 now = GetTickCount();
     if (marks_trying) marks_settle(now, carplay_ending);
     if (again && turn_phase == REJOINING) {            /* nothing else goes on meanwhile. Also while the app ends: without its next session the iPhone would be left with none */
