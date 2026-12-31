@@ -31,7 +31,7 @@ if "--shard" in sys.argv:                                                     # 
     i = sys.argv.index("--shard"); at, of = map(int, sys.argv[i + 1].split("/")); del sys.argv[i:i + 2]
     if not 1 <= at <= of: sys.exit("--shard is like 2/6")
     STORIES = STORIES[at - 1::of]
-if len(sys.argv) < 2 or sys.argv[1] not in STORIES + ["speed"]:              # speed: for test_speed.py
+if len(sys.argv) < 2 or sys.argv[1] not in STORIES + ["speed", "speedmap"]:              # those two: for test_speed.py
     with ThreadPoolExecutor(min(len(STORIES), os.cpu_count() or 1)) as pool:       # each story is a program of its own
         done = list(pool.map(lambda s: subprocess.run([sys.executable, __file__, s] + sys.argv[1:], text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT), STORIES))
     print("".join(d.stdout for d in done), end="")
@@ -199,7 +199,7 @@ def call(fn, *args):
 
 
 # ---- the stand-ins ----
-work = dict.fromkeys(("wakes", "calls", "gl", "written", "uploaded", "looks", "log", "code", "redraws"), 0)      # what the program did, for speed()
+work = dict.fromkeys(("wakes", "calls", "gl", "written", "uploaded", "looks", "log", "code", "redraws", "waits"), 0)      # what the program did, for speed()
 files, events, next_handle, locks, last_error, held, soon_done = {}, {}, 100, {}, 0, [], []
 abandoned = set()                       # locks that a program of the car's had when it ended
 props, links, timers, drawn, updates, tiles = {}, {}, {}, {}, 0, []
@@ -736,6 +736,7 @@ class Car:
             if not c.mem[Car.ASK_NOT] and c.get(Car.ASK_KIND) == 0: c.asked_phone.append(now); taken = c.taken; soon_done.append((now + 300, lambda: taken == c.taken and c.event(c.phone_takes)))      # unless the car has taken the screen since
         if v != 3 or not c.mem[Car.STREAM]: c.mem[Car.ASK_NOT] = 0
 
+    sent_at = 0                                                               # when the last picture was put into the ring
     burst = 0                                                                 # so many pictures come, all of them whole, and then nothing more: see by_adapter()
     taken, between = 0, []                                                    # between: what the car does just before the app writes its word back
     def car_takes(owner):
@@ -771,7 +772,7 @@ class Car:
             whole = not n or c.whole or c.burst; c.whole = False
             units = (settings(*c.size) if whole else []) + [(b"\x25" if whole else b"\x21") + bytes([1 + (len(c.sent) * 7 + i) % 255 for i in range(200)]) * (n % 7 * 9 + 1 if n else 150) + b"\7" * (n % 4)]
             wait = c.write(struct.pack("<Q", 0), b"".join(struct.pack(">I", len(u)) + u for u in units))      # each with its length in front
-            if not wait: c.sent.append(b"".join(b"\0\0\0\1" + u for u in units))
+            if not wait: c.sent_at = now; c.sent.append(b"".join(b"\0\0\0\1" + u for u in units))
             soon_done.append((now + (wait or (2 if c.burst else 1000 / (c.get(c.TOLD + 0x10) or 60))), picture))
         soon_done.append((now + 200, picture))
 
@@ -1152,6 +1153,7 @@ class Plane:
         return int(p.joins)
     def give(at, n, *_):
         p, b = Plane, bytes(uc.mem_read(at, n)); assert p.due, "nothing is expected"
+        if p.state == p.FAILED: return 0              # as graph30_give() does
         if p.state == p.NONE or p.old: p.early.append(b)
         else: p.take(b)
         return 0
@@ -1192,7 +1194,7 @@ def decode(d_):
     while d_.state == 3 and d_.inputs and d_.free_out and now >= d_.ready:
         d_.ready = now + d_.delay
         d, b = d_.inputs.pop(0)
-        d_.given.append(d)
+        d_.given.append(d); work["waits"] += now - Car.sent_at
         pending.append((u32(d_.cb + 4), (d_.comp, 0, b)))
         if d_.deaf: continue
         stamp = u32(b + 0x38), u32(b + 0x3C)
@@ -2297,6 +2299,7 @@ def map():
     check("the iPhone is told once to show the map, and never asked for a whole picture", [c["type"] for c in Dim.commands] == ["showUI"], Dim.commands)
     check("nothing of the library's is left behind or let go too often", all(v[1] >= 0 for v in Dim.things.values()))
     check("the middle screen has its 60 a second all the while", re.search(r"\[speed\] a second: (59|60) came, (59|60) decoded, (59|60) drawn" if not OLD else r"\[speed\] a second: (59|60) came, \d+ decoded, (59|60) drawn", (advance(11000), the_log())[1]), the_log()[-900:])
+    if not OLD: n = len(re.findall(r"\[video\] picture \d+, ", the_log())); check("only the first pictures of a stream have a line of their own in the log", 0 < n <= 6, n)      # two streams, three each. In a car it was one for each picture of the map, 88 % of the log
     check("the log says what the map takes", re.search(r"\[map\] a second: \d+ came, \d+ ready, \d+ drawn", the_log()), the_log()[-900:])
     press(4, 0); advance(500)
     check("off: the driver display is the car's again, as it was", Dim.untouched() and Dim.pieces == 0 and now_is("dim") == (0,), (hex(Dim.shown()), Dim.pieces, props))
@@ -3051,7 +3054,7 @@ def early4():
     end_it(); check("an orderly end is not taken for one that the map has caused", not [f for f in os.listdir(real(HOME + "data")) if f.startswith(("map-try", "key-try"))], os.listdir(real(HOME + "data")))
 
 
-def speed():
+def counting():
     """how much the program does for each picture, and for each second without one: read by test_speed.py. Counts, not times: the same on every PC"""
     def code(_uc, _at, size, _): work["code"] += size
     def write(_uc, _kind, _at, size, _value, _): work["written"] += size
@@ -3064,14 +3067,26 @@ def speed():
         print("count", name, json.dumps(got))
 
     uc.hook_add(UC_HOOK_BLOCK, code, begin=base, end=base + 0xFFFFFF)       # before anything runs: what is translated already is not counted
-    uc.hook_add(UC_HOOK_MEM_WRITE, write, begin=HEAP, end=HEAP + HEAP_SIZE - 1)
-    uc.hook_add(UC_HOOK_MEM_WRITE, write, begin=Share.AT, end=Share.AT + Share.SIZE - 1)
+    if STORY != "speedmap":                                 # with these on, the emulator cannot run the map's decoder
+        for at, size in ((HEAP, HEAP_SIZE), (Share.AT, Share.SIZE)): uc.hook_add(UC_HOOK_MEM_WRITE, write, begin=at, end=at + size - 1)
     put(HOME + "data\\share-good")                          # as it is from the second start on
+    return measure
+
+
+def speed():
+    measure = counting()
     start(); place(4); advance(3000); measure("waiting", 4000)
     Car.connect(); advance(1200); live(); measure("first pictures", 500)      # these are copied in both ways in turn, later ones only in the unit's, as time stands still here
     advance(3000); measure("full view", 2000)
     place(3); advance(2000); measure("tile", 2000)
     place(2); advance(4000); measure("closed", 4000)
+
+
+def speedmap():
+    """full view with the iPhone's map on the driver display, 30 a second. What is written to memory is not counted"""
+    measure = counting()
+    map_on(30); advance(1200); live(); until(lambda: props["dim"] == 5, 3000); advance(2000)
+    measure("full view and map", 2000)
 
 
 print("----", CASE)

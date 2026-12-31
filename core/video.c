@@ -152,7 +152,7 @@ static int soft_begin(void)
   if (++soft.opened > 4) { LOGE("[video] the processor's decoder has stopped too often"); soft.given_up = 1; return 0; }
   keep_mark(L"soft-try", 1);                           /* should it end the program, the next start does without it */
   soft.on = soft.tried = soft_open();
-  soft.wait = 0; soft.key = 1; soft.n = soft.sum = soft.most = 0;
+  soft.wait = 0; soft.key = 1; soft.n = soft.sum = soft.most = 0; fed = fed_bytes = 0;
   if (!soft.on) { LOGE("[video] the processor's decoder cannot begin: %s", soft_said()); soft.given_up = 1; keep_mark(L"soft-try", 0); return 0; }
   LOG("[video] decoding on the processor");
   return 1;
@@ -166,9 +166,11 @@ static void soft_end(void)
 static int soft_give(const u8 *a, u32 an, const u8 *b, u32 bn, u32 ts)
 {
   u32 n = an + bn, t = GetTickCount();
-  int whole = 0;
-  for (u32 i = 0; i + 3 < bn && !whole; i++) whole = !b[i] && !b[i + 1] && b[i + 2] == 1 && (b[i + 3] & 31) == 5;
-  if (soft.key && !whole) return 1;
+  if (soft.key) {                                      /* only then is it looked for: that is a walk over all of the picture */
+    int whole = 0;
+    for (u32 i = 0; i + 3 < bn && !whole; i++) whole = !b[i] && !b[i + 1] && b[i + 2] == 1 && (b[i + 3] & 31) == 5;
+    if (!whole) return 1;
+  }
   if (soft.room < n + SOFT_PADDING) {
     if (soft.in) ihu_free(soft.in);
     soft.room = n + n / 2 + 65536; soft.in = ihu_alloc(soft.room);
@@ -377,7 +379,11 @@ static omx_buffer *free_input(void)
 static int give(const u8 *a, u32 an, const u8 *b, u32 bn, u32 ts)
 {
 #ifdef SECOND
-  if (soft.on) return soft_give(a, an, b, bn, ts);
+  if (soft.on) {
+    int good = soft_give(a, an, b, bn, ts);
+    if (good) { fed++; fed_bytes += an + bn; }         /* also what decoder() logs the first pictures by */
+    return good;
+  }
 #endif
   u32 at = 0, all = an + bn;
   u64 us = (u64)ts * 1000u;
