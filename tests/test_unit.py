@@ -22,7 +22,7 @@ STORIES = ["show", "small", "menu", "jam", "silent", "nothing", "gone", "stale",
 STORIES += [s + unit for s in ("freedgone", "pinch", "pinchpulled", "pinchuntied", "pinchlate", "pinchother", "together", "otherleft") for unit in ("", "_new", "_30")]
 STORIES += ["secondword"]
 STORIES += ["burst"]
-STORIES += ["unasked", "unaskedfirst", "unaskedquick", "unaskedtile", "unaskedopen", "unaskedlate", "unaskedbusy", "unaskedleft", "unaskedagain", "unaskedthere", "unaskedaway", "unaskedown", "unaskedshut", "unaskedshutold", "unaskedshutown", "unaskedloan", "unaskedmore", "unaskedend", "waitsasked", "waitsleft", "adapterfirst", "cableonly"]
+STORIES += ["unasked", "unaskedfirst", "unaskedquick", "unaskedtile", "unaskedopen", "unaskedlate", "unaskedbusy", "unaskedleft", "unaskedagain", "unaskedthere", "unaskedaway", "unaskedown", "unaskedshut", "unaskedshutold", "unaskedshutown", "unaskedloan", "unaskedmore", "unaskedend", "unaskedendlarge", "waitsasked", "waitsleft", "adapterfirst", "cableonly"]
 STORIES += ["freed", "freed_30", "fewslots"]
 STORIES += [s + "_30" for s in ("older", "map", "mapthreads", "mapother", "mapdown", "maptries", "mapback", "mapwrong", "mapdeaf", "mapended", "mapbroken", "mapslow", "maptaken", "mapover", "mapforced", "mapnospare", "mapneeds", "mapneedsdrawn", "mapdriver", "plane", "small", "menu", "jam", "playerless", "lateend", "silent", "nothing", "gone", "stale", "other", "wrongplaces", "closed", "refused", "back", "busy", "leave", "own", "faster", "clock", "swipes", "broken", "early", "again",
                                 "rival", "connecting", "swapped", "secondchance", "nextphone", "away", "strange", "handed", "nolist", "toolate", "slow", "race", "race2", "covered", "coveredlong", "camerareplug", "camerareplugsoon", "camerareplugafter", "camerareplughome", "camerareplugend", "camerareplugcall", "camerareplugmoment", "camerastream", "camerarace", "cameratwice", "camerafirst", "reverse", "reverse_call", "reverse_short", "reverse_end", "reverse_late", "reverse_twice", "reverse_left", "reverse_cross", "reverse_pending", "owner2", "reverse_gap", "reverse_jam", "reverse_popup", "camerahomesees", "camerahome", "camerahomeback", "camerahomecall", "camerahomeend", "camerahomeother", "camerahomeunplug", "saysno", "notjoined", "nokey", "opening", "twice", "notmade", "queuelock",
@@ -756,6 +756,7 @@ class Car:
         if v != 3 or not c.mem[Car.STREAM]: c.mem[Car.ASK_NOT] = 0
 
     once_more_after = None                                                    # an iPhone's word that the car has the screen comes once more, so long after it was asked: seen once in a car, within 44 ms
+    fails_later = False                                  # the unit's player also fails with a large picture in the middle of a stream, not only with a first one. NOT seen in a car; it is what the closing of this app has to be safe against
     sent_at = 0                                                               # when the last picture was put into the ring
     burst = 0                                                                 # so many pictures come, all of them whole, and then nothing more: see by_adapter()
     kept, heavy = 0, 1                                                        # an adapter has kept so many pictures, and sends them at once as its stream begins; how much larger than usual they are
@@ -828,7 +829,7 @@ class Car:
             w32(h + 12, u32(h + 12) - 4 - (n + 3 & ~3))
         assert len(two[0]) == 8 and len(two[1]) > 8, "half a pair for the player: %s" % two
         w32(h + 8, got); c.played += 1
-        if two[1][4] == 0x27 and two[1][4:4 + len(settings(748, 480)[0])] != settings(748, 480)[0]: c.player = "failed"; return
+        if two[1][4] == 0x27 and two[1][4:4 + len(settings(748, 480)[0])] != settings(748, 480)[0] or c.fails_later and c.stream and c.size[1] > 480: c.player = "failed"; return
         c.play()
 
     def write(*records):
@@ -2912,14 +2913,22 @@ def opens(memory):
     uc.mem_write(base, memory); props.clear(); links.clear(); cmd = alloc(256); wput(cmd, '0x00000004 %s "" "" 0:3:1:0:0x0a:2' % APP_ID)
     gui = Thread(base + entry, (1, 0, cmd), "first thread"); run(gui); advance(3500); place(4); advance(1000)
 def unaskedend():
-    """this app ends while the adapter's picture is shown, as when another app is opened: the car's own CarPlay page does not come up over that. The next start of this app finds a stream that runs already, and whose only whole picture has gone by"""
-    memory = its_memory(); connected(); live(); advance(1000); Car.insists = 520
+    """this app ends while the adapter's picture is shown, as when another app is opened. In the car's size: the car's own CarPlay page does not come up over that, and the next start of this app finds a stream that runs already, and whose only
+    whole picture has gone by"""
+    Car.fails_later = True; memory = its_memory(); small = HOME + "data\\full-try"; put(small); start(); place(4); advance(900); Car.insists = 520      # that mark: the size is left alone at this start
     for place_ in (4, 3, 2):
-        adapter_there(); place(place_); press(2, int(place_ > 2)); advance(1500); played = Car.played; goes(); advance(4000); name = "ended from place %d" % place_
+        pulled(); place(4); press(2, 1); advance(700); Car.unasked(); page_asks(); check("an adapter, in the car's size", until(lambda: now_is("live", "pictureHeight") == (2, 480), 5000), props); advance(2500)
+        place(place_); press(2, int(place_ > 2)); advance(1500); played = Car.played; goes(); advance(4000); name = "ended from place %d" % place_
         is_quiet(name); check(name + ": the adapter has the screen, and the car's size is noted for the next one", who_has()[:2] == KEEPS[:2] and told_the_cars(), (who_has(), told()))
         check(name + ": the unit's player reads on, so the ring does not fill up", Car.player in ("waits", "reads") and Car.lost == 0 and Car.played > played, (Car.player, Car.lost, Car.played - played))
-        opens(memory); press(2, 1); then = now; check("opened again: the picture is there within 4 seconds", until(lambda: props["live"] == 2 and "at" in drawn, 4000), (now - then, props, the_log()[-700:])); is_quiet("opened again"); advance(1500)
-    pulled(); Car.connect(); page_asks(); comes("an iPhone"); advance(1500); goes(); advance(2000); check("an iPhone is left as it was: the car takes the screen", (Car.stream, Car.get(Car.SCREEN + 0x1C)) == (False, 0), who_has())
+        put(small); opens(memory); press(2, 1); then = now; check("opened again: the picture is there within 4 seconds", until(lambda: props["live"] == 2 and "at" in drawn, 4000), (now - then, props, the_log()[-700:])); is_quiet("opened again"); advance(1500)
+
+
+def unaskedendlarge():
+    """the same in the full size. The unit's player would fail with it as soon as nobody keeps it from that, so the car takes the screen, as without all this. And from an iPhone at any time"""
+    Car.fails_later = True; memory = its_memory(); connected(); live(); advance(1000); adapter_there(); goes(); advance(1000)
+    check("the car has the screen, and its player has not failed", who_has()[:2] == (False, 0) and Car.player != "failed", (who_has(), Car.player))
+    opens(memory); pulled(); Car.connect(); page_asks(); comes("an iPhone"); advance(1500); goes(); advance(2000); check("an iPhone is left as it was: the car takes the screen", who_has()[:2] == (False, 0), who_has())
 
 
 def adapterfirst():

@@ -111,15 +111,21 @@ static void await_first(int state, u32 now)            /* ASKED, OPENING: from n
 /* A step gives ON for the next one, or AGAIN: this round is over */
 enum { AGAIN, ON };
 
+/* Whose the screen is after our picture. The phone keeps it if the car's own page may be next, or an adapter would take it again with nobody here to see that. Not with the large picture: the unit's own player fails with that, and
+ * guard() does not outlast this app */
+static void hand_over(void)
+{
+  int gone = carplay_where != PLACE_FULL || carplay_ending, small = carplay_w > 0 && carplay_w <= UNIT_W && carplay_h <= UNIT_H;
+  if (gone && small && (turn_pass_on() || (carplay_ending && adapter_stays()))) return;
+  if (turn_give_back() && !carplay_ending) adapter_returns(GetTickCount());
+}
+
 /* The picture is over: all is given back. how: carplay_live from now on */
 static __attribute__((noinline)) void end_live(int how, const char *why)
 {
   const picture_way *way = its_way();
   LOG("[car] end (%d), %s: %u pictures, %u key pictures, %u kB, the largest %u bytes, emptied %u times; decoded %u, drawn %u", how, why, ring_count.pictures, ring_count.keys, ring_count.bytes >> 10, ring_count.most, ring_count.freed, video_pictures, way->shown());
-  turn_lent_end();
-  int gone = carplay_where != PLACE_FULL || carplay_ending, small = carplay_w > 0 && carplay_w <= UNIT_W && carplay_h <= UNIT_H;
-  int kept = (gone && small && turn_pass_on()) || (carplay_ending && adapter_stays());
-  if (!kept && turn_give_back() && !carplay_ending) adapter_returns(GetTickCount());
+  turn_lent_end(); hand_over();
   shot.state = QUIET;
   touch_put_back();
   if (way->under) { carplay_w = 0; place_under(); }    /* before the filters go: an opening one would still put the picture up */
