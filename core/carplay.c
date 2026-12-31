@@ -462,7 +462,7 @@ static DWORD worker(void *unused)
 void carplay_start(void)
 {
   lock_init(&placing); pieces_init();
-  marks_map(); pinch_remembered();
+  looks_remembered(); marks_map(); pinch_remembered();
   if (marks_size_may()) size_wish = 1;
   thread_start("carplay", worker, 0, 128 * 1024, 249);
   touch_start();
