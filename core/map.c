@@ -80,7 +80,7 @@ static void say_end(void)
 
 /* ---- the stream ---- */
 static u8 *record;
-static u32 at, frames;
+static u32 at, frames, ring_at;                        /* ring_at: the ring in DiPO.exe, which stays where it is while a stream runs */
 static int need_key, running, over;                   /* need_key: only a whole picture helps; over: and none will come before the next connection */
 static int wants_key, asks, asks_all, no_asking;       /* wants_key: one has to be asked for; asks: how often it was, without an answer; no_asking: that did harm */
 static u32 asked_at, began_at, keys_then;
@@ -159,8 +159,8 @@ static void picture(u8 *p, u32 n, u32 now)
 
 static int from_ring(u32 from, u8 *to, u32 n)
 {
-  u32 k = from & (INSIDE_RING - 1), first = INSIDE_RING - k < n ? INSIDE_RING - k : n, ring = 0;
-  return dipo_peek(AT(ring), &ring, 4) && ring && dipo_peek(ring + k, to, first) && (first == n || dipo_peek(ring, to + first, n - first));
+  u32 k = from & (INSIDE_RING - 1), first = INSIDE_RING - k < n ? INSIDE_RING - k : n;
+  return ring_at && dipo_peek(ring_at + k, to, first) && (first == n || dipo_peek(ring_at, to + first, n - first));
 }
 
 static void begin(u32 now)                             /* a stream that runs already, or a new one */
@@ -168,6 +168,7 @@ static void begin(u32 now)                             /* a stream that runs alr
   u32 n = 0, start = 0, put = 0;
   if (!record && !(record = ihu_alloc(INSIDE_ROOM + 8))) return;
   running = 0; frames = 0; need_key = over = wants_key = asks = asks_all = 0; began_at = now;
+  if (!dipo_peek(AT(ring), &ring_at, 4)) ring_at = 0;
   if (!dipo_peek(AT(start), &start, 4) || !dipo_peek(AT(put), &put, 4)) return;
   at = start;
   if (put - start <= INSIDE_RING) return;              /* all of it is there still */
@@ -176,17 +177,26 @@ static void begin(u32 now)                             /* a stream that runs alr
   broken("its first picture is gone");
 }
 
+/* All that has come is read at once, and looked at here: each read of DiPO.exe's memory is a call into the system, however little is read */
 static void take(u32 now)
 {
-  u32 put, head[2];
+  u32 put;
   if (!record || !dipo_peek(AT(put), &put, 4)) return;
   while (at != put && !(running && map_room() < 2)) {
-    u32 whole = 0;
-    int ok = put - at <= INSIDE_RING && from_ring(at, (u8 *)head, 8) && head[0] <= INSIDE_ROOM && (whole = (head[0] + 3) & ~3u) + 8 <= put - at && from_ring(at + 8, record, whole);
-    u32 then = put;
-    if (!ok || !dipo_peek(AT(put), &then, 4) || then - at > INSIDE_RING) { at = then; broken("too late for a picture"); return; }
-    at += 8 + whole;
-    if (head[1] == 1) settings(record, head[0], now); else picture(record, head[0], now);
+    u32 have = put - at, n = have < INSIDE_ROOM + 8 ? have : INSIDE_ROOM + 8, done = 0, then = put;
+    int ok = have <= INSIDE_RING && from_ring(at, record, n) && dipo_peek(AT(put), &then, 4) && then - at <= INSIDE_RING;      /* nothing was written over it meanwhile */
+    while (ok && done + 8 <= n && !(running && map_room() < 2)) {
+      u32 head[2], whole;
+      memcpy(head, record + done, 8);
+      whole = (head[0] + 3) & ~3u;
+      if (head[0] > INSIDE_ROOM || whole + 8 > have - done) { ok = 0; break; }
+      if (whole + 8 > n - done) break;                 /* the rest of it comes with the next read: the first one of a read always fits */
+      u8 *data = record + done + 8;
+      done += 8 + whole;
+      if (head[1] == 1) settings(data, head[0], now); else picture(data, head[0], now);
+    }
+    at += done;
+    if (!ok || (have != done && have - done < 8)) { at = then; broken("too late for a picture"); return; }
   }
 }
 
