@@ -246,6 +246,8 @@ static void numbers(u32 now)                           /* every five seconds: wh
   from = now | 1; frames_then = frames; pictures_then = map_pictures; drawn_then = display_drawn; ms_then = map_ms; drawing_then = display_ms;
 }
 
+int map_idle(void) { return !on && !changed && !active && display_state != DISPLAY_MAP; }
+
 void map_beat(u32 now, int session)                    /* session: 3, 4: an iPhone is connected with CarPlay */
 {
   static u32 looked, taken, drawn_at, tries_at, held, since;

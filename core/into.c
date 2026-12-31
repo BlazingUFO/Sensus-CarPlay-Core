@@ -3,7 +3,7 @@
  * Everything runs on carplay.c's thread and is in memory only: when the unit restarts, it is as it was. The code stays in DiPO.exe when the app ends,
  * as the iPhone is connected with it; the next start finds it there. Before anything is written, the places of DipoClient.dll that it depends on are
  * compared with those of the libraries that were read, word for word. Any other library is left alone. */
-#include "car.h"
+#include "dipo.h"
 #include "inside.h"
 
 /* what is relied on: { place, words }, without the addresses in between, which differ with where the library is */
@@ -83,7 +83,7 @@ static int known(int i)
  * pointers: they are changed again each time. Session first: that one alone does nothing */
 static u32 server_now(u32 *hook)                       /* 0: there is none now, or it is not ready */
 {
-  u32 client = word(build->client), server = 0;
+  u32 client = dipo_word(dipo_at->client), server = 0;
   return client && dipo_peek(client, &server, 4) && server && dipo_peek(server + SERVER_COPY, hook, 12) && hook[0] && hook[2] ? server : 0;
 }
 static void attach(void)
@@ -110,7 +110,7 @@ static const u8 SCREEN[SCREEN_BYTES] = { 0x05, 0x0D, 0x09, 0x04, 0xA1, 0x01,  ON
 
 static int install(void)                               /* 1: it is there; 0: not yet; below 0: INTO_... */
 {
-  u32 hook[3] = { 0 }, server = server_now(hook), client = word(build->client), theirs = 0;
+  u32 hook[3] = { 0 }, server = server_now(hook), client = dipo_word(dipo_at->client), theirs = 0;
   if (!server) return 0;
   for (which = 0; which < LIBRARIES; which++) {
     lib = hook[0] - LIBRARY[which].at.copy;
@@ -144,7 +144,7 @@ static int install(void)                               /* 1: it is there; 0: not
   for (int i = 0; i < DOES; i++) if (!(p->does[i] = (u32)dll_function(DOES_NAME[i].net ? ws : core, DOES_NAME[i].name))) goto end;
   u32 at = into_room(front);
   if (!at) { LOGE("[inside] no memory in DiPO.exe, error %u", GetLastError()); goto end; }
-  p->magic = INSIDE_MAGIC; p->bytes = front; p->lib = lib; p->at = LIBRARY[which].at; p->input = build->input;
+  p->magic = INSIDE_MAGIC; p->bytes = front; p->lib = lib; p->at = LIBRARY[which].at; p->input = dipo_at->input;
   p->reader = at + (u32)__builtin_offsetof(inside, thunk[HOOK_READER]);
   for (int i = 0; i < HOOKS; i++) {
     p->thunk[i][0] = 0xE59FC000; p->thunk[i][1] = 0xE59FF000; p->thunk[i][2] = at;

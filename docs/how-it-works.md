@@ -14,11 +14,28 @@ with the checksum `4971FD1F`; those of `0F5D5C05` are in `BUILDS`. What is diffe
 
 The core replaces none of them. It works on the memory of `DiPO.exe` with `ReadProcessMemory` and `WriteProcessMemory`.
 
+In the core each job has one file, and only that file knows its details:
+
+| | |
+|---|---|
+| [core/dipo.c](../core/dipo.c) | finds `DiPO.exe`, knows its build, reads and writes its memory |
+| [core/size.c](../core/size.c) | the picture's size that the iPhone is told |
+| [core/menu.c](../core/menu.c) | the menu's call |
+| [core/turn.c](../core/turn.c) | whose the screen is: the only place that changes it. Each change is in the log with its reason |
+| [core/ring.c](../core/ring.c) | the stream |
+| [core/touch.c](../core/touch.c) | touches |
+| [core/car32.c](../core/car32.c), [core/car30.c](../core/car30.c) | what is different on an IHU 3.2 and on a 3.0, behind one form: [core/car.h](../core/car.h) |
+| [core/marks.c](../core/marks.c) | what one start of the app leaves for the next |
+| [core/carplay.c](../core/carplay.c) | the thread that has them do it. A round is a row of steps: look, begin, does it go on, what does the menu say, ask, read, watch |
+
+What a step decides can only change with a look at `DiPO.exe`, with what the page asks for, or with the state. So `run()` passes the steps over until one of these is new. With nothing to show and the
+map off it wakes 50 times a second, else 250 times.
+
 ## Before anything is written
 
-`known()` reads the code from `0x1E000` to `0x38000` and makes a checksum of it (FNV-1a over 32-bit words). Four builds are known: `4971FD1F`,
-`0F5D5C05`, whose places are all `0x10` lower but for `places.ui` (found by zengchao0215 for Lysview), `D9E75D0D` of an IHU 3.0 (found by kaamo5 for Lysview), and the older `08B3C81F` of an IHU 3.0, which has the same places (compared by mazzarin for Stormbreaker). The code also has to use each of our places. If it is another one, nothing is
-written, and `carplay_link` is `LINK_OTHER`. Then `alone()` takes the name `CarPlayCoreOwner`, so that only one app does all this.
+`known()` reads the code from `0x1E000` to `0x38000` and makes a checksum of it (FNV-1a over 32-bit words). Four builds are known (`BUILDS` in [core/dipo.c](../core/dipo.c)): `4971FD1F`,
+`0F5D5C05`, whose places are all `0x10` lower but for `car_places.ui` (found by zengchao0215 for Lysview), `D9E75D0D` of an IHU 3.0 (found by kaamo5 for Lysview), and the older `08B3C81F` of an IHU 3.0, which has the same places (compared by mazzarin for Stormbreaker). The code also has to use each of our places. If it is another one, nothing is
+written, and `carplay_link` is `LINK_OTHER`. Then `dipo_alone()` takes the name `CarPlayCoreOwner`, so that only one app does all this.
 
 ## 1. The larger picture, and 60 a second
 
@@ -44,7 +61,7 @@ How many pictures really come is up to the iPhone.
 ## 2. Getting the picture
 
 The iPhone sends video only while CarPlay is on the screen. The menu says so with a call through shared memory
-(`UI_FUNCDB_QUEUE_FUNCTION_nn`, a lock and two events), and `say()` makes the same call. After its answer `DiPO.exe` waits for the first
+(`UI_FUNCDB_QUEUE_FUNCTION_nn`, a lock and two events), and `menu_say()` makes the same call. After its answer `DiPO.exe` waits for the first
 event once more, **without a limit**. Whoever makes this call has to set that event again, or the car has no CarPlay any more until it restarts.
 
 An iPhone that is still connecting (3 at `SESSION`, connected is 4) is not asked. Even after that, its first word is that the car has the screen. If
@@ -52,14 +69,20 @@ the core has asked before that, `DiPO.exe` takes back what the core has noted, a
 app. `DiPO.exe` writes 0, 1 or 2 at `INPUT + 0x40` with each such word, so the core puts a 3 there while the iPhone connects, and asks once that is
 gone: not before one second, and after five in any case.
 
-Before the call, `take()` notes the screen as the phone's already. Then `DiPO.exe` asks the iPhone, but does not ask the menu to switch to
+Before the call, `turn_take()` notes the screen as the phone's already. Then `DiPO.exe` asks the iPhone, but does not ask the menu to switch to
 the car's own CarPlay page, which would end the app.
 
 When the menu says something else (camera, call, message), the screen is the car's. The core waits, and asks again afterwards.
 
-Who has the screen is one state, `phase` in `core/carplay.c`: `IDLE` → `CONNECTING` → `WAITING` → `OURS` → `LENT` → `WAITING`. `LENT` is the camera, a call or a
+Who has the screen is one state, `turn_phase` in [core/turn.c](../core/turn.c): `IDLE` → `CONNECTING` → `WAITING` → `OURS` → `LENT` → `WAITING`. `LENT` is the camera, a call or a
 dark screen. What leads from one to the next is what `DiPO.exe` has noted, which stays until the menu's next word. `DiPO.exe` gives no signal that
-the core could wait for without taking it from the car, so the core looks every 4 ms whether the menu has made a call, and then reads what is noted; no step depends on how soon it sees it.
+the core could wait for without taking it from the car, so the core looks every 4 ms, while it has something to show, whether the menu has made a call, and then reads what is noted; no step depends on how soon it sees it.
+
+Within it there are three more, each with its states listed where it is defined, and each changed in that file only:
+
+* a loan, in `turn.c`: `LASTS`, `OURS_COMES`, `ENDS`, `HELD`, `PAST`. `carplay_lent` is what the page sees of it.
+* one try to get a picture, `shot` in [core/carplay.c](../core/carplay.c): `QUIET`, `REFUSED`, `RETURNED` before the phone is asked, `ASKED`, `OPENING`, `SEEN` after it.
+* an iPhone that connects once more, in [core/rejoin30.c](../core/rejoin30.c), while `turn_phase` is `REJOINING`: one step in each round. Only the call to `DiPO.exe` itself is waited for, two seconds at most once its queue is ours.
 
 At the end of the camera or a call the menu sometimes says "CarPlay", though another app was there before. `DiPO.exe` then notes the screen as
 the car's, asks the iPhone, and has the menu switch to the car's own CarPlay page as soon as the iPhone answers. This ended the app in 2 of 5
@@ -204,7 +227,7 @@ The log says every five seconds how many pictures of the map came and were drawn
 how and when (`[map] its connection ended at ...`): the iPhone has closed it, the network has an error (10054: it was broken off; 10053: given up; 10050 to 10052:
 the network is gone; 10060: nothing came any more), or we closed it, and why. The time is the log's own, to compare with when the middle screen's stream was over.
 
-The `DiPO.exe` `0F5D5C05` has the same `DipoClient.dll` as `4971FD1F`, byte for byte, and leads to it from the same place: `places.ui` is the entry of
+The `DiPO.exe` `0F5D5C05` has the same `DipoClient.dll` as `4971FD1F`, byte for byte, and leads to it from the same place: `car_places.ui` is the entry of
 `dipo_command_request_ui` in the program's table of imports, `0xBF124` in both. Read in the files; the map has not been tried in a car with that build.
 
 ## An IHU 3.0
@@ -234,7 +257,7 @@ before the first question the car is made to take it back once: `let_go()`. That
 
 The last row is what this core did for both before. The newer way writes to `INPUT + 0x40`. What is at that place on an IHU 3.0 has not been read out of the program yet, so it is not done there.
 
-In the code, what is done differently is in files of its own, and `carplay.c` does not ask which unit it is on: [core/car30.c](../core/car30.c) has what differs in talking with
+In the code, what is done differently is in files of its own, and `carplay.c` does not ask which unit it is on: [core/car32.c](../core/car32.c) and [core/car30.c](../core/car30.c) have what differs in talking with
 `DiPO.exe` (`car` in [core/car.h](../core/car.h)), [core/rejoin30.c](../core/rejoin30.c) has an iPhone connect once more, and [core/plane.c](../core/plane.c) with [core/graph30.c](../core/graph30.c) what differs in decoding and showing (`picture_way` in
 [core/internal.h](../core/internal.h)). The main loop, `run()`, is compiled once for each of the two ways from the same source, and which one runs is chosen once, when
 `DiPO.exe` has been recognised. So a 3.2 does no work for a 3.0 in it. Places and numbers are in `BUILDS`. The tile is not there: the
@@ -300,7 +323,7 @@ A test app that does the same has run in a car: the full view came back about 2 
 **The code in this core has only been tested on a PC.**
 
 **The menu's word that the camera is on can be lost.** `DiPO.exe` only notes down what it is told and comes to it some milliseconds later. If the app says something in between, that
-is what counts in the end. So `take()` looks again right before it writes, puts the menu's word back if it was first (`menu_was_first()`), and stops asking if only a trace of it is left. When the app
+is what counts in the end. So `turn_take()` looks again right before it writes, puts the menu's word back if it was first (`menu_was_first()`), and stops asking if only a trace of it is left. When the app
 gives the screen back in that same moment it can still be lost; then the display's mode is what keeps the picture away.
 
 **The radio.** With `AudioPriority = 0` (media) in `app.conf` the radio goes silent as soon as the app is opened. With 1 (other), as in the example, it goes on, and
@@ -387,9 +410,12 @@ The filters, how they are joined and the video plane were worked out by Salru13 
 
 For another version, these have to be found again, and a row with its checksum added to `BUILDS`:
 
-* the addresses in `places` of `carplay.c`, and the offsets behind them,
-* the numbers of what the menu says (`SAID_...`, `places.other`) and of the screen's owner (`OWNER_...`, `places.phone`),
+* the addresses in `car_places` ([core/dipo.h](../core/dipo.h)), and the offsets behind them,
+* the numbers of what the menu says (`SAID_...`, `car_places.other`) and of the screen's owner (`OWNER_...`, `car_places.phone`),
 * the form of the ring (`magic`) and of the call's queue (`QUEUE_ROOM`).
+
+`python3 -I tools/read_dipo.py path/to/DiPO.exe` ([tools/read_dipo.py](../tools/read_dipo.py)) checks a known build against the table. For an unknown one it proposes a row, if all places have moved by the same amount; `0F5D5C05` is found that
+way from the others. It is a proposal: the code around each place still has to be read.
 
 **Do not just change the checksum.** With wrong addresses this writes into the memory of a running program of the car.
 
