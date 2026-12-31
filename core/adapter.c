@@ -70,6 +70,7 @@ void adapter_returns(u32 now) { if (met && is >= 0 && dipo.session == 4 && calm(
 void adapter_beat(u32 now, int fresh, int here)
 {
   enum { FIRST_MS = 5000, AGAIN_MS = 5000, PERHAPS_MS = 1200, UNSEEN_MS = 3000 };      /* PERHAPS: while it is not known to be an adapter. A new stream has begun within 1.2 seconds in cars, each time */
+  if (!dipo_at->kind->unasked) return;
   if (dipo.session < 3) is = sent = 0;
   if (dipo.stream) sent = 1; else ran = 0;
   if (turn_phase >= OURS) { if (state) to(NOTHING, now); cars = 0; return; }      /* what is noted there is for turn.c */

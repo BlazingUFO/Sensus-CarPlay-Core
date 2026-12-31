@@ -131,7 +131,7 @@ int turn_take(u32 no_after, int back)                /* TAKE_... see car.allow *
 void turn_hold(u32 ms)
 {
   enum { ANSWERS_MS = 2000 };                          /* its stream has begun within half a second in cars, each time */
-  if (dipo.stream || ms > ANSWERS_MS || dipo_word(dipo.screen + 0x1C) != OWNER_CAR || dipo_word(dipo_at->status) != turn_said || (menu_was_last() && menu_word() != (int)turn_said)) return;
+  if (!dipo_at->kind->unasked || dipo.stream || ms > ANSWERS_MS || dipo_word(dipo.screen + 0x1C) != OWNER_CAR || dipo_word(dipo_at->status) != turn_said || (menu_was_last() && menu_word() != (int)turn_said)) return;
   LOG("[car] once more its word is that the car has the screen, %u ms after it was asked: that stays noted as the phone's", ms);
   dipo_poke_word(dipo.screen + 0x1C, OWNER_PHONE);
 }
@@ -177,7 +177,7 @@ int turn_leave(void)
 /* This app was ended by force while it had the picture, or an adapter has kept the screen: a stream has a whole picture only at its start */
 int turn_anew(void)
 {
-  if (turn_phase != WAITING || !dipo.stream || (dipo.status != SAID_MEDIA && dipo.status != SAID_OTHER) || dipo_word(dipo.screen + 0x1C) != OWNER_PHONE) return 0;
+  if (!dipo_at->kind->unasked || turn_phase != WAITING || !dipo.stream || (dipo.status != SAID_MEDIA && dipo.status != SAID_OTHER) || dipo_word(dipo.screen + 0x1C) != OWNER_PHONE) return 0;
   LOG("[car] its stream runs already, and the only whole picture has gone by: it has to begin anew");
   turn_said = dipo.status;
   turn_to(OURS, "its stream runs already");
