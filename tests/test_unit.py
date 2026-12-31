@@ -1301,7 +1301,7 @@ def connected(first_size=True):
 def live(where=(10, 56, 748, 856)):
     drawn.pop("at", None); press(2, 1); advance(250)
     check("the page says that it asks", props["live"] == 1, props)
-    check("the picture comes, in its place", until(lambda: "at" in drawn, 5000) and drawn["at"] == place_of(*where) and now_is("live", "pictureHeight") == (2, where[3]), (drawn, props))
+    check("the picture comes, in its place", until(lambda: "at" in drawn and now_is("live", "pictureHeight") == (2, where[3]), 5000) and drawn["at"] == place_of(*where), (drawn, props))      # the page hears of it a moment later
 
 
 def end_it(): timers.clear(); threads.append(gui); gui.wake, gui.then = now, lambda: 0; advance(3000)
@@ -1840,7 +1840,7 @@ def show():
 def small():
     connected(first_size=False)
     check("an iPhone that was there before keeps its size, touches with it, and that is said", now_is("car", "size") == (2, 1) and picture_size() == Car.UNIT and told() == Car.OURS[:4], (props, told()))
-    live((10, 56 + 188, 748, 480)); advance(200 * OLD)      # until there is a picture, touches are looked for five times a second
+    live((10, 56 + 188, 748, 480)); advance(200 if OLD else 50)      # until there is a picture, touches are looked for five times a second; DiPO.exe is told where it is at the next look, within 40 ms
     Car.touch(9, (10, 244), (757, 723)); advance(3); press(3, 1); advance(200)
     check("touches count from the small picture's corner", Car.touches == [(1, 0, 0), (0, 747, 479)], Car.touches)
     check("the unit's player gets every picture of its own size", len(Car.sent) - Car.played < 2 and Car.player in ("waits", "reads"), (Car.played, len(Car.sent)))
