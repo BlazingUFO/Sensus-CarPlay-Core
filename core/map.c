@@ -12,7 +12,7 @@
 
 volatile int dim_state, dim_rate;                      /* DIM_..., and what was chosen last */
 static volatile int on, changed, looks_new;            /* from the page */
-enum { LOOK_STEPS = 1, LOOK_ALL };                     /* looks_new: only the zoom, or the address too */
+enum { LOOK_STEPS = 1, LOOK_ALL };                     /* looks_new: only the zoom or the size, or the address too */
 static int stream_now(void);
 static int strikes, slow;                              /* see dim_watch */
 /* An IHU 3.0 has one decoder, which the middle screen needs, and a weak processor: 14 to 15 a second went well in a car when 15 were asked for, and of 30 it drew 10
@@ -20,10 +20,6 @@ static int strikes, slow;                              /* see dim_watch */
 enum { RATE_30 = 15 };
 static u32 asked_rate(void) { return carplay_plane ? RATE_30 : (u32)dim_rate; }
 enum { MAP_W = 640, MAP_H = 384 };                     /* the rows of the driver display that can be seen, in whole blocks of 16 */
-/* What can be seen of it between the gauges, measured on a photo of the test colours: 463 of the 640 dots at the narrowest place, in the middle. An
- * iPhone puts the turn card at the side from 660 * 0.153 mm / (115 mm / 640) = 562 dots on, and above the map only if 0.3 of the height is more than
- * 115 * 0.153 / (115 / 640) = 98 dots, so at least 327. */
-enum { SAFE_X = 96, SAFE_Y = 16, SAFE_W = 448, SAFE_H = 352 };
 static u32 there;                                      /* where our memory is in DiPO.exe (into.c), once it is ready for the map */
 static struct { u32 infos, sessions, setups, asked, came, ended, bad, port, error, sealed; } is, was;
 #define AT(what) (there + (u32)__builtin_offsetof(inside, what))
@@ -45,8 +41,8 @@ static int ready(u32 now)
     u32 first = __builtin_offsetof(inside, width), bytes = __builtin_offsetof(inside, room) - first, texts = __builtin_offsetof(inside, key_url), text_bytes = __builtin_offsetof(inside, on) - texts;
     u32 at = into_room(INSIDE_ROOM + INSIDE_RING), ring = at + INSIDE_ROOM;
     if (!p || !at) { LOGE("[map] no memory in DiPO.exe, error %u", GetLastError()); if (p) ihu_free(p); return DIM_CLOSED; }
-    p->width = MAP_W; p->height = MAP_H; p->wide_mm = 115; p->high_mm = 69; p->fps = asked_rate();      /* as many dots in a millimetre as on the middle screen */
-    p->safe[0] = SAFE_X; p->safe[1] = SAFE_Y; p->safe[2] = SAFE_W; p->safe[3] = SAFE_H;
+    p->width = MAP_W; p->height = MAP_H; p->fps = asked_rate();
+    look_size(&p->wide_mm, p->safe);
     fmt(p->key_url, sizeof p->key_url, "initialURL"); fmt(p->key_features, sizeof p->key_features, "enabledFeatures"); fmt(p->alt, sizeof p->alt, "altScreen");
     fmt(p->areas, sizeof p->areas, "viewAreas"); fmt(p->key_first, sizeof p->key_first, "initialViewArea"); fmt(p->key_safe, sizeof p->key_safe, "safeArea");
     fmt(p->key_x, sizeof p->key_x, "originXPixels"); fmt(p->key_y, sizeof p->key_y, "originYPixels"); fmt(p->show, sizeof p->show, "showUI"); fmt(p->extended, sizeof p->extended, "extendedFeatures");
@@ -208,11 +204,14 @@ static int stream_now(void) { return stream; }
 static char address[sizeof ((inside *)0)->url];         /* the last one that DiPO.exe has */
 static int tell(u32 want)                              /* what the next iPhone is to be told */
 {
-  u32 rate = asked_rate();
   int zoom = dim_looks[LOOK_ZOOM];
+  struct { u32 mm[2], fps, safe[4]; } as = { .fps = asked_rate() };      /* as they lie in `inside` */
+  typedef char as_check[__builtin_offsetof(inside, safe) + 16 - __builtin_offsetof(inside, wide_mm) == sizeof as && __builtin_offsetof(inside, fps) - __builtin_offsetof(inside, wide_mm) == 8 ? 1 : -1];
+  (void)sizeof(as_check);
+  look_size(as.mm, as.safe);
   memset(address, 0, sizeof address);
   look_address(address, sizeof address);
-  return dipo_poke(AT(url), address, sizeof address) && dipo_poke(AT(zoom_to), &zoom, 4) && dipo_poke(AT(fps), &rate, 4) && dipo_poke(AT(on), &want, 4);
+  return dipo_poke(AT(url), address, sizeof address) && dipo_poke(AT(zoom_to), &zoom, 4) && dipo_poke(AT(wide_mm), &as, sizeof as) && dipo_poke(AT(on), &want, 4);
 }
 
 /* Chosen anew while the map is there: the zoom goes on from where it is by itself, and for the rest the iPhone is given the address once more. In a car it

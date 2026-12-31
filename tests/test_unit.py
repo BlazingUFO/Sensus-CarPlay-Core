@@ -2313,7 +2313,7 @@ def maplook():
     """what was chosen for the map in an earlier run counts from the first word on, and the zoom follows step by step"""
     put(HOME + "data\\map-look"); open(real(HOME + "data\\map-look"), "wb").write(bytes((0, 2, 1, 0xFD)))
     map_on(60, pictures=40); advance(1200); live(); screen = Dim.told["displays"][-1]
-    check("the page knows of it", now_is("mapCard", "mapArrival", "mapZoom") == (2, 1, -3) and not props.get("mapShow"), props)
+    check("a file of 0.8.3, which had no size: it is read, and the size is as ever", (screen["widthPhysical"], screen["heightPhysical"]) == (115, 69)); check("the page knows of it", now_is("mapCard", "mapArrival", "mapZoom") == (2, 1, -3) and not props.get("mapShow"), props)
     check("the address says so", screen["initialURL"] == "maps:/car/instrumentcluster?showETA=no&maneuverLayout=rightAligned", screen["initialURL"])
     until(lambda: props["dim"] == 5, 3000); at = now; advance(3000); check("the zoom waits until the map has been there for a while", zooms() == [], Dim.commands)
     check("then it goes three steps further away", until(lambda: len(zooms()) == 3, 9000) and zooms() == [1, 1, 1], zooms()); advance(4000); check("and no more", len(zooms()) == 3, zooms())
@@ -2334,8 +2334,12 @@ def maplooklive():
     press(10, 2); advance(3000); check("two steps closer, and the address is not said again", zooms() == [0, 0] and len(Dim.commands) == n + 2, Dim.commands[n:])
     press(10, -1); advance(4000); check("from there three further away", zooms() == [0, 0, 1, 1, 1], zooms())
     press(4, 0); advance(500); press(8, 1); press(4, 60); until(lambda: props["dim"] == 5, 3000); check("chosen while the map was off: said once it is on", address().endswith("leftAligned"), Dim.commands[-1])
-    check("kept for the next start", open(real(HOME + "data\\map-look"), "rb").read() == bytes((0, 1, 0, 0xFF)))
+    n = len(Dim.commands); press(11, 2); press(11, 3); advance(1500); check("the border is for the next connection: nothing is said now", len(Dim.commands) == n and props["mapSize"] == 2, (Dim.commands[n:], props))
+    check("kept for the next start", open(real(HOME + "data\\map-look"), "rb").read() == bytes((0, 1, 0, 0xFF, 2)))
     check("the map goes on, and CarPlay too", now_is("dim", "live") == (5, 2) and Dim.on_ours(), props)
+    def size(): s = Dim.told["displays"][-1]; v = s["viewAreas"][0]["safeArea"]; return s["widthPhysical"], s["heightPhysical"], s["widthPixels"], s["heightPixels"], v["originXPixels"], v["originYPixels"], v["widthPixels"], v["heightPixels"]
+    was = size(); Dim.alive = False; Car.unplug(); advance(1000); Dim.server(); advance(200); Dim.connect(pictures=5); Car.connect()
+    check("the next connection: a larger display with as many dots", was == (115, 69, 640, 384, 96, 16, 448, 352) and size() == (172, 103, 640, 384, 96, 4, 448, 364), (was, size()))
 
 
 def mapthreads():
