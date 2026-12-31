@@ -332,10 +332,23 @@ static __attribute__((noinline)) void touches_here(void)      /* DiPO.exe is tol
   if (dipo.input && !dipo_word(dipo.input + 0x38)) dipo_poke_word(dipo.input + 0x38, 1);
 }
 
+/* OURS, and the car has the screen, though the menu has said nothing: the phone has given it away. An adapter takes it again by itself */
+STEP int gave_back(u32 now)
+{
+  enum { BACK_MS = 1500 };
+  int seen = shot.state == SEEN && now - shot.since > BACK_MS;
+  if (looked == now && adapter_lets_go(now, seen)) {
+    turn_to(WAITING, "it has let go of the screen");
+    shot.state = LET_GO; shot.tries = 0; ring_need_key = 1; ring_lost = 0;
+    return AGAIN;
+  }
+  return seen ? give_up(LIVE_NO, "the phone has given the screen back") : ON;
+}
+
 /* OURS: do the pictures come, and are they seen? */
 STEP void watch(const picture_way *way, const rejoin_way *again, u32 now, int covered)
 {
-  enum { OPENING_MOST_MS = 30000, LONG_MS = 20000, BACK_MS = 1500 };      /* one that is opening is waited for */
+  enum { OPENING_MOST_MS = 30000, LONG_MS = 20000 };      /* one that is opening is waited for */
   static u32 reported;
   if (looked != now && ring_count.pictures == shot.came && video_pictures == shot.decoded && !ring_lost && !video_failed) return;      /* nothing new, and all times below are long */
   shot.came = ring_count.pictures;
@@ -356,13 +369,7 @@ STEP void watch(const picture_way *way, const rejoin_way *again, u32 now, int co
   }
   if (video_failed) { give_up(LIVE_NO_DECODER, "there is no decoder"); return; }
   if (again && looked == now && shot.state != SEEN && answered(way, again, now) == AGAIN) return;
-  int left = dipo.owner == OWNER_CAR && shot.state == SEEN && now - shot.since > BACK_MS;
-  if (looked == now && dipo.owner == OWNER_CAR && adapter_lets_go(now, left)) {
-    turn_to(WAITING, "it has let go of the screen");
-    shot.state = LET_GO; shot.tries = 0; ring_need_key = 1; ring_lost = 0;
-    return;
-  }
-  if (left) { give_up(LIVE_NO, "the phone has given the screen back"); return; }
+  if (dipo.owner == OWNER_CAR && gave_back(now) == AGAIN) return;
   const char *why = what_is_wrong(way, now);
   if (!why) return;
   LOGE("[car] once more: %s; the last picture came %u ms ago, %u MB free", why, now - ring_came, unit_free_memory());

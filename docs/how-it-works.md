@@ -93,11 +93,15 @@ An adapter for CarPlay without a cable does not wait to be asked. In a car with 
 its iPhone has come it lets go of the screen, and takes it again after 0.3 to 1.2 seconds. It took it again after 0.5 seconds, too, when the app was closed and the car had the screen. For `DiPO.exe` that is news as long as the
 car is noted as the owner, and the menu switches to the car's own CarPlay page. So `turn_ahead()` notes the screen as the phone's whenever that may happen, and does so anew after each word of the phone that takes the
 note back, until the picture comes or a time is over. [core/adapter.c](../core/adapter.c) knows when: while one connects and the app's page wants its picture (`CONNECTS`), and while one does not have the screen that
-may take it again (`AGAIN`). Its picture is then shown without asking for it: `DiPO.exe` gets the menu's word, so that touches work, but not the order to ask.
+may take it again (`RETURNS`, or `LET_GO` if it has given it away itself). Its picture is then shown without asking for it: `DiPO.exe` gets the menu's word, so that touches work, but not the order to ask.
 
 Nothing tells an adapter from an iPhone but what it does. One that takes the screen by itself is an adapter, one that has waited until it was asked is an iPhone, and one that was there before the app is not known. That is
 expected to come again within 1.2 seconds, an adapter within 5, and an iPhone not at all. If the menu opens the car's own CarPlay page while the note stands, `DiPO.exe` does not ask the phone, as that seems to have the
-screen. `turn_not_ahead()` sees that, and says the menu's word once more. When the app itself ends, nobody is there to note anything, so an adapter keeps the screen: `turn_leave()`.
+screen. `turn_not_ahead()` sees that, and says the menu's word once more. When the app itself ends, nobody is there to note anything, so an adapter keeps the screen: `turn_leave()`. Not with the
+larger picture: the car's player fails with that ([why](#3-the-ring)), so the screen is given back, and the car's own page may come up.
+
+None of this is done before an adapter has been in the car. The first one is known by the screen going from the car to the phone though neither this app nor the menu has asked for it, and `data\adapter` keeps that. So the car's
+own page comes up once, and with a cable only nothing is ever noted ahead.
 
 An IHU 3.0 has its own way with an adapter: `phone_took_it()` in [core/car30.c](../core/car30.c).
 
@@ -116,7 +120,7 @@ Within it there are four more, each with its states listed where it is defined, 
 
 * a loan, in `turn.c`: `LASTS`, `OURS_COMES`, `ENDS`, `HELD`, `PAST`. `carplay_lent` is what the page sees of it.
 * one try to get a picture, `shot` in [core/carplay.c](../core/carplay.c): `QUIET`, `REFUSED`, `RETURNED`, `LET_GO` before the phone is asked, `ASKED`, `OPENING`, `SEEN` after it.
-* whether one may take the screen by itself, in [core/adapter.c](../core/adapter.c): `NOTHING`, `CONNECTS`, `AGAIN`.
+* whether one may take the screen by itself, in [core/adapter.c](../core/adapter.c): `NOTHING`, `CONNECTS`, `RETURNS`, `LET_GO`.
 * an iPhone that connects once more, in [core/rejoin30.c](../core/rejoin30.c), while `turn_phase` is `REJOINING`: one step in each round. Only the call to `DiPO.exe` itself is waited for, two seconds at most once its queue is ours.
 
 At the end of the camera or a call the menu sometimes says "CarPlay", though another app was there before. `DiPO.exe` then notes the screen as
