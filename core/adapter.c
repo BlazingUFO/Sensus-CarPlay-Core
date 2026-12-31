@@ -1,5 +1,7 @@
 /* adapter.c - see adapter.h */
 #include "adapter.h"
+#include "marks.h"
+#include "menu.h"
 #include "ring.h"
 #include "turn.h"
 
@@ -16,6 +18,8 @@ static int ran;                                        /* AGAIN: the stream that
 static int unasked;                                    /* AGAIN: it has let go by itself, so it is not asked meanwhile */
 static int is;                                         /* the one that is connected: 1 an adapter, as it has taken the screen by itself; -1 an iPhone, as it has waited; 0 not known: it was there before this app */
 static int sent;                                       /* it has sent pictures since it connected */
+static int met;                                        /* one has been in this car: data\adapter. Before that nothing is noted for one, so a car with a cable only is dealt with as ever */
+static int cars;                                       /* not met: the car had the screen since this one connected, and nobody has asked for it since */
 int adapter_wakes;
 
 static int calm(void) { return dipo.status == SAID_MEDIA || dipo.status == SAID_OTHER; }      /* neither the camera nor a call, and not the car's own CarPlay page */
@@ -24,6 +28,15 @@ static void known(const char *how)
 {
   LOG("[car] it has taken the screen by itself, %s%s", how, is > 0 ? "" : ": this is no iPhone but an adapter");
   is = 1;
+  if (!met) keep_mark(L"adapter", met = 1);
+}
+void adapter_remembered(void) { met = has_mark(L"adapter"); }
+/* The first one in this car: the screen goes from the car to the phone, though neither this app nor the menu has asked for that. The car's own page comes up this once */
+static void meets(void)
+{
+  if (dipo.session < 3 || !calm() || (menu_was_last() && menu_word() != (int)dipo.status)) cars = 0;
+  else if (dipo.owner == OWNER_CAR) cars = 1;
+  else if (cars && dipo.owner == OWNER_PHONE) known("for the first time in this car");
 }
 static void take_back(void) { to(NOTHING, 0); turn_not_ahead(1); }
 
@@ -41,7 +54,7 @@ static void again(u32 now, const char *why)
 }
 int adapter_lets_go(u32 now, int seen)
 {
-  if (is < 0 || (!is && !seen) || dipo.session != 4 || !calm()) return 0;
+  if (!met || is < 0 || (!is && !seen) || dipo.session != 4 || !calm()) return 0;
   again(now, "it has let go of the screen");
   return unasked = 1;
 }
@@ -52,14 +65,15 @@ int adapter_stays(void)
   LOG("[car] the adapter keeps the screen: given back, it would take that again by itself, and call up the car's own CarPlay page");
   return 1;
 }
-void adapter_returns(u32 now) { if (is >= 0 && dipo.session == 4 && calm()) again(now, "the car has taken the screen"); }
+void adapter_returns(u32 now) { if (met && is >= 0 && dipo.session == 4 && calm()) again(now, "the car has taken the screen"); }
 
 void adapter_beat(u32 now, int fresh, int here)
 {
   enum { FIRST_MS = 5000, AGAIN_MS = 5000, PERHAPS_MS = 1200, UNSEEN_MS = 3000 };      /* PERHAPS: while it is not known to be an adapter. A new stream has begun within 1.2 seconds in cars, each time */
   if (dipo.session < 3) is = sent = 0;
   if (dipo.stream) sent = 1; else ran = 0;
-  if (turn_phase >= OURS) { if (state) to(NOTHING, now); return; }      /* what is noted there is for turn.c */
+  if (turn_phase >= OURS) { if (state) to(NOTHING, now); cars = 0; return; }      /* what is noted there is for turn.c */
+  if (!met) { meets(); return; }
   if (!state) {
     adapter_wakes = dipo.session == 2 && here;
     if (dipo.session < 3 || !calm()) return;

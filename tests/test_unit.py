@@ -22,7 +22,7 @@ STORIES = ["show", "small", "menu", "jam", "silent", "nothing", "gone", "stale",
 STORIES += [s + unit for s in ("freedgone", "pinch", "pinchpulled", "pinchuntied", "pinchlate", "pinchother", "together", "otherleft") for unit in ("", "_new", "_30")]
 STORIES += ["secondword"]
 STORIES += ["burst"]
-STORIES += ["unasked", "unaskedfirst", "unaskedquick", "unaskedtile", "unaskedopen", "unaskedlate", "unaskedbusy", "unaskedleft", "unaskedagain", "unaskedthere", "unaskedaway", "unaskedown", "unaskedshut", "unaskedshutold", "unaskedshutown", "unaskedloan", "unaskedmore", "unaskedend", "waitsasked", "waitsleft"]
+STORIES += ["unasked", "unaskedfirst", "unaskedquick", "unaskedtile", "unaskedopen", "unaskedlate", "unaskedbusy", "unaskedleft", "unaskedagain", "unaskedthere", "unaskedaway", "unaskedown", "unaskedshut", "unaskedshutold", "unaskedshutown", "unaskedloan", "unaskedmore", "unaskedend", "waitsasked", "waitsleft", "adapterfirst", "cableonly"]
 STORIES += ["freed", "freed_30", "fewslots"]
 STORIES += [s + "_30" for s in ("older", "map", "mapthreads", "mapother", "mapdown", "maptries", "mapback", "mapwrong", "mapdeaf", "mapended", "mapbroken", "mapslow", "maptaken", "mapover", "mapforced", "mapnospare", "mapneeds", "mapneedsdrawn", "mapdriver", "plane", "small", "menu", "jam", "playerless", "lateend", "silent", "nothing", "gone", "stale", "other", "wrongplaces", "closed", "refused", "back", "busy", "leave", "own", "faster", "clock", "swipes", "broken", "early", "again",
                                 "rival", "connecting", "swapped", "secondchance", "nextphone", "away", "strange", "handed", "nolist", "toolate", "slow", "race", "race2", "covered", "coveredlong", "camerareplug", "camerareplugsoon", "camerareplugafter", "camerareplughome", "camerareplugend", "camerareplugcall", "camerareplugmoment", "camerastream", "camerarace", "cameratwice", "camerafirst", "reverse", "reverse_call", "reverse_short", "reverse_end", "reverse_late", "reverse_twice", "reverse_left", "reverse_cross", "reverse_pending", "owner2", "reverse_gap", "reverse_jam", "reverse_popup", "camerahomesees", "camerahome", "camerahomeback", "camerahomecall", "camerahomeend", "camerahomeother", "camerahomeunplug", "saysno", "notjoined", "nokey", "opening", "twice", "notmade", "queuelock",
@@ -1300,6 +1300,7 @@ def start(before=lambda: None, arguments=""):
     global gui, layout
     os.makedirs(real("\\HDD7\\Qt"));
     for old in ("SD2#APL#DiPO.exe", "programs.txt", "copy-0001.log"): put(HOME + "data\\out\\" + old, b"old")
+    if STORY.startswith(("unasked", "waits")): put(HOME + "data\\adapter")      # an adapter has been in this car before
     layout = (8, 320, 748, 576, 8, 499, 3)
     cmd = alloc(256 + 2 * len(arguments)); wput(cmd, '0x00000004 %s "" "" 0:3:1:0:0x0a:2' % APP_ID + arguments)
     Car.begin(); before()
@@ -2919,6 +2920,27 @@ def unaskedend():
         check(name + ": the unit's player reads on, so the ring does not fill up", Car.player in ("waits", "reads") and Car.lost == 0 and Car.played > played, (Car.player, Car.lost, Car.played - played))
         opens(memory); press(2, 1); then = now; check("opened again: the picture is there within 4 seconds", until(lambda: props["live"] == 2 and "at" in drawn, 4000), (now - then, props, the_log()[-700:])); is_quiet("opened again"); advance(1500)
     pulled(); Car.connect(); page_asks(); comes("an iPhone"); advance(1500); goes(); advance(2000); check("an iPhone is left as it was: the car takes the screen", (Car.stream, Car.get(Car.SCREEN + 0x1C)) == (False, 0), who_has())
+
+
+def adapterfirst():
+    """the first adapter in this car: nothing is noted for one yet, so the menu switches to the car's own page this once. From its next connection on it does not, also after the app's next start"""
+    memory = its_memory(); connected(); live(); advance(1000); mark = lambda: os.path.exists(real(HOME + "data\\adapter")); check("an iPhone by cable is no adapter", not mark())
+    pulled(); Car.unasked(); page_asks(); advance(1500); check("it takes the screen by itself: that is news to DiPO.exe, and is kept", Car.asked_menu and mark(), (Car.asked_menu, mark()))
+    pulled(); Car.menu(Car.OTHER); place(4); press(2, 1); advance(700); Car.unasked(); page_asks(); comes("its next connection")
+    advance(1000); pulled(); goes(); opens(memory); press(2, 1); advance(700); Car.unasked(); page_asks(); comes("after the app's next start")
+
+
+def cableonly():
+    """no adapter has ever been in this car: an iPhone by cable is dealt with as ever. The screen is not noted as the phone's before that is asked, nor after the app was closed"""
+    connected(); live(); advance(1000); bad = []
+    def looks(ms, name):
+        for _ in range(ms // 10):
+            advance(10)
+            if Car.get(Car.SCREEN + 0x1C) == 3 and not Car.stream and len(Car.says) == n: bad.append((name, now))
+    for i in range(3):
+        n = pulled(); Car.connect(); looks(900, "it connects"); page_asks(); comes("an iPhone"); advance(1000)
+        n = len(Car.says) + 1; shuts(i); looks(3000, "closed"); Car.menu(3); advance(1500); Car.menu(Car.OTHER); advance(700); place(4); press(2, 1); advance(1500)
+    check("nothing is noted ahead", not bad, bad[:5]); check("and it is not taken for an adapter", not os.path.exists(real(HOME + "data\\adapter")))
 
 
 def waitsasked():

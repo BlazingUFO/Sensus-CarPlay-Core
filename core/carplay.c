@@ -491,7 +491,7 @@ void carplay_start(void)
   lock_init(&placing); pieces_init();
   marks_map(); pinch_remembered();
   if (marks_size_may()) size_wish = 1;
-  page_remembered();
+  page_remembered(); adapter_remembered();
   thread_start("carplay", worker, 0, 128 * 1024, 249);
   touch_start();
 }
