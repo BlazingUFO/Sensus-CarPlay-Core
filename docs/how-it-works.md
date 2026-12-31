@@ -128,6 +128,9 @@ The core reads along without taking anything out. But the decoder of the car's p
 a thread that is more urgent than the player, takes large pictures out before the player sees them. The player then goes on waiting for its
 first picture. Pictures in the car's own size are left to it.
 
+So nothing holds up the writer, and the core has to read as fast as it writes. An adapter for CarPlay without a cable sends all at once that its iPhone has drawn before it had the screen: 48 pictures within 0.11 seconds
+in a car. The decoder needed up to a tenth of a second to come to the first one, so 128 pictures can wait for it.
+
 ## 4. Decoding and drawing
 
 * The decoder is the car's: Renesas OpenMAX IL, `libomxr_core.dll`, component `OMX.RENESAS.VIDEO.DECODER.H264`.
