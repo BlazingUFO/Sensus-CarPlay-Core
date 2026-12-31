@@ -11,7 +11,8 @@
 #include "inside.h"
 
 volatile int dim_state, dim_rate;                      /* DIM_..., and what was chosen last */
-static volatile int on, changed;                       /* from the page */
+static volatile int on, changed, looks_new;            /* from the page */
+enum { LOOK_STEPS = 1, LOOK_ALL };                     /* looks_new: only the zoom, or the address too */
 static int stream_now(void);
 static int strikes, slow;                              /* see dim_watch */
 /* An IHU 3.0 has one decoder, which the middle screen needs, and a weak processor: 14 to 15 a second went well in a car when 15 were asked for, and of 30 it drew 10
@@ -23,10 +24,6 @@ enum { MAP_W = 640, MAP_H = 384 };                     /* the rows of the driver
  * iPhone puts the turn card at the side from 660 * 0.153 mm / (115 mm / 640) = 562 dots on, and above the map only if 0.3 of the height is more than
  * 115 * 0.153 / (115 / 640) = 98 dots, so at least 327. */
 enum { SAFE_X = 96, SAFE_Y = 16, SAFE_W = 448, SAFE_H = 352 };
-/* topAligned: the turn card is above the map. Without it an iPhone puts the card in a column at the side while it navigates, and moves the
- * middle of the map away from that (0.10.1, in a car); it keeps room for the column even where no card is shown. */
-static const char URL[] = "maps:/car/instrumentcluster?showETA=yes&maneuverLayout=topAligned";      /* the map with the next turn */
-
 static u32 there;                                      /* where our memory is in DiPO.exe (into.c), once it is ready for the map */
 static struct { u32 infos, sessions, setups, asked, came, ended, bad, port, error, sealed; } is, was;
 #define AT(what) (there + (u32)__builtin_offsetof(inside, what))
@@ -53,6 +50,7 @@ static int ready(u32 now)
     fmt(p->key_url, sizeof p->key_url, "initialURL"); fmt(p->key_features, sizeof p->key_features, "enabledFeatures"); fmt(p->alt, sizeof p->alt, "altScreen");
     fmt(p->areas, sizeof p->areas, "viewAreas"); fmt(p->key_first, sizeof p->key_first, "initialViewArea"); fmt(p->key_safe, sizeof p->key_safe, "safeArea");
     fmt(p->key_x, sizeof p->key_x, "originXPixels"); fmt(p->key_y, sizeof p->key_y, "originYPixels"); fmt(p->show, sizeof p->show, "showUI"); fmt(p->extended, sizeof p->extended, "extendedFeatures");
+    fmt(p->zoom, sizeof p->zoom, "changeMapZoomLevel"); fmt(p->key_zoom, sizeof p->key_zoom, "zoomDirection");
     fmt(p->id, sizeof p->id, "b8000000-5056-4d41-8000-0000000000b8");
     int ok = dipo_poke(AT(width), &p->width, bytes) && dipo_poke(AT(key_url), p->key_url, text_bytes) && dipo_poke(AT(ring), &ring, 4) && dipo_poke(AT(room), &at, 4);      /* room is last: with it, all is there */
     ihu_free(p);
@@ -207,13 +205,28 @@ static void give_up(int why) { LOGE("[map] turned off: %d", why); stop(); on = 0
 
 static int stream, active, told, lost;                 /* the iPhone sends; `on` has reached DiPO.exe; the rate it was told, -1: none; it was unplugged while it sent */
 static int stream_now(void) { return stream; }
+static char address[sizeof ((inside *)0)->url];         /* the last one that DiPO.exe has */
 static int tell(u32 want)                              /* what the next iPhone is to be told */
 {
   u32 rate = asked_rate();
-  char url[sizeof ((inside *)0)->url] = { 0 };
-  fmt(url, sizeof url, "%s", URL);
-  return dipo_poke(AT(url), url, sizeof url) && dipo_poke(AT(fps), &rate, 4) && dipo_poke(AT(on), &want, 4);
+  int zoom = dim_looks[LOOK_ZOOM];
+  memset(address, 0, sizeof address);
+  look_address(address, sizeof address);
+  return dipo_poke(AT(url), address, sizeof address) && dipo_poke(AT(zoom_to), &zoom, 4) && dipo_poke(AT(fps), &rate, 4) && dipo_poke(AT(on), &want, 4);
 }
+
+/* Chosen anew while the map is there: the zoom goes on from where it is by itself, and for the rest the iPhone is given the address once more. In a car it
+ * followed at once (klusekP/SensusCarPlay-Source, pull request 45, which did the same from a receiver of its own) */
+static void look_anew(void)
+{
+  static const u32 yes = 1;
+  int all = looks_new == LOOK_ALL;
+  looks_new = 0;
+  if (!tell(1) || !all || !stream || over) return;
+  LOG("[map] the iPhone is told what it is to look like now: %s", address);
+  dipo_poke(AT(show_wanted), &yes, 4);
+}
+void map_look_new(int all) { if (all) looks_new = LOOK_ALL; else if (!looks_new) looks_new = LOOK_STEPS; }
 
 int map_gap(void) { return dim_rate > 30 && !carplay_plane ? 15 : 30; }  /* ms from one picture on the driver display to the next, at least: its chip takes over a new one 60 times a second */
 
@@ -289,6 +302,7 @@ void map_beat(u32 now, int session)                    /* session: 3, 4: an iPho
     stream = is.came != is.ended;                      /* turned on again, or the app was started anew, while it is sent */
     if (stream) begin(now); else told = -1;
   }
+  if (looks_new) look_anew();
   int phone = session == 3 || session == 4;
   if (phone_was && !phone) {                           /* a pulled cable does not end the stream inside: it waits on */
     static const u32 no = 0;
