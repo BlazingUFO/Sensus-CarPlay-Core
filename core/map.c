@@ -127,14 +127,14 @@ static void ask_for_key(u32 now, int session)
   int live = carplay_live, ended = ask.live == LIVE_YES && live != LIVE_YES;
   ask.live = live;
   if (stream != BROKEN && stream != ASKED) return;
-  if (session != 3 && session != 4) return;            /* the cable was pulled: that ends CarPlay too, and says nothing about the asking */
+  if (session != COMING && session != STARTED) return;            /* the cable was pulled: that ends CarPlay too, and says nothing about the asking */
   if (stream == ASKED) {
     if (ended) { ask.harm = 1; asked_enough("CarPlay's picture ended after it was asked for"); return; }
     if (now - ask.at >= ANSWER_MS && live == LIVE_YES && carplay_keys() != ask.keys) { ask.harm = 1; asked_enough("the iPhone sent a picture of the middle screen instead"); return; }
     if (now - ask.at < ASK_EVERY) return;
   }
   if (ask.harm || ask.tries >= MOST_ASKS || ask.all >= MOST_ASKS_ALL) { asked_enough(ask.harm ? "asking did harm before" : "no whole picture came"); return; }
-  if (session != 4 || live == LIVE_ASKED || now - began_at < CONNECTS_MS) return;
+  if (session != STARTED || live == LIVE_ASKED || now - began_at < CONNECTS_MS) return;
   ask.keys = carplay_keys(); ask.at = now; ask.tries++; ask.all++;
   map_asking(1); stream_to(ASKED);
   LOG("[map] the iPhone is asked for a whole picture, time %d", ask.tries);
@@ -397,7 +397,7 @@ static void look(u32 now)                              /* FOLLOWED, ten times a 
 
 int map_idle(void) { return !on && !changed && part == IDLE && display_state != DISPLAY_MAP; }
 
-void map_beat(u32 now, int session)                    /* session: 3, 4: an iPhone is there */
+void map_beat(u32 now, int session)                    /* session: COMING, STARTED: an iPhone is there */
 {
   static u32 looked;
   if (changed) {
@@ -416,7 +416,7 @@ void map_beat(u32 now, int session)                    /* session: 3, 4: an iPho
   }
   if (part == IDLE) { if (!follow(now)) return; } else into_ready(now);
   if (looks_new) look_anew();
-  phone_look(now, session == 3 || session == 4);
+  phone_look(now, session == COMING || session == STARTED);
   if (now - looked >= LOOK_MS) { looked = now; look(now); }
   if (part != FOLLOWED) return;
   look_at_middle(now);

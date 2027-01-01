@@ -63,7 +63,7 @@ int carplay_look(void)
   if (size < 0) refused = 1;
   if (refused) size = size_wish = 0;
   carplay_size = size;
-  carplay_link = refused ? LINK_CLOSED : dipo.session == 3 || dipo.session == 4 ? LINK_PHONE : LINK_READY;
+  carplay_link = refused ? LINK_CLOSED : dipo.session == COMING || dipo.session == STARTED ? LINK_PHONE : LINK_READY;
   return 1;
 }
 void carplay_between_sessions(void) { size_between = 1; if (carplay_ending) size_wish = -1; carplay_look(); size_between = 0; }
@@ -82,6 +82,7 @@ static void place_under(void)
 }
 
 /* ---- the thread's own notes ---- */
+enum { LONG_AGO_MS = 1000 };                           /* more than QUIET_MS and LOOK_IDLE_MS: nothing is waited for any more */
 static u32 looked;                                     /* the last carplay_look() */
 /* One try to get a picture, from asking the phone to seeing something. While turn_phase is OURS:
  *   ASKED    nothing has been seen yet. The times count from `since`
@@ -145,13 +146,14 @@ STEP void picture_off(const picture_way *way) { way->stop(); carplay_w = 0; ring
 /* how many pictures a second come, are decoded and are drawn, every five seconds: whether the decoder and the screen keep up */
 STEP void speed(const picture_way *way, u32 now)
 {
+  enum { EACH_MS = 5000, STALE_MS = 8000 };            /* STALE: nobody has counted in between */
   static u32 from, came_then, decoded_then, drawn_then;
   static int least;
   int room = way->room();
   u32 t = now - from;
-  if (from && t <= 8000 && ring_count.pictures >= came_then) {
+  if (from && t <= STALE_MS && ring_count.pictures >= came_then) {
     if (room < least) least = room;
-    if (t < 5000) return;
+    if (t < EACH_MS) return;
     u32 came = ring_count.pictures - came_then, decoded = video_pictures - decoded_then, drawn = way->shown() - drawn_then;
     LOG("[speed] a second: %u came, %u decoded, %u drawn; the decoder's queue had at least %d places free", came * 1000 / t, decoded * 1000 / t, drawn * 1000 / t, least);
     dim_watch(came * 1000 / t, (way->shown_only ? came : decoded) * 1000 / t, drawn * 1000 / t);
@@ -164,9 +166,10 @@ STEP void speed(const picture_way *way, u32 now)
 /* What DiPO.exe has noted, when there may be something new. 0: DiPO.exe has ended */
 STEP int look_there(const picture_way *way, const rejoin_way *again, u32 now, int wakes, int *once_more)
 {
+  enum { LOOK_MS = 40, LOOK_IDLE_MS = 250 };           /* each look reads DiPO.exe's memory about ten times. 40: two and a half pictures at 60 a second; 250: nobody waits for anything then */
   int news = turn_phase >= OURS && turn_news(now);
-  if (again && turn_phase == OURS && shot.state != SEEN && dipo.owner == OWNER_PHONE && dipo_word(dipo.screen + 0x1C) == OWNER_CAR) news = 1;      /* asked, and it says no: what follows on that is soon */
-  if (!news && now - looked < (turn_phase || wakes ? 40u : 250u)) return 1;
+  if (again && turn_phase == OURS && shot.state != SEEN && dipo.owner == OWNER_PHONE && dipo_word(dipo.screen + SCREEN_OWNER) == OWNER_CAR) news = 1;      /* asked, and it says no: what follows on that is soon */
+  if (!news && now - looked < (turn_phase || wakes ? (u32)LOOK_MS : (u32)LOOK_IDLE_MS)) return 1;
   looked = now;
   if (way->round) way->round(1);
   if (carplay_look()) {
@@ -197,7 +200,7 @@ STEP int begin(const picture_way *way, const rejoin_way *again, u32 now, int go)
     return AGAIN;
   }
   int has = adapter_has_it();
-  if (dipo.session != 4) {
+  if (dipo.session != STARTED) {
     if (!connecting) { connecting = now | 1; LOG("[car] the iPhone is still connecting: it is asked after that"); }
     turn_to(CONNECTING, "the iPhone is still connecting"); carplay_live = LIVE_ASKED;
     if ((int)(now - connecting) < AT_MOST_MS) return AGAIN;
@@ -214,7 +217,7 @@ STEP int begin(const picture_way *way, const rejoin_way *again, u32 now, int go)
     if ((carplay_live = again->go()) == LIVE_REJOIN) { turn_to(REJOINING, "the iPhone has the small size"); return AGAIN; }      /* else it cannot do that, and is asked as it is */
   } else if (due) { carplay_live = LIVE_NOT_BACK; return AGAIN; }      /* until it is unplugged: the next look is in time for that */
   LOG("[car] CarPlay is to be shown; size %d", carplay_size);
-  shot.tries = 0; shot.changed = now - 1000; shot.returned = 0;
+  shot.tries = 0; shot.changed = now - LONG_AGO_MS; shot.returned = 0;
   video_failed = 0;                                    /* a failure of the last try does not end this one */
   if (way->anew) way->anew();
   carplay_live = LIVE_ASKED;
@@ -283,7 +286,7 @@ static __attribute__((noinline)) int ask(void)
   u32 no_after = shot.state == REFUSED || back ? shot.no_after : 0;
   if (!has) shot.state = QUIET;
   int took = shot.tries++ < TRIES ? turn_take(no_after, back) : TAKE_FAILED;
-  if (took == TAKE_AGAIN) { shot.tries--; shot.changed = GetTickCount(); looked = shot.changed - 1000; return AGAIN; }      /* that was no try: the menu's new word is looked at first */
+  if (took == TAKE_AGAIN) { shot.tries--; shot.changed = GetTickCount(); looked = shot.changed - LONG_AGO_MS; return AGAIN; }      /* that was no try: the menu's new word is looked at first */
   adapter_asked(has);
   if (!took) {
     LOGE("[car] given up after %u tries", shot.tries);
@@ -330,7 +333,7 @@ static __attribute__((noinline)) void touches_here(void)      /* DiPO.exe is tol
 {
   const u32 a[4] = { (u32)carplay_x, (u32)carplay_y, (u32)carplay_w, (u32)carplay_h };
   touch_area(a);
-  if (dipo.input && !dipo_word(dipo.input + 0x38)) dipo_poke_word(dipo.input + 0x38, 1);
+  if (dipo.input && !dipo_word(dipo.input + INPUT_ON)) dipo_poke_word(dipo.input + INPUT_ON, 1);
 }
 
 /* OURS, and the car has the screen, though the menu has said nothing: the phone has given it away. An adapter takes it again by itself */
@@ -349,7 +352,7 @@ STEP int gave_back(u32 now)
 /* OURS: do the pictures come, and are they seen? */
 STEP void watch(const picture_way *way, const rejoin_way *again, u32 now, int covered)
 {
-  enum { OPENING_MOST_MS = 30000, LONG_MS = 20000 };      /* one that is opening is waited for */
+  enum { OPENING_MOST_MS = 30000, LONG_MS = 20000, TOLD_MS = 1000, TOLD_LATER_MS = 10000 };      /* one that is opening is waited for */
   static u32 reported;
   if (looked != now && ring_count.pictures == shot.came && video_pictures == shot.decoded && !ring_lost && !video_failed) return;      /* nothing new, and all times below are long */
   shot.came = ring_count.pictures;
@@ -364,7 +367,7 @@ STEP void watch(const picture_way *way, const rejoin_way *again, u32 now, int co
   }
   if (opens) await_first(OPENING, now); else if (shot.state == OPENING) shot.state = ASKED;      /* its times go on from the last look at the opening */
   if (carplay_w && looked == now) touches_here();
-  if (now - reported > (now - shot.since < LONG_MS ? 1000u : 10000u)) {
+  if (now - reported > (now - shot.since < LONG_MS ? (u32)TOLD_MS : (u32)TOLD_LATER_MS)) {
     reported = now;
     LOGD("[ring] %u pictures, %u kB, the largest %u; decoded %u, drawn %u; used %u, %u kept from the unit's player; %u MB free", ring_count.pictures, ring_count.bytes >> 10, ring_count.most, video_pictures, way->shown(), ring_used(), ring_count.hidden, unit_free_memory());
   }
@@ -479,10 +482,11 @@ static __attribute__((noinline)) void put_back(void)   /* the app ends: the unit
 
 static DWORD worker(void *unused)
 {
+  enum { FIND_MS = 100 };
   int ready = 0;
   (void)unused;
   touch_stack(8);
-  for (;; Sleep(100)) {
+  for (;; Sleep(FIND_MS)) {
     u32 now = GetTickCount();
     if (marks_trying) marks_settle(now, carplay_ending);
     if (carplay_ending) break;
@@ -503,11 +507,12 @@ static DWORD worker(void *unused)
 /* ---- what the page calls: carplay_core.h ---- */
 void carplay_start(void)
 {
+  enum { READS = 249 };                                /* before all else of ours but the guard: the ring has room for a few pictures only */
   lock_init(&placing); pieces_init();
   looks_remembered(); marks_map(); pinch_remembered();
   if (marks_size_may()) size_wish = 1;
   page_remembered(); adapter_remembered();
-  thread_start("carplay", worker, 0, 128 * 1024, 249);
+  thread_start("carplay", worker, 0, 128 * 1024, READS);
   touch_start();
 }
 void carplay_resize(void) { size_wish = 1; }
@@ -518,10 +523,16 @@ void carplay_under(void) { may_under = 1; }
 void carplay_press(void) { touch_press(); }
 void carplay_end(void)
 {
+  enum { ROUND_MS = 20, REJOIN_MS = 75000 };           /* REJOIN: all that rejoin30.c's steps may take in all: STOP_MS, PAUSE_MS, three times TAKEN_MS or JAM_MS, BACK_MS */
   display_show(0);                                     /* the driver display is the car's again */
   carplay_ending = 1;
   place_under();                                       /* the picture goes at once */
-  for (int i = 0; i < its_way()->end_rounds && (carplay_ending != 2 || display_state > 0); i = carplay_rejoining ? 0 : i + 1) Sleep(20);      /* without the last step of that the iPhone would have no session */
+  u32 most = (u32)its_way()->end_rounds * ROUND_MS, began = GetTickCount(), t = began;
+  while ((carplay_ending != 2 || display_state > 0) && GetTickCount() - t < most) {
+    Sleep(ROUND_MS);
+    if (carplay_rejoining && GetTickCount() - began < REJOIN_MS) t = GetTickCount();      /* without the last step of that the iPhone would have no session */
+  }
+  if (carplay_ending != 2) LOGE("[car] the thread has not ended after %u ms", GetTickCount() - began);
   screen_end();
   its_way()->closed(); map_closed();                   /* not before the car's decoder is free again, and its display as it was */
 }

@@ -7,24 +7,25 @@
 #include "unit.h"
 
 typedef struct { u32 bytes, room, put, got, state, data[4]; } queue;
-enum { QUEUE_ROOM = 0x10400, FREE = 0, CALLED = 1, DONE = 4 };      /* 2: it runs, 3: its answer did not fit */
+enum { QUEUE_ROOM = 0x10400, FREE = 0, CALLED = 1, ANSWERED = 3, DONE };      /* 2: it runs. ANSWERED: but the answer did not fit */
 static volatile queue *calls;
 static HANDLE calls_lock, calls_event, calls_wake;
 
 static int find_calls(void)
 {
+  enum { MOST = 40, MANY = 0x80, NAMES = 0x88, WAKES = 0x1488, IDS = 0x2888, NAME = 128 };      /* so many programs; in the list: how many there are, what each is called, what wakes it, its number. NAME: bytes */
   static wchar_t w[80];
   const u8 *list = unit_shared(L"UI_FUNCDB_SHAREDINFO_MEMORY");
   if (!list) return 0;
   list += 4;
-  int n = *(const int *)(list + 0x80), i, mine = -1;
-  for (i = 0; i < n && i < 40; i++) {
-    u32 id = *(const u32 *)(list + 0x2888 + 4 * i);
+  int n = *(const int *)(list + MANY), i, mine = -1;
+  for (i = 0; i < n && i < MOST; i++) {
+    u32 id = *(const u32 *)(list + IDS + 4 * i);
     if (id == dipo_number()) mine = i;
   }
   if (mine >= 0) {
-    const wchar_t *wake = (const wchar_t *)(list + 0x1488 + 128 * mine);
-    LOG("[car] called as %d: %S, woken by %S", mine, (const wchar_t *)(list + 0x88 + 128 * mine), wake);
+    const wchar_t *wake = (const wchar_t *)(list + WAKES + NAME * mine);
+    LOG("[car] called as %d: %S, woken by %S", mine, (const wchar_t *)(list + NAMES + NAME * mine), wake);
     calls_wake = CreateEventW(0, 0, 0, wake);
   }
   UnmapViewOfFile(list - 4);
@@ -51,10 +52,10 @@ int menu_was_last(void) { return words_stay && calls && !calls->data[0] && calls
  * for each: a word that is still there at the next question has been taken in, or passed over. */
 int menu_unheard(u32 noted)
 {
-  static u32 passed = 99;
+  static u32 passed = NO_WORD;
   if (!calls || calls->data[0]) return 0;
   u32 last = calls->data[1];
-  if (last == noted || last == our_word || last == passed) { passed = 99; return 0; }
+  if (last == noted || last == our_word || last == passed) { passed = NO_WORD; return 0; }
   passed = last;
   LOG("[car] the menu has just said %u, which is not noted yet", last);
   return 1;
@@ -64,11 +65,13 @@ int menu_unheard(u32 noted)
 /* before: what has to be done right before the words go into the queue, so that DiPO.exe cannot come to the menu's word in between. If it gives anything but SAY_DONE, nothing is called */
 int menu_call(const u32 *words, int n, int (*before)(void), const char *what)
 {
+  /* QUIET: the queue has to stay free for so long, ROUNDS times at most: half a second. The other three are limits for a program that hangs, chosen and not measured: the log says how long an answer took */
+  enum { ROUNDS = 100, QUIET_MS = 5, LOCK_MS = 200, ANSWER_MS = 2000, CLEARED_MS = 1000 };
   if (!calls && !find_calls()) return SAY_FAILED;
-  for (int i = 0; i < 100; i++) {
+  for (int i = 0; i < ROUNDS; i++) {
     u32 put = calls->put, state = calls->state;
-    Sleep(5);
-    if (state != FREE || calls->state != FREE || calls->put != put || !unit_locked(calls_lock, 200)) continue;
+    Sleep(QUIET_MS);
+    if (state != FREE || calls->state != FREE || calls->put != put || !unit_locked(calls_lock, LOCK_MS)) continue;
     int ours = calls->state == FREE && calls->put == put, may = ours && before ? before() : SAY_DONE;
     if (ours && may == SAY_DONE && words[0] && (calls->state != FREE || calls->put != put)) may = SAY_NOT;      /* the menu has filled it just now: a key can wait. Not our own word, as what take_notes() has noted belongs to it */
     if (ours && may == SAY_DONE) {
@@ -83,10 +86,10 @@ int menu_call(const u32 *words, int n, int (*before)(void), const char *what)
     if (may != SAY_DONE) return may;
     if (!ours) continue;
     u32 t = GetTickCount();
-    while (calls->state < 3 && GetTickCount() - t < 2000) Sleep(1);
+    while (calls->state < ANSWERED && GetTickCount() - t < ANSWER_MS) Sleep(1);
     state = calls->state;
     if (state == DONE && !words[0] && words[1] && calls->data[1] == words[1]) words_stay = 1;
-    WaitForSingleObject(calls_lock, 1000);             /* it has the lock until it has cleared the event for the wait after its answer */
+    WaitForSingleObject(calls_lock, CLEARED_MS);             /* it has the lock until it has cleared the event for the wait after its answer */
     calls->state = FREE;
     ReleaseMutex(calls_lock);
     SetEvent(calls_event);

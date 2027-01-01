@@ -39,13 +39,14 @@ static const volatile u32 *guarded;                    /* once the guard runs: h
  * most urgent one is woken: this one. Two signals are not for it and are given back: "stop", for which the player is waited for, and pictures of
  * the unit's own size. read_on() finds the pictures all the same, as it goes by `put` only. This runs from an iPhone's connection on, as the
  * unit's own CarPlay page may be the one that asks for the pictures. */
+enum { SELDOM_MS = 20, NEWS_MS = 100, LOCK_MS = 1000, AFTER_MS = 10, TIMED_OUT = 258, TIME = 16, GUARDS = 100 };      /* SELDOM: the guard has nothing to do; AFTER: less than one picture at 60 a second; TIME: 8 bytes of it, and its length before. GUARDS: its priority, before the unit's player */
 static u32 slipped;                                    /* so often the unit's player was quicker */
 
 static int first_is_large(void)                        /* at `got`: 8 bytes of time with their length, a picture's length, its first unit's length, that unit */
 {
   u8 b[64];
   h264_sps s;
-  for (u32 i = 0; i < sizeof b; i++) b[i] = ring->data[(ring->got + 16 + i) % RING];
+  for (u32 i = 0; i < sizeof b; i++) b[i] = ring->data[(ring->got + TIME + i) % RING];
   u32 n = (u32)b[0] << 24 | b[1] << 16 | b[2] << 8 | b[3];
   return h264_read_sps(&s, b + 4, n < 60 ? n : 60) && (s.width > UNIT_W || s.height > UNIT_H);
 }
@@ -56,10 +57,10 @@ static DWORD guard(void *unused)
   (void)unused;
   touch_stack(2);
   for (;;) {
-    if (player_gets == ALL) { Sleep(20); continue; }
-    DWORD r = WaitForSingleObject(ring_event, 100);
-    if (r && r != 258) { LOGE("[ring] its event cannot be waited for: %x", r); player_gets = ALL; continue; }
-    if (!unit_locked(ring_lock, 1000)) continue;
+    if (player_gets == ALL) { Sleep(SELDOM_MS); continue; }
+    DWORD r = WaitForSingleObject(ring_event, NEWS_MS);
+    if (r && r != TIMED_OUT) { LOGE("[ring] its event cannot be waited for: %x", r); player_gets = ALL; continue; }
+    if (!unit_locked(ring_lock, LOCK_MS)) continue;
     if (ring->used) {
       if (player_gets == FIRST) player_gets = !ring->stop && first_is_large() ? NONE : ALL;
       if (player_gets == NONE && ring->got != left) slipped++;
@@ -70,22 +71,23 @@ static DWORD guard(void *unused)
     if (others) SetEvent(ring_event);
     ReleaseMutex(ring_lock);
     SetEvent(ring_news);                               /* what has come is whole, and can be read at once */
-    if (others) Sleep(10);                             /* so that it is the other one that waits now */
+    if (others) Sleep(AFTER_MS);                             /* so that it is the other one that waits now */
   }
   return 0;
 }
 
 int ring_open(void)
 {
+  enum { MAGIC = 0x11435612 };
   if (!ring) {
     volatile ring_map *r = unit_shared(L"DIPOQUEUEMEM");
     if (!r) return 0;
-    if (r->magic != 0x11435612) { LOGE("[ring] another form: %x", r->magic); return 0; }
+    if (r->magic != MAGIC) { LOGE("[ring] another form: %x", r->magic); return 0; }
     ring_lock = CreateMutexW(0, 0, L"DIPOQUEUELOCK"); ring_event = CreateEventW(0, 0, 0, L"DIPOQUEUEEVENT");
     if (!ring_news) ring_news = CreateEventW(0, 0, 0, 0);
     if (!(picture = ihu_alloc(RING)) || !ring_lock || !ring_event || !ring_news) return 0;
     ring = r;
-    if (thread_start("guard", guard, 0, 0, 100)) guarded = &r->used;
+    if (thread_start("guard", guard, 0, 0, GUARDS)) guarded = &r->used;
   }
   at = seen = ring->put; was_behind = 0;
   got_before = ring->got; got_moved = GetTickCount();

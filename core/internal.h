@@ -61,6 +61,7 @@ extern u32 picture_left;                               /* ms until the picture t
 void carplay_on(int place);                            /* PLACE_... Only in full view are touches passed on */
 int dipo_peek(u32 at, void *to, u32 n), dipo_poke(u32 at, const void *from, u32 n);      /* DiPO.exe's memory */
 HANDLE dipo_process(void);
+enum { NO_PHONE = 1, AWAITED, COMING, STARTED, FAILED };      /* dipo.session, DiPO.exe's note of the iPhone, and the `session` below. AWAITED: it waits for the phone's network connection; COMING: it connects; STARTED: connected with CarPlay */
 extern int dipo_map;                                   /* 1: this DiPO.exe is one that has had the map in it: a 3.2 of which car_places.ui is known, or a 3.0 */
 int carplay_waits(void);                               /* how many pictures of the middle screen wait for their decoder */
 int has_mark(const wchar_t *name);                     /* a file of that name in data */
@@ -115,10 +116,10 @@ extern unsigned display_drawn, display_ms;
 void pieces_init(void);                                /* memory.c, before any of its pieces */
 void display_crashed(void);                            /* the car's own picture back, before anything else */
 void display_show(int what);
-int display32_run(const volatile int *wanted, int what);      /* picture_way.map_show of an IHU 3.2 */
 
 /* ---- display32.c ---- */
 void display32_crashed(void);
+int display32_run(const volatile int *wanted, int what);      /* picture_way.map_show of an IHU 3.2 */
 
 /* ---- display30.c ---- */
 int display30_run(const volatile int *wanted, int what);      /* picture_way.map_show of an IHU 3.0 */

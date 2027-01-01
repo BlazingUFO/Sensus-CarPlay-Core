@@ -150,13 +150,14 @@ static int join(void)                                  /* 0: not now, as the car
   return r >= 0;
 }
 
+enum { AGAIN_MS = 1000, FOREVER = -1, CHECK_MS = 50, OPENS = 246 };      /* AGAIN: the camera is up for seconds at least; OPENS: the thread's priority, as the 3.2's decoder */
 static DWORD plane(void *unused)
 {
   int done = 0, later = 0;
   (void)unused;
   touch_stack(8);
   for (;;) {
-    WaitForSingleObject(work, later ? 1000 : 0xFFFFFFFFu);
+    WaitForSingleObject(work, later ? (DWORD)AGAIN_MS : (DWORD)FOREVER);
     later = 0;
     write_down();
     if (done != asked) {
@@ -176,7 +177,7 @@ void plane_start(int w, int h, int x, int y, int cw, int ch)
   if (!work) {
     lock_init(&lk);
     shut_event = CreateEventW(0, 0, 0, 0); work = CreateEventW(0, 0, 0, 0);
-    thread_start("plane", plane, 0, 256 * 1024, 246);
+    thread_start("plane", plane, 0, 256 * 1024, OPENS);
   }
   lock_in(&lk);
   want.w = w; want.h = h; want.x = x; want.cw = cw;
@@ -198,7 +199,7 @@ void plane_closed(void)
   u32 t = GetTickCount();
   if (work) {
     plane_stop();
-    while (shut_for != asked && GetTickCount() - t < MOST_MS) WaitForSingleObject(shut_event, 50);
+    while (shut_for != asked && GetTickCount() - t < MOST_MS) WaitForSingleObject(shut_event, CHECK_MS);
     if (shut_for != asked) LOGE("[plane] the filters are not let go");
   }
   if (!graph30_end()) LOGE("[plane] the display may not be as it was: %s", graph30_error());

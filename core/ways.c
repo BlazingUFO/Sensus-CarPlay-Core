@@ -34,12 +34,13 @@ static int add(error *e, int ms)                       /* 1: off by too much */
   e->n++; e->sum += a; e->square += a * a; e->off += a > OFF_MS;
   return a > OFF_MS;
 }
+enum { PAUSE_MS = 1000 };                              /* longer, and the iPhone had nothing to draw */
 void ways_seen(u32 no, u32 now)                        /* it is on the screen. By one thread at a time */
 {
   u32 before = last.no, ms = now - last.seen, on = no - before;
   if (last.there && !on) return;                       /* the same one once more: no step */
   int is_step = last.there && ms <= STILL_MS && on && on < RING / 2;
-  int stop = last.there && !is_step && on > 2 && ms < 1000;      /* more than one had come in that time */
+  int stop = last.there && !is_step && on > 2 && ms < PAUSE_MS;      /* more than one had come in that time */
   last.no = no; last.seen = now; last.there = 1;
   if (!is_step && !stop) return;
   tally *t = &now_is[way][no >= MANY && now - out_at[(no - MANY) % RING] <= MANY_MS];

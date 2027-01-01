@@ -27,7 +27,7 @@ static int told_sure(void)
   u32 t[4];
   if (dipo_at->kind->told_forget) dipo_at->kind->told_forget(0);
   dipo.told = dipo_at->kind->told(dipo_word(dipo_at->client));
-  return dipo.told && dipo_peek(dipo.told + 0x18, t, sizeof t) && size_known(t, 4) >= 0;
+  return dipo.told && dipo_peek(dipo.told + TOLD_SIZE, t, sizeof t) && size_known(t, 4) >= 0;
 }
 static int tell(int ours)                          /* 0: it cannot be written; -1: nothing was, as it is not to be found */
 {
@@ -36,34 +36,34 @@ static int tell(int ours)                          /* 0: it cannot be written; -
   const u32 *to = ours ? our_size : unit_size;
   LOG("[car] the next iPhone is told %ux%u", to[0], to[1]);
   log_sync();
-  return dipo_poke(dipo.told + 0x18, to, 16) && dipo_poke_word(dipo.told + 0x10, to[5]);
+  return dipo_poke(dipo.told + TOLD_SIZE, to, 16) && dipo_poke_word(dipo.told + TOLD_RATE, to[5]);
 }
 
-static int told_ours(void) { u32 t[4]; return dipo.told && dipo_peek(dipo.told + 0x18, t, sizeof t) && size_known(t, 4) == 1; }
+static int told_ours(void) { u32 t[4]; return dipo.told && dipo_peek(dipo.told + TOLD_SIZE, t, sizeof t) && size_known(t, 4) == 1; }
 
 int size_keep(void)
 {
   u32 v[6], t[4];
-  int wish = size_wish, alone = dipo.session <= 1 || !dipo.told || size_between;      /* no iPhone, or none has been told a size yet, though the first may be connecting */
+  int wish = size_wish, alone = dipo.session <= NO_PHONE || !dipo.told || size_between;      /* no iPhone, or none has been told a size yet, though the first may be connecting */
   if (!dipo.settings || !dipo_peek(dipo.settings, v, sizeof v)) return 0;
-  if (dipo_at->kind->told_late && dipo.told && dipo_peek(dipo.told + 0x18, t, sizeof t) && size_known(t, 4) < 0) {      /* nothing has been written there yet: it may be anything */
+  if (dipo_at->kind->told_late && dipo.told && dipo_peek(dipo.told + TOLD_SIZE, t, sizeof t) && size_known(t, 4) < 0) {      /* nothing has been written there yet: it may be anything */
     static u32 unknown;
     if (unknown != dipo.told) { unknown = dipo.told; LOGE("[car] what iPhones are told is not a size we know, left alone: %x: %x %x %x %x", dipo.told, t[0], t[1], t[2], t[3]); }
     size_wish = 0;                                      /* no iPhone would get the size that is wished for */
     return size_known(v, 6) > 0 ? 3 : 0;
   }
-  int has = size_known(v, 6), next = dipo.told && dipo_peek(dipo.told + 0x18, t, sizeof t) ? size_known(t, 4) : has;      /* this iPhone, the next one */
-  if (next < 0 && dipo_at->kind->told_forget && dipo_at->kind->told_forget(0) && told_sure() && dipo_peek(dipo.told + 0x18, t, sizeof t)) next = size_known(t, 4);      /* the library has another list */
+  int has = size_known(v, 6), next = dipo.told && dipo_peek(dipo.told + TOLD_SIZE, t, sizeof t) ? size_known(t, 4) : has;      /* this iPhone, the next one */
+  if (next < 0 && dipo_at->kind->told_forget && dipo_at->kind->told_forget(0) && told_sure() && dipo_peek(dipo.told + TOLD_SIZE, t, sizeof t)) next = size_known(t, 4);      /* the library has another list */
   if (has < 0 || next < 0) {
     if (!wish) return 0;
     LOGE("[car] not the size that was expected, left alone: %ux%u, %ux%u mm, %x, %u a second; next %d", v[0], v[1], v[2], v[3], v[4], v[5], next);
     return -1;
   }
   if (wish) {
-    int done = dipo.told && (next != (wish > 0) || (wish > 0 && dipo_at->kind->way->fps && dipo_word(dipo.told + 0x10) != our_size[5])) ? tell(wish > 0) : 1;
+    int done = dipo.told && (next != (wish > 0) || (wish > 0 && dipo_at->kind->way->fps && dipo_word(dipo.told + TOLD_RATE) != our_size[5])) ? tell(wish > 0) : 1;
     if (!done) return -1;
     if (done < 0) return carplay_size;                 /* at the next look */
-    if (dipo.told || dipo.session <= 1) size_wish = 0;      /* or the first iPhone is just connecting: once more when it is noted down */
+    if (dipo.told || dipo.session <= NO_PHONE) size_wish = 0;      /* or the first iPhone is just connecting: once more when it is noted down */
     next = wish > 0;
   }
   int to = alone ? next : carplay_w != FULL_W ? has : carplay_h == FULL_H ? 1 : carplay_h == (int)unit_size[1] ? 0 : has;

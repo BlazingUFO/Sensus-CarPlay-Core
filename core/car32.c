@@ -40,7 +40,7 @@ static int taken_32(u32 in)
 {
   if (in == SAID_CARPLAY) dipo_poke_word(dipo_at->status, turn_said);
   /* The camera or a call may have come in between. Its word may be the one that was just written over, but who has the screen was noted before that. */
-  dipo.status = dipo_word(dipo_at->status); dipo.owner = dipo_word(dipo.screen + 0x1C);
+  dipo.status = dipo_word(dipo_at->status); dipo.owner = dipo_word(dipo.screen + SCREEN_OWNER);
   if (turn_is_lent()) {
     if (dipo.status == turn_said || dipo.status == SAID_CARPLAY) dipo.status = dipo.owner == 2 ? SAID_CAMERA : SAID_OFF;
     LOG("[car] the car took the screen at the same moment");

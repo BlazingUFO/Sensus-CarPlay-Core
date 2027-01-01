@@ -20,7 +20,6 @@ enum { UI = 0x3B644, BUTTON = 0x3B480, STOP = 0x3E950, STOP_BYTES = 0x32C, START
 #define START_SUM 0x72482408u
 enum { SESSION_STATE = 0x5C };                         /* in the client */
 enum { NO_SESSION, STARTING, RUNS, STOPPING, UNREADABLE = 99 };
-enum { NO_PHONE = 1, AWAITED = 2, STARTED = 4, FAILED };      /* DiPO.exe's note, dipo.session. AWAITED: it waits for the phone's network connection */
 
 /* Seen in a car: with 0.04 s and with 2.5 s between the two sessions the iPhone was back, took part in everything, and never sent a picture until it was
  * unplugged. 3, 3.5, 4 and 6 s were enough. */
@@ -28,8 +27,7 @@ enum { PAUSE_MS = 3500 };
 
 static volatile int may;                               /* from the page: carplay_rejoin() */
 static int times = 1;                                  /* how often it may still be done */
-static int unproven;                                   /* 1: the iPhone is back, and has not sent anything yet */
-static int lost;                                       /* 1: its session was ended, and there is no next one */
+static enum { AS_EVER, UNPROVEN, LOST } phone_is;      /* after its session was ended by us. UNPROVEN: it is back, and has not sent anything yet; LOST: there is no next one. It stays so until another connection, or its stream */
 volatile int carplay_rejoining;                                /* the program must not end now, see carplay_end() */
 void carplay_rejoin(int on) { may = on; }
 
@@ -59,7 +57,7 @@ static void closing(void)
   wchar_t w[300];
   u32 v[2];
   DWORD put = 0;
-  if (unproven || carplay_link != LINK_PHONE || carplay_size < 2 || !phone_now(v)) return;
+  if (phone_is == UNPROVEN || carplay_link != LINK_PHONE || carplay_size < 2 || !phone_now(v)) return;
   HANDLE h = CreateFileW(full_phone(w), GENERIC_WRITE, 0, 0, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
   if (h == INVALID_HANDLE_VALUE || !WriteFile(h, v, sizeof v, &put, 0) || put != sizeof v) LOGE("[car] full-phone cannot be written, error %u", GetLastError());
   if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
@@ -78,34 +76,35 @@ static int still_full(void)                            /* 1: an earlier start of
 
 /* Where the key is to lead, and from which state of the session. Done by menu_menu_call() when the queue is ours, as the car's own keys take the same way: until then all is
  * as it was. `begins`: DiPO.exe takes keys only while an iPhone is there, so its note says "started" meanwhile. */
-static struct { u32 to, before; int begins, led, given, ever; } aim;      /* led: the pointer was changed for this key. given: this key was handed over; ever: any was, since rejoin() began */
+static struct { u32 to, before; int begins; enum { NOT_LED, LED, GIVEN } key; } aim;      /* LED: the pointer was changed for this key; GIVEN: and the key was handed over */
 static int aim_key(void)
 {
   u32 note = dipo_word(dipo_at->session), on_screen = dipo_word(dipo_at->status);
   if (menu_unheard(on_screen)) return SAY_NOT;              /* the key would take the place of the menu's word */
   if (!aim.begins && (on_screen <= SAID_CALL || dipo_at->kind->way->covered())) { LOG("[car] the camera or a call has just come: not now"); return SAY_NOT; }      /* once a session has ended, the next one has to begin all the same */
   if (dipo_word(dipo_at->client) != dipo.client || note < AWAITED || note > STARTED || session_state() != aim.before) { LOG("[car] not any more: iPhone %u, session %u", note, session_state()); return SAY_NOT; }
-  aim.led = 1;
+  aim.key = LED;
   return dipo_poke_word(KEY, aim.to) && (!aim.begins || dipo_poke_word(dipo_at->session, STARTED)) ? SAY_DONE : SAY_FAILED;
 }
 static u32 key_since;
+static void key_given(void);
 static void key_say(u32 to, u32 before, int begins)     /* has DiPO.exe call `to`. key_taken() tells what came of it, and has to be asked until it does */
 {
   enum { F_KEY = 2, WHICH = 2, LET_GO = 2 };
   static const u32 words[] = { F_KEY, WHICH, LET_GO };
   u32 dll = library();
-  aim.to = dll + to; aim.before = before; aim.begins = begins; aim.led = aim.given = 0;
-  if (dll) aim.given = menu_call(words, 3, aim_key, "said that a key is let go") != SAY_NOT && aim.led; aim.ever |= aim.given;
+  aim.to = dll + to; aim.before = before; aim.begins = begins; aim.key = NOT_LED;
+  if (dll && menu_call(words, 3, aim_key, "said that a key is let go") != SAY_NOT && aim.key == LED) { aim.key = GIVEN; key_given(); }
   key_since = GetTickCount();
 }
 enum { KEY_WAITS = -1, KEY_VAIN, KEY_DONE };
 static int key_taken(void)                             /* DONE: the session is not in the state `before` any more. After DONE and VAIN the keys lead where they did */
 {
-  enum { TAKEN_MS = 3000 };
+  enum { TAKEN_MS = 3000, TRIES = 5, AGAIN_MS = 20 };
   u32 state = session_state(), t = GetTickCount() - key_since;
-  if (state == aim.before && aim.given && t < TAKEN_MS) return KEY_WAITS;
-  if (aim.begins && aim.led && dipo_word(dipo_at->session) == STARTED) dipo_poke_word(dipo_at->session, AWAITED);      /* the iPhone is only accepted while DiPO.exe waits for it. Before the pointer: see found() */
-  if (aim.led) for (int i = 0; !dipo_poke_word(KEY, library() + BUTTON) && i < 5; i++) Sleep(20);
+  if (state == aim.before && aim.key == GIVEN && t < TAKEN_MS) return KEY_WAITS;
+  if (aim.begins && aim.key != NOT_LED && dipo_word(dipo_at->session) == STARTED) dipo_poke_word(dipo_at->session, AWAITED);      /* the iPhone is only accepted while DiPO.exe waits for it. Before the pointer: see found() */
+  if (aim.key != NOT_LED) for (int i = 0; !dipo_poke_word(KEY, library() + BUTTON) && i < TRIES; i++) Sleep(AGAIN_MS);
   LOG("[car] the iPhone's session went from %u to %u in %u ms", aim.before, state, t);
   return state != aim.before && state != UNREADABLE ? KEY_DONE : KEY_VAIN;
 }
@@ -134,7 +133,9 @@ static struct {
   u32 since;                                           /* in this state. BEGIN, BEGIN_TAKEN: since the first of them */
   u32 looked;                                          /* DiPO.exe was looked at */
   int tries;                                           /* BEGIN */
+  int changed;                                         /* a key was handed over since rejoin() began: DiPO.exe has done something */
 } way;
+static void key_given(void) { way.changed = 1; }
 static int way_to(int state) { way.state = state; way.since = way.looked = GetTickCount(); return LIVE_REJOIN; }
 
 /* back: 1: the iPhone is; 0: it has to be unplugged and connected, unless nothing has been changed */
@@ -142,12 +143,12 @@ static int way_over(int back)
 {
   enum { VAIN_MOST = 4 };
   static int vain;
-  unproven = back;
+  phone_is = back ? UNPROVEN : AS_EVER;
   way.state = NOT_NOW;
   carplay_rejoining = 0;
   keep_mark(L"rejoin-try", 0);
   if (back) return LIVE_ASKED;
-  if (aim.ever) { lost = 1; return LIVE_NOT_BACK; }
+  if (way.changed) { phone_is = LOST; return LIVE_NOT_BACK; }
   LOG("[car] nothing has been changed: that try does not count");
   if (++vain < VAIN_MOST) times++;
   return way_to(LEFT);
@@ -157,7 +158,7 @@ static int way_over(int back)
  * These steps are gone through when the app is being closed, too: without a next session the unit's own CarPlay would stay dead. */
 static int step(void)
 {
-  enum { STOP_MS = 25000, BACK_MS = 20000, TRIES = 3, JAM_MS = 10000 };      /* the stop gives a phone that does not answer 20 seconds */
+  enum { STOP_MS = 25000, BACK_MS = 20000, TRIES = 3, JAM_MS = 10000, LOOK_MS = 20, COMES_MS = 50 };      /* the stop gives a phone that does not answer 20 seconds */
   u32 now = GetTickCount(), t = now - way.since, busy = 0, state;
   int taken;
   switch (way.state) {
@@ -167,10 +168,10 @@ static int step(void)
   case END_TAKEN:
     if ((taken = key_taken()) == KEY_WAITS) return LIVE_REJOIN;
     if (taken == KEY_DONE) return way_to(ENDS);
-    if (aim.given) LOGE("[car] the iPhone's session does not end");
+    if (aim.key == GIVEN) LOGE("[car] the iPhone's session does not end");
     return way_over(0);
   case ENDS: case PAUSE: case COMES:
-    if (now - way.looked < (way.state == COMES ? 50u : 20u)) return LIVE_REJOIN;
+    if (now - way.looked < (way.state == COMES ? (u32)COMES_MS : (u32)LOOK_MS)) return LIVE_REJOIN;
     way.looked = now;
     if (way.state == COMES && !carplay_wanted_full()) return way_over(1);      /* nobody waits for it any more */
     if (gone()) return way_over(0);
@@ -183,7 +184,7 @@ static int step(void)
   case BEGIN_TAKEN:
     if ((taken = key_taken()) == KEY_WAITS) return LIVE_REJOIN;
     if (taken == KEY_DONE) return way_to(COMES);
-    if (aim.given || t > JAM_MS) way.tries++;
+    if (aim.key == GIVEN || t > JAM_MS) way.tries++;
     way.state = BEGIN;
     if (way.tries < TRIES) return LIVE_REJOIN;
     LOGE("[car] the next session does not begin");
@@ -231,7 +232,7 @@ static int rejoin(void)
   if (!known()) return LIVE_ASKED;
   keep_mark(L"rejoin-try", 1);
   if (!has_mark(L"rejoin-try")) return LIVE_ASKED;
-  carplay_rejoining = 1; aim.ever = 0;
+  carplay_rejoining = 1; way.changed = 0;
   LOG("[car] the iPhone's session is to end, so that it connects once more"); log_sync();
   return way_to(END);
 }
@@ -239,9 +240,8 @@ static int rejoin(void)
 static int due(void)                                   /* NOW: the iPhone has the unit's size, the next one would get ours, and nothing important is going on */
 {
   int runs = session_state() == RUNS;
-  if (dipo.session <= NO_PHONE) unproven = 0;            /* unplugged: the next connection is a real one */
-  if (dipo.session <= NO_PHONE || runs) lost = 0;
-  if (lost) return DUE_LOST;
+  if (dipo.session <= NO_PHONE || (runs && phone_is == LOST)) phone_is = AS_EVER;      /* unplugged: the next connection is a real one */
+  if (phone_is == LOST) return DUE_LOST;
   return may && times > 0 && carplay_size == 1 && carplay_wanted_full() && dipo.status != SAID_CAMERA && dipo.owner != OWNER_LENT && !dipo_at->kind->way->covered() && runs && !in_a_call() ? DUE_NOW : DUE_NOT;
 }
 
@@ -253,7 +253,7 @@ static void found(void)                                /* DiPO.exe is there, and
     if (to == dll + START && dipo_word(dipo_at->session) == STARTED) dipo_poke_word(dipo_at->session, AWAITED);      /* that was our note, see aim_key() */
     dipo_poke_word(KEY, dll + BUTTON);
   }
-  unproven = lost = 0;
+  phone_is = AS_EVER;
   if (!has_mark(L"rejoin-try")) return;
   LOG("[car] the app has ended while the iPhone was to connect once more, so that is not done this time");
   keep_mark(L"rejoin-try", 0);
@@ -265,13 +265,13 @@ static int answer(u32 waited, int comes)
 {
   enum { REFUSALS = 6, QUIET_MS = 6000 };              /* an iPhone that answers begins its stream within half a second */
   static int refusals;
-  if (dipo.stream) { unproven = refusals = 0; return ANSWER_NONE; }
+  if (dipo.stream) { if (phone_is == UNPROVEN) phone_is = AS_EVER; refusals = 0; return ANSWER_NONE; }
   if (dipo.owner == OWNER_CAR && !comes && refusals < REFUSALS) {
     refusals++;
     return ANSWER_NO;
   }
   if (dipo.owner == OWNER_CAR && comes) return ANSWER_BACK;
-  if (!unproven || waited <= QUIET_MS) return ANSWER_NONE;
+  if (phone_is != UNPROVEN || waited <= QUIET_MS) return ANSWER_NONE;
   LOGE("[car] the iPhone is back, but does not answer");
   return ANSWER_NEVER;
 }

@@ -8,18 +8,18 @@ void touch_press(void) { presses++; }
 /* ---- the picture's place, for touches ---- */
 int touch_place(u32 *p)                                /* its corner on the screen, and how large it is for touches; 0: not known */
 {
-  return dipo.input && dipo.settings && dipo_peek(dipo.input + 0xC, p, 8) && dipo_peek(dipo.settings, p + 2, 8);
+  return dipo.input && dipo.settings && dipo_peek(dipo.input + INPUT_PLACE, p, 8) && dipo_peek(dipo.settings, p + 2, 8);
 }
 static u32 area_was[4];
 void touch_area(const u32 *a)
 {
-  u32 v[4], thread = dipo_word(dipo.input + 8);
-  if (dipo.input && dipo_peek(dipo.input + 0xC, v, 16) && memcmp(v, a, 16)) {
+  u32 v[4], thread = dipo_word(dipo.input + INPUT_THREAD);
+  if (dipo.input && dipo_peek(dipo.input + INPUT_PLACE, v, 16) && memcmp(v, a, 16)) {
     if (!area_was[2]) memcpy(area_was, v, 16);
     LOG("[car] touches: from %u,%u %ux%u to %u,%u %ux%u", v[0], v[1], v[2], v[3], a[0], a[1], a[2], a[3]);
-    dipo_poke(dipo.input + 0xC, a, 16);
+    dipo_poke(dipo.input + INPUT_PLACE, a, 16);
   }
-  if (thread && dipo_peek(thread + 0xF0, v, 16) && memcmp(v, a, 16)) dipo_poke(thread + 0xF0, a, 16);
+  if (thread && dipo_peek(thread + THREAD_PLACE, v, 16) && memcmp(v, a, 16)) dipo_poke(thread + THREAD_PLACE, a, 16);
 }
 void touch_put_back(void) { if (area_was[2]) touch_area(area_was); }
 void touch_gone(void) { area_was[2] = 0; }
@@ -45,19 +45,20 @@ static int (*finger_call(void))(BYTE, const u32 *, u32)
 
 /* The times are the lowest 16 bits of the unit's clock and begin anew every 65.5 seconds: here they are made whole. Compared as they
  * are, no touch arrives any more after that. */
-static u32 whole(u32 time) { u32 now = GetTickCount() + 1000; return now - (u16)(now - time); }
+enum { AHEAD_MS = 1000 };                              /* a touch may be a little newer than our look at the clock */
+static u32 whole(u32 time) { u32 now = GetTickCount() + AHEAD_MS; return now - (u16)(now - time); }
 static int apart(u32 a, u32 b) { int d = (int)(a - b); return d < 0 ? -d : d; }
 
 /* The touches that DiPO.exe keeps, copied only when there are new ones: this is asked 125 times a second, and mostly nobody touches the screen. A new one goes
  * behind the last, so the end of the list moves; once it has KEPT_MOST of them the end stays, and the last one is another. DiPO.exe may be at work on the list
  * during a copy, so what was found changed is copied once more the next time, and is taken as it is only then. */
-enum { KEPT_MOST = 60 };
-static struct { u32 first, end; int settled; touch t[64]; } fingered;      /* settled: 2 once the copy is what is there */
+enum { KEPT_MOST = 60, KEPT_ROOM = 64 };
+static struct { u32 first, end; int settled; touch t[KEPT_ROOM]; } fingered;      /* settled: 2 once the copy is what is there */
 static int kept_now(u32 first, u32 end)                /* how many there are in fingered.t */
 {
   touch last;
   int n = (int)(end - first) / (int)sizeof(touch);
-  if (n < 1 || n > 64) { fingered.settled = 0; return 0; }
+  if (n < 1 || n > KEPT_ROOM) { fingered.settled = 0; return 0; }
   if (fingered.settled && (first != fingered.first || end != fingered.end)) fingered.settled = 0;
   if (fingered.settled == 2 && n >= KEPT_MOST && (!dipo_peek(end - sizeof last, &last, sizeof last) || memcmp(&last, &fingered.t[n - 1], sizeof last))) fingered.settled = 0;
   if (fingered.settled == 2) return n;
@@ -69,6 +70,8 @@ static int kept_now(u32 first, u32 end)                /* how many there are in 
 /* A touch is passed on when the page says that it was pressed. The unit does not tell the page of every swipe, so one that begins on the
  * picture is passed on without that; a tap is not, as it may be meant for something of the unit's over the picture. */
 enum { OLD_TOUCH_MS = 1500, FROM_OUTSIDE_MS = 60 };
+enum { ROUND_MS = 8, IDLE_MS = 200, NEWS_MS = 300, PASSED_MS = 100 };      /* ROUND: half a picture at 60 a second; NEWS, PASSED: how long a finger that is down may be without news, and how long DiPO.exe may still have what was just passed on; both chosen, not measured */
+enum { SWIPE = 24, MOST_WAITS = 50 };                  /* dots that a tap may move; rounds until a press that DiPO.exe does not have is forgotten */
 static DWORD fingers(void *unused)
 {
   const touch *t = fingered.t;
@@ -78,7 +81,7 @@ static DWORD fingers(void *unused)
   u32 before = 0, named_at = 0, second = 0;            /* second: another finger that was down while one was passed on */
   (void)unused;
   touch_stack(4);
-  for (;; Sleep(carplay_live == LIVE_YES ? 8 : 200)) {
+  for (;; Sleep(carplay_live == LIVE_YES ? ROUND_MS : IDLE_MS)) {
     u32 k[4] = { 0 }, thread, now = GetTickCount();
     int n = 0, i, from = -1;
     if (carplay_where != mode) { mode = carplay_where; fingered.settled = 0; done = presses; waits = 0; before = now | 1; }      /* what was touched in the other place is not for this one */
@@ -86,8 +89,8 @@ static DWORD fingers(void *unused)
     if (carplay_live != LIVE_YES || !name_finger) { fingered.settled = 0; waits = 0; done = presses; continue; }
     if (carplay_where != PLACE_FULL) { waits = 0; done = presses; continue; }      /* in the tile a tap is for the page, and a swipe for the unit */
     int pressed = done != presses;
-    thread = dipo_word(dipo.input + 8);
-    if (thread && dipo_peek(thread + 0x100, k, 16) && !k[0]) n = kept_now(k[2], k[3]);
+    thread = dipo_word(dipo.input + INPUT_THREAD);
+    if (thread && dipo_peek(thread + THREAD_FINGERS, k, 16) && !k[0]) n = kept_now(k[2], k[3]);
     else fingered.settled = 0;                             /* meanwhile the list is emptied, and can come to the same length again */
     if (k[0]) {                                        /* one is being passed on, and all further ones of that number */
       touch t2;
@@ -95,7 +98,7 @@ static DWORD fingers(void *unused)
       done = presses; waits = 0; continue;
     }
     if (second) {                                      /* the first one has let go. The other one was there with it: what it still does is no touch of its own */
-      if (n && t[n - 1].finger == second && t[n - 1].down && now - whole(t[n - 1].time) < 300) { before = whole(t[n - 1].time); done = presses; waits = 0; continue; }
+      if (n && t[n - 1].finger == second && t[n - 1].down && now - whole(t[n - 1].time) < NEWS_MS) { before = whole(t[n - 1].time); done = presses; waits = 0; continue; }
       second = 0; before = now | 1;
     }
     for (i = n - 1; i >= 0 && t[i].finger == t[n - 1].finger && (!before || (int)(whole(t[i].time) - before) > 0); i--) {
@@ -103,9 +106,9 @@ static DWORD fingers(void *unused)
     }
     if (from >= 0 && (int)(now - whole(t[from].time)) > OLD_TOUCH_MS) from = -1;      /* an old one, that was not for the picture */
     int swipe = 0;
-    if (from >= 0 && !pressed && now - named_at > 100) {       /* until then DiPO.exe may still have what was just passed on */
+    if (from >= 0 && !pressed && now - named_at > PASSED_MS) {       /* until then DiPO.exe may still have what was just passed on */
       const touch *f = &t[from];
-      for (i = from + 1; i < n; i++) if (t[i].down && apart(t[i].x, f->x) + apart(t[i].y, f->y) > 24) swipe = 1;
+      for (i = from + 1; i < n; i++) if (t[i].down && apart(t[i].x, f->x) + apart(t[i].y, f->y) > SWIPE) swipe = 1;
       /* What is outside the picture is kept as "up, in its corner", so a finger with that right in front of its touch came in from there. Only KEPT_MOST points are kept, of all fingers: once
        * that one is gone it is remembered, for as long as the oldest one left is of the touch that was seen then. Found by dkholode (Mjolnir 0.1.32) */
       u32 begins = whole(f->time);
@@ -115,7 +118,7 @@ static DWORD fingers(void *unused)
       if (outside) { outside_at = whole(t[n - 1].time); swipe = 0; }
     }
     if (from < 0 || (!pressed && !swipe)) {
-      if (pressed && ++waits > 50) {
+      if (pressed && ++waits > MOST_WAITS) {
         LOGD("[touch] a press that DiPO.exe does not have; %d kept, the last one %u ms ago, clock %u", n, n ? now - whole(t[n - 1].time) : 0, now);
         done = presses; waits = 0;
       }
@@ -133,4 +136,5 @@ static DWORD fingers(void *unused)
   return 0;
 }
 
-void touch_start(void) { thread_start("fingers", fingers, 0, 0, 249); }
+enum { AS_THE_RING = 249 };                            /* a tap is not to wait for a picture */
+void touch_start(void) { thread_start("fingers", fingers, 0, 0, AS_THE_RING); }

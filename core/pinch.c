@@ -9,6 +9,7 @@ volatile int pinch_state, pinch_wakes;
 static volatile int on, changed;                       /* from the page */
 static volatile u32 where;                             /* our memory in DiPO.exe once it has our wishes; 0: not yet */
 #define AT(what) (where + (u32)__builtin_offsetof(inside, what))
+enum { LOOK_MS = 200, MOST_DOTS = 4096, WHOLE = 32767 << 16 };      /* WHOLE: the second finger's place goes from 0 to 32767, in 16.16 */
 enum { SAID_BY = 5000 };                               /* an iPhone that is connected for so long has asked for all that it wants to know */
 
 static int tell(void)
@@ -21,16 +22,16 @@ static u32 before[5];                                  /* what was noted, and in
 static void tell_place(void)
 {
   u32 p[4], of[6];
-  if (!where || !touch_place(p) || !p[2] || !p[3] || p[2] > 4096 || p[3] > 4096) return;
+  if (!where || !touch_place(p) || !p[2] || !p[3] || p[2] > MOST_DOTS || p[3] > MOST_DOTS) return;
   if (before[4] == where && !memcmp(before, p, sizeof p)) return;
   static const u32 no = 0, yes = 1;
-  memcpy(of, p, sizeof p); of[4] = (32767u << 16) / p[2]; of[5] = (32767u << 16) / p[3];
+  memcpy(of, p, sizeof p); of[4] = (u32)WHOLE / p[2]; of[5] = (u32)WHOLE / p[3];
   before[4] = 0;
   if (!dipo_poke(AT(placed), &no, 4) || !dipo_poke(AT(area), of, sizeof of) || !dipo_poke(AT(placed), &yes, 4)) return;
   memcpy(before, p, sizeof p); before[4] = where;
 }
 void pinch_end(void) { if (on) tell_place(); }         /* the car has its own size again, and the code stays there */
-void pinch_beat(u32 now, int session)                  /* on carplay.c's thread. session: 4: an iPhone is connected with CarPlay */
+void pinch_beat(u32 now, int session)                  /* on carplay.c's thread. session: STARTED: an iPhone is connected with CarPlay */
 {
   static u32 looked, since, told, missed;
   if (!on && !changed) { pinch_wakes = 0; if (on || changed) pinch_wakes = 1; return; }      /* the page may have asked for it just then */
@@ -44,10 +45,10 @@ void pinch_beat(u32 now, int session)                  /* on carplay.c's thread.
     LOG("[pinch] %s", on ? "on: from the iPhone's next connection on" : "off, from the iPhone's next connection on");
   }
   if (!on) { pinch_state = PINCH_OFF; return; }
-  if (now - looked < 200) return;
+  if (now - looked < LOOK_MS) return;
   looked = now;
   tell_place();
-  if (session != 4) since = 0; else if (!since) since = now | 1;
+  if (session != STARTED) since = 0; else if (!since) since = now | 1;
   u32 v, m;
   if (!dipo_peek(AT(fingers), &v, 4)) return;
   if (v != told) { told = v; LOG("[pinch] what this iPhone knows of: %s", v == TOLD_TWO ? "two fingers" : v == TOLD_ONE ? "one, as the library was not as expected" : v == TOLD_OWN ? "one, as it had connected before" : "nothing yet"); }
