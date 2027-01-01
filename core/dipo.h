@@ -26,6 +26,10 @@ enum { SAID_CAMERA, SAID_CALL, SAID_MEDIA, SAID_CARPLAY, SAID_OFF, SAID_POPUP };
 #define SAID_OTHER (dipo_at->other)
 enum { OWNER_CAR = 0, OWNER_LENT, OWNER_PHONE = 3 };   /* from OWNER_LENT up to car_places.phone: lent to the car (1 and 2; a 3.0 has 2 for the phone too); 4: the phone's for a while */
 
+/* places in what the rows of BUILDS lead to, the same in all builds so far. In `screen`: who has it. In `told`: the size that the next iPhone is told, and how many pictures a second. In
+ * `input`: its thread; x, y, width, height of the picture; whether touches are passed on; see NOT_YET in turn.c. In that thread: the same four; the finger that is passed on, and behind it the list of touches */
+enum { SCREEN_OWNER = 0x1C, TOLD_RATE = 0x10, TOLD_SIZE = 0x18, INPUT_THREAD = 8, INPUT_PLACE = 0xC, INPUT_ON = 0x38, INPUT_WORD = 0x40, THREAD_PLACE = 0xF0, THREAD_FINGERS = 0x100 };
+
 /* What was noted there at the last dipo_read(). Who acts on it right after a write reads it anew himself */
 extern struct dipo_state { u32 client, settings, told, screen, input, session, status, owner, stream; } dipo;
 int dipo_read(void);                                   /* 0: DiPO.exe is not there any more. All but who has the screen: turn_who_has() */

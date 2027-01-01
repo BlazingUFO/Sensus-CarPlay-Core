@@ -22,24 +22,25 @@ u32 turn_connected;                                  /* since when; 0: it was wh
 void turn_await_word(void)                           /* at each look, whether or not the page wants the picture just then */
 {
   static int put, before = -1;
-  if (dipo.session == 4 && before != 4) turn_connected = before >= 0 ? GetTickCount() | 1 : 0;
+  if (dipo.session == STARTED && before != STARTED) turn_connected = before >= 0 ? GetTickCount() | 1 : 0;
   before = (int)dipo.session;
   if (dipo.session != 2 && dipo.session != 3) { if (dipo.session != 4) put = 0; return; }
-  if (!put && dipo.input && dipo_at->kind->words) put = dipo_poke_word(dipo.input + 0x40, NOT_YET);
+  if (!put && dipo.input && dipo_at->kind->words) put = dipo_poke_word(dipo.input + INPUT_WORD, NOT_YET);
 }
-int turn_word_came(void) { return !dipo.input || dipo_word(dipo.input + 0x40) != NOT_YET; }
+int turn_word_came(void) { return !dipo.input || dipo_word(dipo.input + INPUT_WORD) != NOT_YET; }
 
 void turn_who_has(void)                              /* what the menu said last, and who has the screen */
 {
-  dipo.status = dipo_word(dipo_at->status); dipo.owner = dipo.screen ? dipo_word(dipo.screen + 0x1C) : 0;
+  dipo.status = dipo_word(dipo_at->status); dipo.owner = dipo.screen ? dipo_word(dipo.screen + SCREEN_OWNER) : 0;
   if (dipo_at->kind->left_over && turn_phase != OURS) dipo_at->kind->left_over();      /* the screen is not left over from a loan while it is ours: that is the camera, whose word comes in a moment */
 }
 
 u32 turn_wait_status(u32 v, u32 from)                       /* a call is only noted down; its one thread for all of this comes to it later. Gives v or NOT_TAKEN_IN, or what the menu said meanwhile, if that is not `from` and nothing else would tell of it */
 {
+  enum { TAKEN_IN_MS = 3000, EACH_MS = 5 };            /* a limit for a program that hangs, chosen and not measured: the log says how long it took */
   u32 t = GetTickCount();
-  for (; GetTickCount() - t < 3000; Sleep(5)) {
-    if (v == SAID_CARPLAY && !dipo_at->kind->wiped && lent_to_car(dipo_word(dipo.screen + 0x1C))) return NOT_TAKEN_IN;      /* the camera or a call was quicker: turn_take() goes on from there */
+  for (; GetTickCount() - t < TAKEN_IN_MS; Sleep(EACH_MS)) {
+    if (v == SAID_CARPLAY && !dipo_at->kind->wiped && lent_to_car(dipo_word(dipo.screen + SCREEN_OWNER))) return NOT_TAKEN_IN;      /* the camera or a call was quicker: turn_take() goes on from there */
     u32 now = dipo_word(dipo_at->status);
     if (now == v) { LOG("[car] %u taken in after %u ms", v, GetTickCount() - t); return v; }
     if (dipo_at->kind->wiped && now != from) { LOG("[car] the menu said %u just before our %u", now, v); return now; }
@@ -100,9 +101,9 @@ static u8 it_asks;                                     /* 0: the phone has the s
 static int ahead;                                      /* see turn_ahead() */
 static int take_notes(void)                            /* see menu_say(): all that DiPO.exe is to find when it comes to our word */
 {
-  u32 owner = dipo_word(dipo.screen + 0x1C);
+  u32 owner = dipo_word(dipo.screen + SCREEN_OWNER);
   if (dipo_word(dipo_at->status) != turn_said || (owner != dipo.owner && !(ahead && owner == OWNER_CAR)) || menu_unheard(turn_said)) return SAY_NOT;      /* what carplay_look() saw may be 40 ms old, and the camera's word would be lost */
-  return dipo_poke_word(dipo.screen + 0x1C, OWNER_PHONE) && dipo_poke_word(dipo_at->ask_kind, 0) && dipo_poke(dipo_at->ask_not, &turn_no, 1) && dipo_poke(dipo_at->ask, &it_asks, 1) ? SAY_DONE : SAY_FAILED;
+  return dipo_poke_word(dipo.screen + SCREEN_OWNER, OWNER_PHONE) && dipo_poke_word(dipo_at->ask_kind, 0) && dipo_poke(dipo_at->ask_not, &turn_no, 1) && dipo_poke(dipo_at->ask, &it_asks, 1) ? SAY_DONE : SAY_FAILED;
 }
 int turn_take(u32 no_after, int back)                /* TAKE_... see car.allow */
 {
@@ -119,7 +120,7 @@ int turn_take(u32 no_after, int back)                /* TAKE_... see car.allow *
   ahead = 0;
   if (done != SAY_DONE) {
     if (done == SAY_FAILED) dipo_poke(dipo_at->ask, &turn_no, 1);
-    if (dipo_word(dipo.screen + 0x1C) == OWNER_PHONE) dipo_poke_word(dipo.screen + 0x1C, had);      /* allow() may have noted it, too */
+    if (dipo_word(dipo.screen + SCREEN_OWNER) == OWNER_PHONE) dipo_poke_word(dipo.screen + SCREEN_OWNER, had);      /* allow() may have noted it, too */
     return done == SAY_NOT ? TAKE_AGAIN : TAKE_FAILED;
   }
   turn_to(OURS, "the phone has been asked");
@@ -131,16 +132,16 @@ int turn_take(u32 no_after, int back)                /* TAKE_... see car.allow *
 void turn_hold(u32 ms)
 {
   enum { ANSWERS_MS = 2000 };                          /* its stream has begun within half a second in cars, each time */
-  if (!dipo_at->kind->unasked || dipo.stream || ms > ANSWERS_MS || dipo_word(dipo.screen + 0x1C) != OWNER_CAR || dipo_word(dipo_at->status) != turn_said || (menu_was_last() && menu_word() != (int)turn_said)) return;
+  if (!dipo_at->kind->unasked || dipo.stream || ms > ANSWERS_MS || dipo_word(dipo.screen + SCREEN_OWNER) != OWNER_CAR || dipo_word(dipo_at->status) != turn_said || (menu_was_last() && menu_word() != (int)turn_said)) return;
   LOG("[car] once more its word is that the car has the screen, %u ms after it was asked: that stays noted as the phone's", ms);
-  dipo_poke_word(dipo.screen + 0x1C, OWNER_PHONE);
+  dipo_poke_word(dipo.screen + SCREEN_OWNER, OWNER_PHONE);
 }
 
 int turn_give_back(void)
 {
   if (turn_phase != OURS) return 0;
   turn_to(WAITING, "it is given back");
-  dipo.status = dipo_word(dipo_at->status); dipo.owner = dipo_word(dipo.screen + 0x1C);
+  dipo.status = dipo_word(dipo_at->status); dipo.owner = dipo_word(dipo.screen + SCREEN_OWNER);
   LOG("[car] giving the screen back; the menu said %u, owner %u", dipo.status, dipo.owner);
   if (dipo.status != turn_said) return 0;                     /* the menu has done it */
   dipo_poke(dipo_at->ask, &turn_no, 1);                                   /* if it has not asked yet, it must not: the phone's answer would bring up the unit's own CarPlay */
@@ -151,9 +152,9 @@ int turn_give_back(void)
  * phone is noted before that. The phone's word that the car has the screen takes the note back, and so does the car when it takes the screen: then it is noted anew, unless the menu has said something for that */
 int turn_ahead(void)
 {
-  u32 owner = dipo.screen ? dipo_word(dipo.screen + 0x1C) : OWNER_LENT;
+  u32 owner = dipo.screen ? dipo_word(dipo.screen + SCREEN_OWNER) : OWNER_LENT;
   if (owner != OWNER_CAR) return owner == OWNER_PHONE;
-  if (dipo_word(dipo_at->status) != dipo.status || (menu_was_last() && menu_word() != (int)dipo.status) || !dipo_poke_word(dipo.screen + 0x1C, OWNER_PHONE)) return 0;
+  if (dipo_word(dipo_at->status) != dipo.status || (menu_was_last() && menu_word() != (int)dipo.status) || !dipo_poke_word(dipo.screen + SCREEN_OWNER, OWNER_PHONE)) return 0;
   dipo.owner = OWNER_PHONE;
   return ahead = 1;
 }
@@ -162,22 +163,22 @@ void turn_not_ahead(int there)
 {
   int was = ahead;
   ahead = 0;
-  if (!was || !there || !dipo.screen || (dipo.session == 4 && dipo.stream)) return;
-  if (dipo_word(dipo.screen + 0x1C) == OWNER_PHONE) dipo_poke_word(dipo.screen + 0x1C, dipo.owner = OWNER_CAR);      /* first of all: what the menu or the phone says from now on is news again */
-  if (dipo.session < 3 || dipo_word(dipo_at->status) != SAID_CARPLAY || dipo_word(dipo.screen + 0x1C) != OWNER_CAR) return;
+  if (!was || !there || !dipo.screen || (dipo.session == STARTED && dipo.stream)) return;
+  if (dipo_word(dipo.screen + SCREEN_OWNER) == OWNER_PHONE) dipo_poke_word(dipo.screen + SCREEN_OWNER, dipo.owner = OWNER_CAR);      /* first of all: what the menu or the phone says from now on is news again */
+  if (dipo.session < COMING || dipo_word(dipo_at->status) != SAID_CARPLAY || dipo_word(dipo.screen + SCREEN_OWNER) != OWNER_CAR) return;
   LOG("[car] the car's own CarPlay has been opened meanwhile: the menu's word for that is said once more, so that the phone is asked");
   if (dipo_poke_word(dipo_at->status, SAID_OTHER)) menu_say(SAID_CARPLAY, 0);
 }
 int turn_leave(void)
 {
-  if (turn_phase != OURS || (turn_said != SAID_MEDIA && turn_said != SAID_OTHER) || dipo_word(dipo_at->status) != turn_said || dipo_word(dipo.screen + 0x1C) != OWNER_PHONE) return 0;
+  if (turn_phase != OURS || (turn_said != SAID_MEDIA && turn_said != SAID_OTHER) || dipo_word(dipo_at->status) != turn_said || dipo_word(dipo.screen + SCREEN_OWNER) != OWNER_PHONE) return 0;
   turn_to(WAITING, "it keeps the screen");
   return 1;
 }
 /* This app was ended by force while it had the picture, or an adapter has kept the screen: a stream has a whole picture only at its start */
 int turn_anew(void)
 {
-  if (!dipo_at->kind->unasked || turn_phase != WAITING || !dipo.stream || (dipo.status != SAID_MEDIA && dipo.status != SAID_OTHER) || dipo_word(dipo.screen + 0x1C) != OWNER_PHONE) return 0;
+  if (!dipo_at->kind->unasked || turn_phase != WAITING || !dipo.stream || (dipo.status != SAID_MEDIA && dipo.status != SAID_OTHER) || dipo_word(dipo.screen + SCREEN_OWNER) != OWNER_PHONE) return 0;
   LOG("[car] its stream runs already, and the only whole picture has gone by: it has to begin anew");
   turn_said = dipo.status;
   turn_to(OURS, "its stream runs already");
@@ -238,7 +239,7 @@ void turn_lent_look(void)
   if (marked && loan.state == OURS_COMES) { loan_to(LASTS); marked = 0; dipo_poke_word(dipo.input + 0x38, 0); }
   if (turn_is_lent() && dipo.status != SAID_CARPLAY) { turn_lend(); return; }      /* a call during the camera, or the like */
   if (dipo.owner == OWNER_CAR && dipo.status == SAID_CARPLAY && !marked && word >= 0 && word <= SAID_CALL) {      /* another session has begun or ended */
-    dipo_poke_word(dipo.screen + 0x1C, dipo.owner = dipo_at->phone - 1); dipo.status = loan.word;
+    dipo_poke_word(dipo.screen + SCREEN_OWNER, dipo.owner = dipo_at->phone - 1); dipo.status = loan.word;
     return;
   }
   if (turn_is_lent()) {

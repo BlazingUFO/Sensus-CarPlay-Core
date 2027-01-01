@@ -3,7 +3,7 @@
  * It runs inside Qt's afterRendering signal, with Qt's context current, and leaves every setting as it was. The
  * functions are looked up in the library that the unit's Qt itself uses. None that takes a float is called: the
  * unit's libraries want those in other registers than this compiler puts them. From SensusAuto. */
-#include "internal.h"
+#include "trials.h"
 
 enum {
   TRIANGLE_STRIP = 5, UNSIGNED_BYTE = 0x1401, FLOAT = 0x1406, LUMINANCE = 0x1909, LUMINANCE_ALPHA = 0x190A, TEXTURE_2D = 0x0DE1, LINEAR = 0x2601, CLAMP = 0x812F,
@@ -45,8 +45,15 @@ enum { SETS = 3 };
 static struct { unsigned y, c; int w, h; } set[SETS];  /* a picture each */
 static int in_set;                                     /* where the newest picture is */
 static unsigned shared_y[SHARES];                      /* the textures of shared.c's four */
-static struct { unsigned texture; void *image; } direct[MOST_LENT];      /* the decoder's own buffers */
-static int direct_n, direct_rows, direct_sure;
+/* The decoder's own buffers, as textures. Of each decoder once, by its number:
+ *   LENT_NOT      there are no textures
+ *   LENT_TRIED    they are made, and one picture is kept for us: is it read as it should be? Until one comes that tells, or LOOKS_MOST have come
+ *   LENT_USED     the decoder's pictures are drawn from there
+ *   LENT_REFUSED  not with this decoder
+ * NOT -> TRIED -> USED or REFUSED, in direct_try(); all -> NOT in direct_drop(), when the buffers go. With the lock `drawing`. */
+enum { LENT_NOT, LENT_TRIED, LENT_USED, LENT_REFUSED };
+enum { LOOKS_MOST = 600 };                             /* ten seconds at 60 a second */
+static struct { int state, n, rows, looks; u32 number; struct { unsigned texture; void *image; } all[MOST_LENT]; } lent;
 static unsigned orphan[MOST_LENT];                     /* textures whose images went while nothing was drawn: deleted with the next drawing */
 static int orphans;
 static volatile int gone;                              /* the decoder waits until they are let go */
@@ -54,19 +61,33 @@ static lock drawing;
 static int begun, closed;
 static void (*gl_finish)(void);
 volatile unsigned screen_drawn;
+unsigned screen_shown(void) { return screen_drawn; }
 
 /* ---- where the time goes, and the faster way ----
  * The graphics may still be reading the last picture when the next one is written over it, and then one waits for the other. With a few
  * textures in turn nothing has to. Whether that is so on a unit is tried out: the first pictures go each way in turn, some at a time, and the
  * faster way is kept. The third way is only for the log: it waits until the graphics are done, which says how long they take.
- * After that comes the way without any handing over (shared.c), and stays if it is faster. The next start begins with it at once. */
+ * After that comes the way without any handing over (shared.c), and stays if it is faster. The next start begins with it at once.
+ *   TRYING        each way in turn -> TO_SHARED, or SETTLED where there is no such memory
+ *   TO_SHARED     that memory is made ready between two pictures, as soon as the mark is on the disk -> SHARED_TRIED, SHARED_KNOWN; if it cannot be: TRYING, SETTLED
+ *   SHARED_TRIED  its first pictures are measured -> SETTLED, or TO_OWN
+ *   SHARED_KNOWN  an earlier start has found it to be faster; its first pictures are only to show that all goes well -> SETTLED
+ *   TO_OWN        between two pictures the decoder's go into its own memory again -> SETTLED
+ *   SETTLED       -> TO_OWN, if the picture is not shown dot for dot any more
+ * All of it is on the drawing thread; stage_to() is the only place that changes it. */
 enum { ONE, TURNS, WAITED, SHARED, DIRECT, WAYS, TRIALS = SHARED, STRETCH = 40, TRIED = TRIALS * STRETCH * 4 };
 static const char *const WAY[WAYS] = { "one texture", "three in turn", "three, waited for", "shared memory", "the decoder's own memory" };
-enum { TRYING, CHANGING, SHARE_TRIED, SHARE_KNOWN, SETTLED };
-static volatile int stage, want_share, want_own;       /* want_...: the drawing thread is to change over */
-static int may_share, may_direct, old_way = TURNS;
+enum { TRYING, TO_SHARED, SHARED_TRIED, SHARED_KNOWN, TO_OWN, SETTLED };
+enum { WELL_AFTER = 100, TOLD_AFTER = 600 };           /* pictures: something new has gone well; a line in the log, each ten seconds */
+static int stage, old_way = TURNS;
+static void stage_to(int next)
+{
+  stage = next;
+  if (next == TO_SHARED) { trial_mark(&share_trial, 1); trials_wake(); }
+}
 static u32 old_cost;
 static struct { u32 n, wait, give, give_most, draw, finish, swap, swap_most; } took[WAYS];
+static int lent_sure;                                  /* the decoder's own buffers have gone well in this start: a power cut later on says nothing against them */
 static u32 pictures_shown, gaps[5], shown_at, drawn_at;
 static int way = ONE, drawn_way, swap_due;                      /* swap_due: what screen_draw drew last is new, and not on the screen yet */
 
@@ -80,28 +101,26 @@ static void tell(int w)
 static u32 cost_of(int w) { return mean(took[w].give + took[w].draw + took[w].swap, took[w].n); }
 static void next_way(void)                             /* after each new picture is on the screen */
 {
-  if (stage == CHANGING) return;
+  if (stage == TO_SHARED || stage == TO_OWN) return;
   if (stage == TRYING) {
     if (++pictures_shown < TRIED) { way = (int)(pictures_shown / STRETCH % TRIALS); return; }
     for (int w = 0; w < TRIALS; w++) tell(w);
     way = old_way = cost_of(ONE) < cost_of(TURNS) ? ONE : TURNS;
     old_cost = cost_of(way);
     LOG("[draw] from now on: %s", WAY[way]);
-    stage = may_share ? CHANGING : SETTLED;
-    want_share = may_share;
-  } else if (stage == SHARE_TRIED) {
+    stage_to(share_trial.state != TRIAL_OFF ? TO_SHARED : SETTLED);
+  } else if (stage == SHARED_TRIED) {
     if (took[SHARED].n < STRETCH * 4) return;
     u32 cost = cost_of(SHARED);
     int well = cost < old_cost;
     tell(SHARED);
     LOG("[draw] shared memory: %u.%u ms for each picture, it was %u.%u: %s", cost / 10, cost % 10, old_cost / 10, old_cost % 10, well ? "used from now on" : "not used");
-    try_found(TRY_SHARED, well); video_more = well && may_direct;
-    if (!well) want_own = 1;
-    stage = SETTLED;
+    trial_over(&share_trial, well); trials_wake(); video_more = well && lend_trial.state != TRIAL_OFF;
+    stage_to(well ? SETTLED : TO_OWN);
   } else {
-    if (stage == SHARE_KNOWN && took[SHARED].n >= 100) { try_found(TRY_SHARED, 1); stage = SETTLED; }
-    if (drawn_way == DIRECT && !direct_sure && took[DIRECT].n >= 100) { direct_sure = 1; try_found(TRY_DIRECT, 1); }
-    if (took[drawn_way].n < 600) return;
+    if (stage == SHARED_KNOWN && took[SHARED].n >= WELL_AFTER) { trial_over(&share_trial, 1); trials_wake(); stage_to(SETTLED); }
+    if (drawn_way == DIRECT && !lent_sure && took[DIRECT].n >= WELL_AFTER) { lent_sure = 1; trial_over(&lend_trial, 1); trials_wake(); }
+    if (took[drawn_way].n < TOLD_AFTER) return;
     tell(drawn_way);
   }
   LOG("[draw] from one picture to the next: %u times up to 20 ms, %u up to 37, %u up to 54, %u up to 100, %u longer", gaps[0], gaps[1], gaps[2], gaps[3], gaps[4]);
@@ -131,12 +150,12 @@ int screen_start(void)
   GL(X)
 #undef X
   gl_finish = dll_function(dll, "glFinish");
-  may_share = try_may(TRY_SHARED); may_direct = try_may(TRY_DIRECT);
-#define X(ret, name, args) if (!(gl##name = GetProcAddressW(dll, L"gl" L## #name))) { LOG("[screen] no gl%s: no shared memory", #name); may_share = SHARE_NO; }
+  trial_look(&share_trial); trial_look(&lend_trial);
+#define X(ret, name, args) if (!(gl##name = GetProcAddressW(dll, L"gl" L## #name))) { LOG("[screen] no gl%s: no shared memory", #name); share_trial.state = TRIAL_OFF; }
   GL_MORE(X)
 #undef X
-  video_more = may_share == SHARE_GOOD && may_direct;
-  if (may_share == SHARE_GOOD) { stage = CHANGING; want_share = 1; way = old_way; }      /* an earlier start has found it to be faster */
+  video_more = share_trial.state == TRIAL_PROVEN && lend_trial.state != TRIAL_OFF;
+  if (share_trial.state == TRIAL_PROVEN) { stage_to(TO_SHARED); way = old_way; }      /* an earlier start has found it to be faster */
   lock_init(&drawing);
   begun = 1;
   return 1;
@@ -336,17 +355,17 @@ static int share_set_up(void)                          /* 1: from now on the dec
 /* ---- the decoder's own buffers ---- */
 static void direct_drop(int with_gl)
 {
-  if (with_gl) { for (int i = 0; i < direct_n; i++) glDeleteTextures(1, &direct[i].texture); if (gl_finish) gl_finish(); }
-  else for (int i = 0; i < direct_n && orphans < MOST_LENT; i++) orphan[orphans++] = direct[i].texture;
-  for (int i = 0; i < direct_n; i++) { image_end(direct[i].image); direct[i].image = 0; direct[i].texture = 0; }
-  if (direct_n) try_mark(TRY_DIRECT, 0);
-  direct_n = 0;
+  if (with_gl) { for (int i = 0; i < lent.n; i++) glDeleteTextures(1, &lent.all[i].texture); if (gl_finish) gl_finish(); }
+  else for (int i = 0; i < lent.n && orphans < MOST_LENT; i++) orphan[orphans++] = lent.all[i].texture;
+  for (int i = 0; i < lent.n; i++) { image_end(lent.all[i].image); lent.all[i].image = 0; lent.all[i].texture = 0; }
+  trial_mark(&lend_trial, 0); trials_wake();
+  lent.n = 0; lent.state = LENT_NOT;
 }
 
 static int direct_test(unsigned texture, const u8 *from)                 /* 1: read as it should be; 0: not; -1: this picture does not tell */
 {
   int end = 0, most = 40, good = 0;
-  for (int e = TEST_H; e <= direct_rows - 16; e += TEST_H) {      /* where most is to be seen */
+  for (int e = TEST_H; e <= lent.rows - 16; e += TEST_H) {      /* where most is to be seen */
     const u8 *row = from + (e - 13) * SHARE_ROW;
     int low = 255, high = 0;
     for (int x = 0; x < TEST_W; x += 5) { int v = row[x]; if (v < low) low = v; if (v > high) high = v; }
@@ -354,59 +373,71 @@ static int direct_test(unsigned texture, const u8 *from)                 /* 1: r
   }
   if (!end) return -1;
   for (int y = 0; y < TEST_H; y++) copy_large(want_y[y], from + (end - TEST_H + y) * SHARE_ROW, TEST_W);
-  for (int y = 0; y <= TEST_H / 2; y++) { int r = end / 2 - TEST_H / 2 - 1 + y; copy_large(want_c[y], from + (direct_rows + (r < 0 ? 0 : r)) * SHARE_ROW, TEST_W); }
-  if (aside_begin()) good = test_right(texture, end, direct_rows, aside.got);
+  for (int y = 0; y <= TEST_H / 2; y++) { int r = end / 2 - TEST_H / 2 - 1 + y; copy_large(want_c[y], from + (lent.rows + (r < 0 ? 0 : r)) * SHARE_ROW, TEST_W); }
+  if (aside_begin()) good = test_right(texture, end, lent.rows, aside.got);
   aside_end();
   return good && !old_errors();
 }
 
-static void direct_try(void)                           /* on the drawing thread, after a picture from shared memory: one step each time */
+static int direct_make(u8 *const *data, int n, int rows)      /* a texture of each of them. 0: that does not work */
 {
-  static u32 done, number;
-  static int looks;
-  u8 *data[MOST_LENT];
-  u32 t = GetTickCount(), is = 0;
-  int rows = 0, n = video_buffers(data, &rows, &is), good;
-  if (!n || is == done) return;
-  if (!direct_n) {
-    old_errors();
-    if (!direct_sure) try_mark(TRY_DIRECT, 1);         /* known since this start: a power cut later on says nothing against it */
-    glActiveTexture(TEXTURE0);
-    direct_rows = rows; number = is; looks = 0;
-    for (int i = 0; i < n; i++) {
-      if (!(direct[i].image = image_make((u32)data[i], rows * 3 / 2))) break;
-      direct_n = i + 1;
-      plain_texture(&direct[i].texture);
-      glEGLImageTargetTexture2DOES(TEXTURE_2D, direct[i].image);
-    }
-    unsigned e = old_errors();
-    if (direct_n == n && !e) { LOG("[shared] %d textures of the decoder's own buffers, after %u ms", n, GetTickCount() - t); video_lend(LEND_ONE, number); return; }
-    LOG("[shared] the decoder's own buffers cannot be textures: %d of %d, OpenGL error %x", direct_n, n, e);
-    good = 0;
-  } else {
-    int k = video_held();
-    if (k < 0 || k >= direct_n) return;
-    good = direct_test(direct[k].texture, data[k]);
-    if (good < 0 && ++looks < 600) { video_lend(LEND_ONE, number); return; }
-    LOG("[shared] the decoder's own buffers: %s, after %u ms", good > 0 ? "read as they should be, used from now on" : good ? "no picture that tells" : "not used", GetTickCount() - t);
+  u32 t = GetTickCount();
+  old_errors();
+  glActiveTexture(TEXTURE0);
+  lent.rows = rows; lent.looks = 0;
+  for (int i = 0; i < n; i++) {
+    if (!(lent.all[i].image = image_make((u32)data[i], rows * 3 / 2))) break;
+    lent.n = i + 1;
+    plain_texture(&lent.all[i].texture);
+    glEGLImageTargetTexture2DOES(TEXTURE_2D, lent.all[i].image);
   }
-  done = is;
-  if (good > 0) { video_lend(LEND_ALL, number); return; }
+  unsigned e = old_errors();
+  if (lent.n == n && !e) { LOG("[shared] %d textures of the decoder's own buffers, after %u ms", n, GetTickCount() - t); return 1; }
+  LOG("[shared] the decoder's own buffers cannot be textures: %d of %d, OpenGL error %x", lent.n, n, e);
+  return 0;
+}
+static void direct_refuse(u32 number, int for_good)    /* for_good: in this start no decoder is asked for more buffers any more */
+{
   video_lend(LEND_NONE, number);
   direct_drop(1);
-  try_mark(TRY_DIRECT, 0);
-  if (!good) video_more = 0;
+  lent.number = number; lent.state = LENT_REFUSED;
+  if (for_good) video_more = 0;
+}
+static void direct_try(void)                           /* on the drawing thread, after a picture from shared memory: one step each time */
+{
+  u8 *data[MOST_LENT];
+  u32 t = GetTickCount(), number = 0;
+  int rows = 0, n = video_buffers(data, &rows, &number);
+  if (!n || lend_trial.state == TRIAL_OFF || (lent.number == number && (lent.state == LENT_USED || lent.state == LENT_REFUSED))) return;
+  if (lent.state != LENT_TRIED) {
+    if (!lent_sure && !trial_marked(&lend_trial)) { trial_mark(&lend_trial, 1); trials_wake(); return; }
+    lent.number = number;
+    if (!direct_make(data, n, rows)) { direct_refuse(number, 1); return; }
+    lent.state = LENT_TRIED;
+    video_lend(LEND_ONE, number);
+    return;
+  }
+  int k = video_held();
+  if (k < 0 || k >= lent.n) return;
+  int good = direct_test(lent.all[k].texture, data[k]);
+  if (good < 0 && ++lent.looks < LOOKS_MOST) { video_lend(LEND_ONE, number); return; }
+  LOG("[shared] the decoder's own buffers: %s, after %u ms", good > 0 ? "read as they should be, used from now on" : good ? "no picture that tells" : "not used", GetTickCount() - t);
+  if (good <= 0) { direct_refuse(number, !good); return; }
+  lent.state = LENT_USED;
+  video_lend(LEND_ALL, number);
 }
 
+/* DRAWN: a drawing follows a picture within a few refreshes, if the page is seen at all. READ: the graphics may be reading the last one still; they need up to 20 ms for one */
+enum { DRAWN_MS = 250, STEP_MS = 10, READ_MS = 50 };
 void screen_buffers_gone(void)
 {
   if (!begun) return;
-  lock_in(&drawing); int any = direct_n; lock_out(&drawing);
+  lock_in(&drawing); int any = lent.n; lock_out(&drawing);
   if (!any) return;
   gone = 1;
   if (video_came) video_came();                        /* so that there is a drawing */
-  for (int i = 0; i < 25 && gone && !closed; i++) Sleep(10);
-  if (gone) Sleep(50);                                 /* nothing is drawn, as when the page is not on the screen: what was, is done by then */
+  for (u32 t = GetTickCount(); gone && !closed && GetTickCount() - t < DRAWN_MS; ) Sleep(STEP_MS);
+  if (gone) Sleep(READ_MS);                               /* nothing is drawn, as when the page is not on the screen: what was, is done by then */
   lock_in(&drawing); direct_drop(0); gone = 0; lock_out(&drawing);
 }
 
@@ -428,13 +459,13 @@ static int set_up(void)
 }
 
 static int last_which, hold;                           /* see draw() */
-static void change_over(int rect_ok)                   /* between two pictures, on the drawing thread */
+static void change_over(int rect_ok)                   /* TO_SHARED, TO_OWN: between two pictures, on the drawing thread */
 {
-  if (want_share) {
+  if (stage == TO_SHARED && !trial_marked(&share_trial) && share_trial.state != TRIAL_OFF) return;      /* soon: the mark is not on the disk yet */
+  if (stage == TO_SHARED) {
     u32 t = GetTickCount();
-    int ok = rect_ok && share_set_up();
+    int known = share_trial.state == TRIAL_PROVEN, ok = rect_ok && share_trial.state != TRIAL_OFF && share_set_up();
     LOG("[shared] %s, after %u ms", ok ? "begins" : "not used", GetTickCount() - t);
-    want_share = 0;
     if (ok) {
       u8 *to[SHARES];
       for (int i = 0; i < SHARES; i++) to[i] = shared_memory(i);
@@ -442,16 +473,15 @@ static void change_over(int rect_ok)                   /* between two pictures, 
       video_share(to, SHARE_ROW, SHARE_ROWS);
       memset(took, 0, sizeof took); memset(gaps, 0, sizeof gaps);
       way = SHARED;
-      stage = may_share == SHARE_GOOD ? SHARE_KNOWN : SHARE_TRIED;
-    } else { stage = pictures_shown ? SETTLED : TRYING; way = pictures_shown ? old_way : ONE; }
-  }
-  if (want_own) {
+      stage_to(known ? SHARED_KNOWN : SHARED_TRIED);
+    } else { trial_off(&share_trial); trials_wake(); stage_to(pictures_shown ? SETTLED : TRYING); way = pictures_shown ? old_way : ONE; }
+  } else if (stage == TO_OWN) {
     u8 *data[MOST_LENT];
     int rows;
     u32 number;
     if (video_buffers(data, &rows, &number)) video_lend(LEND_NONE, number);
     video_more = 0;
-    want_own = 0; stage = SETTLED; way = old_way;
+    stage_to(SETTLED); way = old_way;
     hold = last_which < SHARES;                        /* the decoder writes in its own again */
     video_share(0, 0, 0);
   }
@@ -460,6 +490,7 @@ static void change_over(int rect_ok)                   /* between two pictures, 
 static void draw(void)
 {
   static const unsigned switches[] = { BLEND, DEPTH, SCISSOR, CULL, STENCIL };
+  enum { SLOW_MS = 25 };
   static u32 told, slow;
   static int last_w, last_h;
   int fresh = 0, w = pw, h = ph, rows = prows, cw = 0, ch = 0, which = -1, view[4], prog, buffer, unit, bound, bound1, attrib, align;
@@ -497,11 +528,11 @@ static void draw(void)
     glUseProgram(d->id);
     glPixelStorei(ALIGNMENT, 4);
     if (which >= 0) {
-      const float size[2] = { (float)cw, (float)ch }, of[2] = { (float)(which >= SHARES ? direct_rows : SHARE_ROWS), (float)((which >= SHARES ? direct_rows : SHARE_ROWS) * 3 / 2) };
+      const float size[2] = { (float)cw, (float)ch }, of[2] = { (float)(which >= SHARES ? lent.rows : SHARE_ROWS), (float)((which >= SHARES ? lent.rows : SHARE_ROWS) * 3 / 2) };
       glUniform2fv(d->size, 1, size);
       glUniform2fv(d->rows, 1, of);
       glActiveTexture(TEXTURE0);
-      glBindTexture(TEXTURE_2D, which >= SHARES ? direct[which - SHARES].texture : shared_y[which]);
+      glBindTexture(TEXTURE_2D, which >= SHARES ? lent.all[which - SHARES].texture : shared_y[which]);
     } else {
       if (fresh && way_now != ONE) in_set = (in_set + 1) % SETS;
       int s = in_set, news = luma && (cw != set[s].w || ch != set[s].h);
@@ -528,8 +559,8 @@ static void draw(void)
     if (fresh) { screen_drawn++; video_drawn(); }
     if (first) LOG("[screen] first picture drawn at %d,%d %dx%d, window %dx%d, OpenGL error %u", px, py, w, h, view[2], view[3], glGetError());
     int exact = w == cw && h == (rows > 0 && rows < ch ? rows : ch);      /* dot for dot */
-    if (which >= 0 && !exact && !want_own) { LOG("[shared] the picture is shown %dx%d instead of %dx%d: the other way", w, h, cw, ch); want_own = 1; }
-    if (want_share || want_own) change_over(exact);
+    if (which >= 0 && !exact && stage != TO_OWN) { LOG("[shared] the picture is shown %dx%d instead of %dx%d: the other way", w, h, cw, ch); stage_to(TO_OWN); }
+    if (stage == TO_SHARED || stage == TO_OWN) change_over(exact);
     else if (fresh && way_now == SHARED && stage == SETTLED) direct_try();
   }
 
@@ -552,8 +583,8 @@ static void draw(void)
     drawn_at = end; swap_due = 1;
   }
   t = end - t;
-  if (t > 25) slow++;
-  if (++told == 600) { LOGD("[screen] of 600 pictures %u took more than 25 ms to hand to OpenGL", slow); told = slow = 0; }
+  if (t > SLOW_MS) slow++;
+  if (++told == TOLD_AFTER) { LOGD("[screen] of %d pictures %u took more than %d ms to hand to OpenGL", TOLD_AFTER, slow, SLOW_MS); told = slow = 0; }
 }
 
 void screen_draw(void)
@@ -563,6 +594,7 @@ void screen_draw(void)
   if (!closed) draw();
   lock_out(&drawing);
 }
+enum { WRITTEN_MS = 200 };                             /* copying one picture takes 20 ms at most */
 void screen_end(void)                                  /* the app ends: the shared memory goes back to the unit, once nobody uses it */
 {
   if (!begun) return;
@@ -574,11 +606,13 @@ void screen_end(void)                                  /* the app ends: the shar
   if (video_buffers(data, &rows, &number)) video_lend(LEND_NONE, number);
   video_share(0, 0, 0);
   lock_out(&drawing);
-  for (int i = 0; i < 50 && video_writes(); i++) Sleep(4);
-  if (way != SHARED && !shared_image(0) && !direct_n) return;
-  Sleep(50);                                           /* the graphics may be reading the last one still */
-  lock_in(&drawing); direct_drop(0); lock_out(&drawing);
-  shared_end();
+  for (u32 t = GetTickCount(); video_writes() && GetTickCount() - t < WRITTEN_MS; ) Sleep(STEP_MS);
+  if (way == SHARED || shared_image(0) || lent.n) {
+    Sleep(READ_MS);
+    lock_in(&drawing); direct_drop(0); lock_out(&drawing);
+    shared_end();
+  }
+  trials_end();
 }
 
 int carplay_place(int place, int x, int y, int w, int h)

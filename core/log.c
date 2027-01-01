@@ -7,6 +7,7 @@
 #define ROOM (512 * 1024u)
 #define FILE_MOST (6u * 1024 * 1024)                   /* then only what matters, and nothing after twice that */
 #define RUNS 3
+enum { FLUSH_MS = 200, NORMAL = 251 };                  /* NORMAL: a thread's own priority; a smaller number is more urgent */
 const core_app *core;
 static wchar_t g_out[300];
 static lock lk;
@@ -17,6 +18,13 @@ static wchar_t file[340];
 static HANDLE out = INVALID_HANDLE_VALUE;
 static int started, run;
 static HANDLE wake;
+
+static void put_line(const char *t, u32 n)             /* with the lock: two pieces at most, where the memory ends and begins again */
+{
+  u32 to = put_at % ROOM, first = ROOM - to < n ? ROOM - to : n;
+  memcpy(mem + to, t, first); memcpy(mem, t + first, n - first);
+  put_at += n;
+}
 
 void log_line(int level, const char *f, ...)
 {
@@ -32,32 +40,29 @@ void log_line(int level, const char *f, ...)
   lock_in(&lk);
   if ((level != LOG_DETAIL || written < FILE_MOST) && written < 2 * FILE_MOST) {
     t[n++] = '\r'; t[n++] = '\n';
-    if (ROOM - (put_at - got_at) < (u32)n) lost++;
-    else for (int i = 0; i < n; i++) mem[(put_at + (u32)i) % ROOM] = t[i];
-    if (ROOM - (put_at - got_at) >= (u32)n) put_at += (u32)n;
+    if (ROOM - (put_at - got_at) < (u32)n) lost++; else put_line(t, (u32)n);
   }
   lock_out(&lk);
 }
 
+/* Only the log's own thread moves got_at, and nobody writes between that and put_at: so the lock is held for the two numbers, and not while this is copied */
 static void to_disk(void)
 {
   static char piece[16384];
   for (;;) {
-    u32 n, l;
-    lock_in(&lk);
-    n = put_at - got_at;
+    u32 n, l, from = got_at % ROOM, first;
+    lock_in(&lk); n = put_at - got_at; l = lost; lost = 0; lock_out(&lk);
     if (n > sizeof piece) n = sizeof piece;
-    for (u32 i = 0; i < n; i++) piece[i] = mem[(got_at + i) % ROOM];
-    while (n && piece[n - 1] != '\n') n--;
-    got_at += n;
-    l = lost; lost = 0;
-    lock_out(&lk);
+    first = ROOM - from < n ? ROOM - from : n;
+    memcpy(piece, mem + from, first); memcpy(piece + first, mem, n - first);
+    while (n && piece[n - 1] != '\n') n--;            /* whole lines */
+    lock_in(&lk); got_at += n; lock_out(&lk);
     DWORD put;
     if (l) { char t[80]; int k = fmt(t, sizeof t, "ERROR [log] %u lines lost here: too many at once\r\n", l); WriteFile(out, t, (DWORD)k, &put, 0); applog_write(t, (unsigned)k); }
     if (!n) return;
-    if (carplay_plane) trace(PATH_DISK);
+    trace(PATH_DISK);
     if (out != INVALID_HANDLE_VALUE) { WriteFile(out, piece, n, &put, 0); FlushFileBuffers(out); }
-    if (carplay_plane) trace(PATH_DISK_DONE);
+    trace(PATH_DISK_DONE);
     written += n;
     on_disk = got_at;                                  /* log_sync() does not wait for the other file */
     applog_write(piece, n);                             /* does nothing if applog_start() was not called or failed */
@@ -88,7 +93,7 @@ static DWORD log_thread(void *unused)
 {
   (void)unused;
   touch_stack(6);
-  for (;; WaitForSingleObject(wake, 200)) to_disk();
+  for (;; WaitForSingleObject(wake, FLUSH_MS)) to_disk();
   return 0;
 }
 
@@ -129,11 +134,12 @@ static void logs_to_stick(const wchar_t *stick)
 
 static DWORD stick_thread(void *unused)
 {
+  enum { STICK_MS = 10000 };                           /* somebody waits beside the car for his stick, and the disk is not to be kept busy */
   static WIN32_FIND_DATAW r;
   (void)unused;
   touch_stack(4);
   for (;;) {
-    Sleep(10000);
+    Sleep(STICK_MS);
     HANDLE h = FindFirstFileW(L"\\UH*", &r);
     if (h == INVALID_HANDLE_VALUE) continue;
     do if (r.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) logs_to_stick(r.cFileName); while (FindNextFileW(h, &r));
@@ -191,25 +197,26 @@ void core_start(const core_app *app)
   core = app;
   log_start();
   wake = CreateEventW(0, 0, 0, 0);
-  thread_start("log", log_thread, 0, 0, 251);
-  if (app->stick_logs) thread_start("stick", stick_thread, 0, 0, 252);
+  thread_start("log", log_thread, 0, 0, NORMAL);
+  if (app->stick_logs) thread_start("stick", stick_thread, 0, 0, NORMAL + 1);
 }
 
 void log_sync(void)
 {
+  enum { MOST_MS = 1000, STEP_MS = 2 };                /* a disk that takes longer is not waited for */
   u32 to = put_at, t = GetTickCount();
   if (wake) SetEvent(wake);
-  while ((int)(on_disk - to) < 0 && GetTickCount() - t < 1000) Sleep(2);
+  while ((int)(on_disk - to) < 0 && GetTickCount() - t < MOST_MS) Sleep(STEP_MS);
 }
 
 /* ---- small things that need the log ---- */
-__attribute__((noinline)) void touch_stack(int pages)
+__attribute__((noinline)) void touch_stack(int pages)   /* one after the other, from the top: the system puts a page there only when the one above it is */
 {
-  char page[3800];
-  page[0] = page[3799] = (char)pages;
-  __asm__ volatile("" : : "r"(page) : "memory");       /* or the compiler keeps only the two bytes */
-  if (pages > 1) touch_stack(pages - 1);
-  __asm__ volatile("" : : "r"(page) : "memory");       /* not a tail call */
+  enum { PAGE = 3800 };                                /* a little less than one, so that none is missed */
+  while (pages-- > 0) {
+    volatile char *page = __builtin_alloca(PAGE);      /* all of them go when this returns */
+    page[PAGE - 1] = page[0] = 0;
+  }
 }
 
 void *(*copy_fast)(void *, const void *, size_t) = memcpy;
@@ -221,7 +228,7 @@ HANDLE thread_start(const char *name, DWORD (*fn)(void *), void *arg, DWORD stac
   if (!th) { LOGE("[thread] %s cannot be started, error %u", name, GetLastError()); return 0; }
   static int (*set)(HANDLE, int);
   if (!set) { HANDLE unit = LoadLibraryW(L"coredll.dll"); if (unit) set = GetProcAddressW(unit, L"CeSetThreadPriority"); }
-  int ok = priority != 251 && set ? set(th, priority) : 1;
+  int ok = priority != NORMAL && set ? set(th, priority) : 1;
   LOGD("[thread] %s: %x, priority %d%s", name, id, priority, ok ? "" : " refused");
   return th;
 }

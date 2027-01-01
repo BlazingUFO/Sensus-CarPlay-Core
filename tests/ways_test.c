@@ -13,7 +13,8 @@ void log_line(int level, const char *f, ...)
   va_list a; size_t at = strlen(said); (void)level;
   va_start(a, f); vsnprintf(said + at, sizeof said - at - 2, f, a); va_end(a); strcat(said, "\n"); printf("%s", said + at);
 }
-void trace(int what) { traced += what == PATH_WAY; uneven += what == PATH_UNEVEN; }
+volatile int tracing = 1;
+void trace_note(int what) { traced += what == PATH_WAY; uneven += what == PATH_UNEVEN; }
 
 /* Pictures come each 17, 17, 16 ms, `each` / 1000 of that apart, and go through a decoder that needs 8 ms. on[]: the next one that is shown is so many further, and it is seen so many refreshes after the last one.
  * late: every second one comes so many ms late, and the iPhone says so with the 8 bytes. */

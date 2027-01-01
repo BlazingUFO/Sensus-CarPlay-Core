@@ -27,12 +27,18 @@
  * width x rows / columns x (ay / ax) high, cut down to a multiple of 4 (read out of the unit's DTDVideoRenderer.dll). */
 #include "internal.h"
 #include "graph30.h"
+#include "h264.h"
 
 #define LEFT_OPEN L"\\Temp\\CarPlayCore-decoder.open"
 
 typedef int hr;
 enum { PLANE_MODE = 12, FILM_MODE = 6 };               /* the display's mode with a picture on the video plane; with the unit's own film player */
-enum { CLOSE_MS = 2500, STUCK_MS = 3000, SLOW_MS = 10000 };     /* the longest wait for the end; in a filter longer than this is a hang; the same while joining */
+enum { EACH_MS = 10, CLOSE_MS = 2500, STUCK_MS = 3000, SLOW_MS = 10000 };     /* EACH: between two looks; the longest wait for the end; in a filter longer than this is a hang; the same while joining */
+/* How long a lock is waited for. The queue's is held for some lines only, so only a program that is stuck takes that long: QUEUE where nothing else can be done, GIVE and HIDE where others wait for the one who
+ * asks (the stream's thread, whoever takes the picture away), ROOM where the next round can ask again. DISPLAY: the unit's calls that put the picture up or take it away are made with it. OPEN: one opens or closes the filters */
+enum { QUEUE_MS = 1000, GIVE_MS = 100, HIDE_MS = 50, ROOM_MS = 10, DISPLAY_MS = 150, OPEN_MS = 200 };
+enum { IDLE_MS = 100, GATE_MS = 5 };                   /* an event is waited for, and then everything is looked at anyway; the same while the decoder waits for the renderer */
+enum { GRAPH_PRIORITY = 251, MOST_BAD = 30 };          /* as any thread; so many refused pictures in a row: half a second of them */
 enum { Q_MOST = 330, Q_BYTES = 12 << 20, CFG = 256 };        /* more than video.c keeps (SLOTS): after a slow opening all of that comes at once */
 enum { E_PTR = (int)0x80004003, E_NOTIMP = (int)0x80004001, E_NOIF = (int)0x80004002, E_NOTCONN = (int)0x80040209, E_NOTIME = (int)0x80040249,
        E_NOALLOC = (int)0x8004020A, E_MEMORY = (int)0x8007000E };
@@ -71,8 +77,16 @@ static int tell_true;
 enum { NV2X_CODE = 0x3158324E };                       /* 'N2X1' */
 enum { DECODER_STRIDE = 2048 };                        /* the decoder's NV12 output is an address of rows of this pitch (seen in a car; see the file header) */
 
-/* ---- state ---- */
+/* ---- state ----
+ * How far this opening is, G30_ in graph30.h. Several threads change it, so each says from which state: what another one has made of it meanwhile, FAILED most of all, is not written over.
+ *   NONE     nothing is open -> OPENING in graph30_open()
+ *   OPENING  the graph thread joins the filters -> READY
+ *   READY    joined -> PICTURE, when the renderer has taken one
+ *   PICTURE  it is seen -> READY in hide()
+ *   FAILED   from all, in fail(). It stays until the next opening
+ * READY, PICTURE, OPENING -> NONE in close_thread(), when the graph thread has ended. HUNG is never in here: graph30_state() works it out. */
 static volatile int state, quit;
+static int state_to(int from, int to) { return __sync_bool_compare_and_swap(&state, from, to); }      /* 0: it was another one, and is that still */
 /* What is on the display, for us. One variable; it changes only in display_to(), with pm held:
  *   OFF      nothing of ours, and the mode is the display's own
  *   RISING   our picture is being put up
@@ -95,14 +109,20 @@ enum { JOINED, RUNNING, PARTED };
 static volatile int filters;
 static volatile int gate;                              /* decoded pictures may go on. Any thread closes it at once, without a lock; only guard() opens it */
 static volatile int mode;                              /* the display's own, from before our picture */
-static volatile int contended;                         /* another program's player still has the decoder: joining is tried, but nothing runs unless the renderer joins */
+/* Who had the decoder when this opening began. graph30_open() finds out, and graph30_close() forgets that we ended the unit's player:
+ *   RIVAL_NONE   nobody
+ *   RIVAL_ENDED  the unit's own player, and it has been ended: nobody else takes anything from the phone's stream
+ *   RIVAL_STAYS  another program's player may still have it: joining is tried, but nothing runs unless the renderer joins */
+enum { RIVAL_NONE, RIVAL_ENDED, RIVAL_STAYS };
+static volatile int rival;
 static volatile u32 busy;                              /* when the graph thread went into a filter; 0: it is not in one */
 static volatile u32 drawn_since;                       /* when the renderer got the picture that it is drawing; 0: it has none */
-static volatile int need_key = 1, ended;
+static volatile int need_key = 1, ended;      /* need_key: only a whole picture helps, what the others build on is gone */
 static volatile int want_x, want_y, want_w, want_h, rows;
 enum { NOBODY = -2 };
 static int up_x, up_y, up_w, up_h, waits = NOBODY;     /* waits: the mode of something else that has the display; the picture waits for the one it knew */
-static u32 up_at, up_fed, key_since, key_asked, key_asks;
+static u32 up_at, up_fed;
+static struct { u32 since, asked; volatile u32 times; } key;      /* only a whole picture is missing since then, 0: that is not so; the phone was asked for one last, 0: never; so often without an answer. See graph30_wants_key() */
 static HANDLE thread, gone, qev, qm, pm, cm;
 static char why[120];
 
@@ -148,7 +168,8 @@ static struct {
   void *(*mon)(void *); void (*mon_end)(void *); int (*get)(void *); int (*set)(void *, int);
   void *(*srf)(void *); void (*srf_end)(void *); void (*show)(void *, int, int, int, int, int, int, int, int); void (*hide)(void *, int); void (*disp)(void *, int);
 } f;
-static volatile int plane_state;                       /* 0 not looked up, 1 all there, 2 only the reading, 3 nothing */
+enum { PLANE_UNKNOWN, PLANE_ALL, PLANE_READS, PLANE_NOTHING };      /* not looked up yet; all there; only the mode can be read; not there */
+static volatile int plane_state;                       /* plane_load() finds it out once, and then it stays */
 static object surface __attribute__((aligned(64)));
 static int made;
 
@@ -156,10 +177,10 @@ static void plane_load(void)
 {
   static object lib __attribute__((aligned(64)));
   static volatile int at_it;
-  int st = 3;
-  if (plane_state) return;
-  while (__atomic_exchange_n(&at_it, 1, __ATOMIC_ACQUIRE)) Sleep(1);
-  if (!plane_state) {
+  int st = PLANE_NOTHING;
+  if (plane_state != PLANE_UNKNOWN) return;
+  for (u32 t = GetTickCount(); __atomic_exchange_n(&at_it, 1, __ATOMIC_ACQUIRE); Sleep(1)) if (GetTickCount() - t > SLOW_MS) { LOGE("[graph] the display's library is still being loaded"); return; }      /* another thread is at it */
+  if (plane_state == PLANE_UNKNOWN) {
     HANDLE d = LoadLibraryW(L"NDeviceLib.dll"), g = LoadLibraryW(L"GraphicsLib.dll");
     void *(*make)(void *) = d ? GetProcAddressW(d, L"??0NDeviceLibInitializer@@QAA@XZ") : 0;
     void (*init)(void *) = d ? GetProcAddressW(d, L"?Initialize@NDeviceLibInitializer@@QAAXXZ") : 0;
@@ -167,15 +188,15 @@ static void plane_load(void)
       make(lib); init(lib);
       f.mon = GetProcAddressW(d, L"??0NMonitorSystem@@QAA@XZ"); f.mon_end = GetProcAddressW(d, L"??1NMonitorSystem@@UAA@XZ");
       f.get = GetProcAddressW(d, L"?GetMonitorMode@NMonitorSystem@@QAAHXZ"); f.set = GetProcAddressW(d, L"?SetMonitorMode@NMonitorSystem@@QAAHH@Z");
-      if (f.mon && f.mon_end && f.get) st = 2;
+      if (f.mon && f.mon_end && f.get) st = PLANE_READS;
     }
-    if (st == 2 && g) {
+    if (st == PLANE_READS && g) {
       f.srf = GetProcAddressW(g, L"??0NVideoSurface@@QAA@XZ"); f.srf_end = GetProcAddressW(g, L"??1NVideoSurface@@UAA@XZ");
       f.show = GetProcAddressW(g, L"?Show@NVideoSurface@@QAAXHHHHHHHH@Z"); f.hide = GetProcAddressW(g, L"?Hide@NVideoSurface@@QAAXH@Z");
       f.disp = GetProcAddressW(g, L"?RequestDisp@NVideoSurface@@AAAXH@Z");     /* may be missing */
-      if (f.set && f.srf && f.srf_end && f.show && f.hide) st = 1;
+      if (f.set && f.srf && f.srf_end && f.show && f.hide) st = PLANE_ALL;
     }
-    LOG("[graph] the display's library: %s", st == 1 ? "all there" : st == 2 ? "only the mode can be read" : "not there");
+    LOG("[graph] the display's library: %s", st == PLANE_ALL ? "all there" : st == PLANE_READS ? "only the mode can be read" : "not there");
     __atomic_store_n(&plane_state, st, __ATOMIC_RELEASE);
   }
   __atomic_store_n(&at_it, 0, __ATOMIC_RELEASE);
@@ -184,7 +205,7 @@ static int plane_mode(void)                            /* -1: it cannot be read 
 {
   object o __attribute__((aligned(64)));
   plane_load();
-  if (plane_state == 3) return -1;
+  if (plane_state != PLANE_ALL && plane_state != PLANE_READS) return -1;
   f.mon(o);
   int m = f.get(o);
   f.mon_end(o);
@@ -204,7 +225,7 @@ static int put_back(int old, int also)
 static int been_up;                                    /* our picture has been on the display, and `mode` is the display's own from before that */
 static int plane_hide(int old)                         /* 1: the display has left the picture's mode. With pm held */
 {
-  if (plane_state != 1) return 0;
+  if (plane_state != PLANE_ALL) return 0;
   put_back(old, 1);
   int now = plane_mode();
   if (now >= 0 && now != old && now != PLANE_MODE) { display_to(COVERED); return 1; }
@@ -218,7 +239,7 @@ static int plane_hide(int old)                         /* 1: the display has lef
 }
 static int plane_show(int old, int x, int y, int w, int h)     /* 0: it did not work, and what was done has been undone */
 {
-  if (plane_state != 1) return 0;
+  if (plane_state != PLANE_ALL) return 0;
   if (!made) { f.srf(surface); made = 1; }
   f.show(surface, x, y, w, h, 0, 0, 0, 0);
   if (f.disp) f.disp(surface, 3);
@@ -234,7 +255,7 @@ static void note(int old)
   DWORD put;
   if (old == NOTE_GONE) { DeleteFileW(LEFT_OPEN); return; }
   HANDLE h = CreateFileW(LEFT_OPEN, GENERIC_WRITE, 0, 0, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
-  if (h == INVALID_HANDLE_VALUE) return;
+  if (h == INVALID_HANDLE_VALUE) { LOGE("[graph] the note of what is open cannot be written, error %u", GetLastError()); return; }
   WriteFile(h, &old, 4, &put, 0);
   CloseHandle(h);
 }
@@ -245,7 +266,7 @@ void graph30_check(void)
   if (v && n == 4 && *v >= 0 && plane_mode() == PLANE_MODE) {
     if (ready()) { mode = *v; been_up = 1; }            /* if the camera comes just now, graph30_tidy does the rest */
     LOGE("[graph] a run ended with its picture up: the display gets mode %d back", *v);
-    int alone = pm && take(pm, 150);
+    int alone = pm && take(pm, DISPLAY_MS);
     LOG("[graph] the display %s", plane_hide(*v) ? "is as it was" : "does not leave the picture's mode");
     if (alone) ReleaseMutex(pm);
     note(NOTE_JOINED);
@@ -299,7 +320,7 @@ static int player_ready(void)
   player.stop = d ? GetProcAddressW(d, L"?Stop@NVideoPlayerSystem@@QAAKXZ") : 0;
   if (!player.make || !player.end || !player.stop) { LOGE("[graph] NDeviceLib.dll has no NVideoPlayerSystem: the unit's own player cannot be ended"); return 0; }
   HANDLE done = CreateEventW(0, 0, 0, 0);
-  if (!(player.go = CreateEventW(0, 0, 0, 0)) || !done || !thread_start("player", player_thread, 0, 256 * 1024, 251)) return 0;
+  if (!(player.go = CreateEventW(0, 0, 0, 0)) || !done || !thread_start("player", player_thread, 0, 256 * 1024, GRAPH_PRIORITY)) return 0;
   player.done = done;
   return 1;
 }
@@ -332,11 +353,17 @@ static int factory_stop(void)
   return 1;
 }
 
-/* ---- a picture from the phone. It is also the sample the decoder gets, so it is copied once ---- */
-typedef struct frame { void **vt; volatile int refs; struct frame *next; u32 n, no, came, due; u8 key, first, more; u8 d[]; } frame;
+/* ---- a picture from the phone. It is also the sample the decoder gets, so it is copied once ----
+ * All of them are set aside here. refs: who uses it, the queue or the decoder; 0: nobody, and only then may one be taken, by frame_take(). Its memory grows when a larger picture comes, and is kept until
+ * the filters have gone. The first free one is taken, so the same few are used again and not all of them grow */
+typedef struct { void **vt; volatile int refs; u32 room, n, no, came, due; u8 key, first, more, *d; } frame;
+enum { QUEUE = 512, FRAMES = Q_MOST + 32, FRAME_ROOM = 16 << 10 };      /* QUEUE: a power of two above Q_MOST. 32: more than a decoder keeps of what it is given. FRAME_ROOM: memory in steps of that, as most pictures are smaller */
+typedef char queue_check[QUEUE > Q_MOST && !(QUEUE & (QUEUE - 1)) ? 1 : -1];
+static frame frames[FRAMES];
+static frame *queue[QUEUE];                            /* a ring. With qm */
+static volatile u32 queue_in, queue_out;
 static void *frame_vt[19];
-static frame *head, *tail;
-static volatile u32 count, bytes, whole;               /* whole: count without later parts */
+static volatile u32 bytes, whole;                      /* of what is in the queue. whole: how many, without later parts */
 static u8 sps[CFG], pps[CFG];
 static u32 nsps, npps, cfg_w, cfg_h, numbers;
 static volatile u32 cfg_refs;                          /* how many pictures the decoder has to keep for later ones */
@@ -347,9 +374,31 @@ static volatile u32 stream_no, mine;
 static int due_w, due_h;                               /* the stream's size; 0: none is expected */
 static int current(void) { return stream_no == mine; }
 
-static void drop(frame *x) { if (!ADD(x->refs, -1)) ihu_free(x); }
-static void drop_list(frame *x) { while (x) { frame *n = x->next; drop(x); x = n; } }
-static frame *take_all(void) { frame *x = head; head = tail = 0; count = bytes = whole = 0; return x; }     /* qm is held */
+static u32 queued(void) { return queue_in - queue_out; }
+static void drop(frame *x) { ADD(x->refs, -1); }
+static void drop_all(void) { while (queued()) drop(queue[queue_out++ % QUEUE]); bytes = whole = 0; }      /* qm is held */
+static frame *frame_take(u32 n)                        /* one with room for n bytes, for whoever fills it. 0: no memory, or the decoder keeps them all */
+{
+  for (frame *x = frames; x < frames + FRAMES; x++) {
+    if (x->refs || !__sync_bool_compare_and_swap(&x->refs, 0, 1)) continue;
+    if (x->room >= n) return x;
+    if (x->d) ihu_free(x->d);
+    u32 room = (n + FRAME_ROOM - 1) & ~(u32)(FRAME_ROOM - 1);
+    x->d = ihu_alloc(room); x->room = x->d ? room : 0;
+    if (x->d) return x;
+    drop(x);
+    break;
+  }
+  return 0;
+}
+static void frames_end(void)                           /* the filters have gone: the memory of all that nobody uses. What is queued for the next stream stays */
+{
+  for (frame *x = frames; x < frames + FRAMES; x++) {
+    if (!x->d || !__sync_bool_compare_and_swap(&x->refs, 0, 1)) continue;
+    ihu_free(x->d); x->d = 0; x->room = 0;
+    drop(x);
+  }
+}
 
 static void begin_stream(int w, int h)                 /* qm is held. What is in the queue has been taken out before */
 {
@@ -358,28 +407,36 @@ static void begin_stream(int w, int h)                 /* qm is held. What is in
 }
 void graph30_expect(int w, int h)
 {
-  frame *old;
-  if (!ready() || !take(qm, 1000)) return;
-  old = take_all();
+  if (!ready() || !take(qm, QUEUE_MS)) return;
+  drop_all();
   begin_stream(w, h);
   ReleaseMutex(qm);
-  drop_list(old);
 }
 
-static volatile int player_gone;
-int graph30_alone(void) { return player_gone; }
+int graph30_alone(void) { return rival == RIVAL_ENDED; }
 int graph30_waiting(void) { return (int)whole; }
 int graph30_room(void)
 {
-  if (!ready() || !take(qm, 10)) return 0;             /* before the first stream too: it is only seen that one comes if there is room for it */
-  int room = Q_MOST - (int)count;
+  if (!ready() || !take(qm, ROOM_MS)) return 0;             /* before the first stream too: it is only seen that one comes if there is room for it */
+  int room = Q_MOST - (int)queued();
   if (bytes >= Q_BYTES) room = 0;
   ReleaseMutex(qm);
   return room > 0 ? room : 0;
 }
 
-/* one piece after the other, between start codes of three or four bytes. 0 at the end, -1: this is not such a stream */
-static int next_unit(const u8 *p, u32 n, u32 *at, const u8 **q, u32 *k)
+/* One piece after the other. 0 at the end, -1: this is not such a stream */
+static int good_unit(const u8 *q, u32 *k) { while (*k && !q[*k - 1]) --*k; return *k && !(*q & 0x80) ? 1 : -1; }
+static int next_by_length(const u8 *p, u32 n, u32 *at, const u8 **q, u32 *k)
+{
+  if (*at == n) return 0;
+  if (n - *at <= 4) return -1;
+  *q = p + *at + 4; *k = (u32)p[*at] << 24 | p[*at + 1] << 16 | p[*at + 2] << 8 | p[*at + 3];
+  if (*k > n - *at - 4) return -1;
+  *at += 4 + *k;
+  return good_unit(*q, k);
+}
+/* between start codes of three or four bytes: all of it has to be read, so only for a stream that comes without lengths. h264_take() sees which it is */
+static int next_by_code(const u8 *p, u32 n, u32 *at, const u8 **q, u32 *k)
 {
   u32 i = *at, j;
   if (i >= n) return 0;
@@ -388,67 +445,34 @@ static int next_unit(const u8 *p, u32 n, u32 *at, const u8 **q, u32 *k)
   i++;
   for (j = i; j + 2 < n && (p[j + 2] > 1 || p[j] || p[j + 1]); ) j += p[j + 2] > 1 ? 3 : 1;
   if (j + 2 >= n) j = n;
-  *q = p + i; *at = j;
-  while (j > i && !p[j - 1]) j--;
-  *k = j - i;
-  return *k && !(**q & 0x80) ? 1 : -1;
+  *q = p + i; *at = j; *k = j - i;
+  return good_unit(*q, k);
 }
 
-/* the picture's size, as the stream's own settings say it, in whole blocks of 16 */
-typedef struct { const u8 *p; u32 n, i; int z, left; u32 b; } bit_reader;
-static u32 bit(bit_reader *s)
-{
-  if (!s->left) {
-    u32 v = 0;
-    if (s->i < s->n) { v = s->p[s->i++]; if (s->z >= 2 && v == 3) { s->z = 0; v = s->i < s->n ? s->p[s->i++] : 0; } s->z = v ? 0 : s->z + 1; }
-    s->b = v; s->left = 8;
-  }
-  return s->b >> --s->left & 1;
-}
-static u32 bits(bit_reader *s, int n) { u32 v = 0; while (n--) v = v << 1 | bit(s); return v; }
-static u32 ue(bit_reader *s) { int n = 0; while (!bit(s) && n < 31) n++; return (1u << n) - 1 + bits(s, n); }
-static int size_of(const u8 *p, u32 n, u32 *w, u32 *h, u32 *refs)
-{
-  bit_reader s = { p, n, 1, 0, 0, 0 };
-  u32 prof = bits(&s, 8), i, k, c;
-  bits(&s, 16); ue(&s);
-  if (prof == 100 || prof == 110 || prof == 122 || prof == 244 || prof == 44 || prof == 83 || prof == 86 || prof == 118 || prof == 128) {
-    c = ue(&s); if (c == 3) bit(&s);
-    ue(&s); ue(&s); bit(&s);
-    if (bit(&s)) for (i = 0; i < (c == 3 ? 12u : 8u); i++) if (bit(&s)) {
-      int last = 8, next = 8;
-      for (k = 0; k < (i < 6 ? 16u : 64u); k++) { if (next) { u32 v = ue(&s); next = (last + (v & 1 ? (int)(v / 2) + 1 : -(int)(v / 2))) & 255; } if (next) last = next; }
-    }
-  }
-  ue(&s); c = ue(&s);
-  if (!c) ue(&s);
-  else if (c == 1) { bit(&s); ue(&s); ue(&s); k = ue(&s); if (k > 255) return 0; while (k--) ue(&s); }
-  *refs = ue(&s); bit(&s);
-  *w = (ue(&s) + 1) * 16; *h = (ue(&s) + 1) * 16;
-  if (!bit(&s)) *h *= 2;
-  return s.i <= s.n && *w <= 4096 && *h <= 4096;
-}
 static int other_size(void) { return cfg_w && (cfg_w != (u32)((due_w + 15) & ~15) || cfg_h != (u32)((due_h + 15) & ~15)); }
 
 static u32 came_at, due_at;                            /* of what is given next, see graph30_times() */
 void graph30_times(unsigned came, unsigned due) { came_at = came; due_at = due; }
 
 /* The decoder gets each piece with its length in front, and the stream's settings inside every whole picture. */
-void graph30_give(const u8 *p, u32 n)
+void graph30_give(const u8 *p, u32 n, int lengths)
 {
-  static struct { const u8 *p; u32 n; } part[128];
+  enum { PARTS = 128 };
+  static struct { const u8 *p; u32 n; } part[PARTS];
+  h264_sps is;
   const u8 *q;
-  u32 k, at = 0, total = 0, w, h, refs;
+  u32 k, at = 0, total = 0;
   int parts = 0, r, more = 0, idr = 0, pic = 0, had_s = 0, had_p = 0, full = 0, s = state, now = current();
-  frame *x, *old = 0;
+  frame *x;
   if (!due_w || (now && s != G30_OPENING && s != G30_READY && s != G30_PICTURE)) return;
-  while (parts < 128 && (r = next_unit(p, n, &at, &part[parts].p, &part[parts].n)) > 0) parts++;
-  if (r || !parts || parts == 128) { if (I.odd++ < 5) LOGE("[graph] a picture that cannot be read, %u bytes", n); need_key = 1; return; }
+  while (parts < PARTS && (r = (lengths ? next_by_length : next_by_code)(p, n, &at, &part[parts].p, &part[parts].n)) > 0) parts++;
+  if (r || !parts || parts == PARTS) { if (I.odd++ < 5) LOGE("[graph] a picture that cannot be read, %u bytes", n); need_key = 1; return; }
   for (int i = 0; i < parts; i++) {
     q = part[i].p; k = part[i].n;
     int t = *q & 31;
     if (t == 9 || t == 12) continue;                   /* marks and filling: the decoder gets on without them */
-    if (t == 7 && k <= CFG && k > 3 && size_of(q, k, &w, &h, &refs)) {
+    if (t == 7 && k <= CFG && h264_read_sps(&is, q, k)) {
+      u32 w = (u32)is.coded_w, h = (u32)is.coded_h, refs = (u32)is.ref_frames;
       if (w != cfg_w || h != cfg_h || refs != cfg_refs) LOG("[graph] the stream itself says %ux%u, and that %u pictures are kept", w, h, refs);
       memcpy(sps, q, k); nsps = k; had_s = 1; I.sw = cfg_w = w; I.sh = cfg_h = h; cfg_refs = refs;
     }
@@ -465,27 +489,25 @@ void graph30_give(const u8 *p, u32 n)
   else if (idr) { if (!nsps || !npps) { need_key = 1; return; } if (!had_s) total += 4 + nsps; if (!had_p) total += 4 + npps; I.key++; }
   else if (need_key) return;
   if (total > (u32)(due_w * due_h * 3)) { I.odd++; need_key = 1; return; }     /* more than the decoder was promised */
-  if (!(x = ihu_alloc(sizeof *x + total))) { need_key = 1; I.overflow++; return; }
-  x->vt = frame_vt; x->refs = 1; x->came = came_at; x->due = due_at; x->n = total; x->key = (u8)(idr && !more); x->more = (u8)more;
+  if (!(x = frame_take(total))) { need_key = 1; I.overflow++; return; }
+  x->vt = frame_vt; x->first = 0; x->came = came_at; x->due = due_at; x->n = total; x->key = (u8)(idr && !more); x->more = (u8)more;
   u8 *o = x->d;
 #define PUT(a, m) do { o[0] = (u8)((m) >> 24); o[1] = (u8)((m) >> 16); o[2] = (u8)((m) >> 8); o[3] = (u8)(m); memcpy(o + 4, a, m); o += 4 + (m); } while (0)
   if (idr && !more && !had_s) PUT(sps, nsps);
   if (idr && !more && !had_p) PUT(pps, npps);
   for (int i = 0; i < parts; i++) { q = part[i].p; k = part[i].n; if ((*q & 31) != 9 && (*q & 31) != 12) PUT(q, k); }
-  if (!take(qm, 100)) { ihu_free(x); need_key = 1; return; }
-  if ((!idr || more) && need_key) { ReleaseMutex(qm); ihu_free(x); return; }     /* emptied meanwhile: what this one builds on is gone */
-  if (idr && !more && (!gate || !now || need_key)) old = take_all();                     /* nothing before a whole picture is needed, unless it is being shown */
-  else if (count >= Q_MOST || bytes + total > Q_BYTES) { old = take_all(); I.overflow++; full = !idr || more; }
+  if (!take(qm, GIVE_MS)) { drop(x); need_key = 1; return; }
+  if ((!idr || more) && need_key) { ReleaseMutex(qm); drop(x); return; }     /* emptied meanwhile: what this one builds on is gone */
+  if (idr && !more && (!gate || !now || need_key)) drop_all();                           /* nothing before a whole picture is needed, unless it is being shown */
+  else if (queued() >= Q_MOST || bytes + total > Q_BYTES) { drop_all(); I.overflow++; full = !idr || more; }
   if (full) need_key = 1;
   else {
     if (more) x->no = numbers - 1; else { x->no = numbers++; whole++; }
-    if (idr && !more) { need_key = 0; key_asks = 0; }
-    if (tail) tail->next = x; else head = x;
-    tail = x; count++; bytes += total; I.kept++;
+    if (idr && !more) { need_key = 0; key.times = 0; }
+    queue[queue_in++ % QUEUE] = x; bytes += total; I.kept++;
   }
   ReleaseMutex(qm);
-  drop_list(old);
-  if (full) { ihu_free(x); return; }
+  if (full) { drop(x); return; }
   SetEvent(qev);
 }
 
@@ -520,7 +542,7 @@ static void type(media_type *t, video_info *v, const guid *sub, u32 four, u32 im
 /* ---- the picture as a sample ---- */
 OURS hr s_ask(frame *x, const guid *g, void **o) { if (!o) return E_PTR; *o = 0; if (!is(g, &IUNK) && !is(g, &ISAMPLE)) return E_NOIF; ADD(x->refs, 1); *o = x; return 0; }
 OURS hr s_hold(frame *x) { return ADD(x->refs, 1); }
-OURS hr s_drop(frame *x) { int r = ADD(x->refs, -1); if (!r) ihu_free(x); return r; }
+OURS hr s_drop(frame *x) { return ADD(x->refs, -1); }
 OURS hr s_data(frame *x, u8 **o) { if (!o) return E_PTR; *o = x->d; return 0; }
 OURS hr s_size(frame *x) { return (hr)x->n; }
 OURS hr s_notime(frame *x) { (void)x; return E_NOTIME; }     /* no time on a live picture, so none is early or late */
@@ -602,11 +624,16 @@ OURS hr m_wants(void *s, void *a) { (void)s; return M(mid.to_mem, 5, void *)(mid
 enum { LEAST_REFS = 3, DRAW_PRIORITY = 249 };
 static volatile int inside;                            /* somebody is in the filters with a picture, or holds one of the decoder's samples */
 static void *volatile waiting;                         /* the newest picture that is not drawn yet, a sample of the decoder's; 0: none */
+static volatile int laid_waits;                        /* lay_down() waits for `laid` */
+static HANDLE laid;                                    /* nothing is laid down or being drawn any more */
 static void *volatile older;                           /* the one before it. Not kept for WAY_NEWEST */
 static volatile int drawing;                           /* drawer() has a picture, or is just taking it */
 static volatile u32 draw_run;                          /* the thread that this is not the number of ends */
-static volatile int apart;                             /* 1: drawer() is there */
-static volatile int laid;                              /* 1: and it has been given a picture. Both stay as they were until the next opening */
+/* Who draws. It stays as it was until the next opening:
+ *   DRAWS_DECODER  the decoder's thread gives each picture to the renderer -> DRAWS_APART in drawer_start(), before the filters run
+ *   DRAWS_APART    drawer() is there, and has been given nothing yet: nothing can be its fault -> DRAWS_LAID in lay_down(), with the first picture */
+enum { DRAWS_DECODER, DRAWS_APART, DRAWS_LAID };
+static volatile int draws;
 static HANDLE draw_go, draw_thread;
 volatile int graph30_own_drawing = 1;
 static hr (*co_init)(void *, u32);
@@ -628,8 +655,8 @@ static void number_is(void *sample, u32 no)
 enum { BEHIND = 3, BEHIND_DRAWN = 15 };
 static int skipped(void) { return whole > BEHIND && I.decoded % BEHIND_DRAWN != 1; }
 static hr give_on(void *sample);
-static int in_turn(void) { return !apart || loose || cfg_refs < LEAST_REFS; }
-int graph30_apart(void) { return apart && laid; }
+static int in_turn(void) { return draws == DRAWS_DECODER || loose || cfg_refs < LEAST_REFS; }
+int graph30_apart(void) { return draws == DRAWS_LAID; }
 int graph30_in_turn(void) { return gate && state == G30_PICTURE && current() && in_turn(); }
 
 /* When the last one was seen. If the renderer draws it is when it had taken that one: the one before is on the screen then, and this one follows with the next swap */
@@ -664,7 +691,7 @@ static hr draw(void *sample, int newer)                /* by one thread at a tim
   if (direct) { on_way = 1; direct_no = number_of(sample); } else if (!r) seen(number_of(sample), GetTickCount());
   if (!r && !direct && may && d) direct_check(renderer(), *(u32 *)d, readable, plane_is_ours);
   if (moved) *(u32 *)d -= (u32)P.from;
-  if (!r) { if (!I.drawn++) LOG("[graph] the renderer has taken the first picture"); I.fails = 0; if (gate && state == G30_READY) state = G30_PICTURE; }
+  if (!r) { if (!I.drawn++) LOG("[graph] the renderer has taken the first picture"); I.fails = 0; if (gate) state_to(G30_READY, G30_PICTURE); }
   else { if (!I.fails) LOGE("[graph] the renderer refuses a picture: %x", (unsigned)r); if (ADD(I.fails, 1) >= 30) fail("the renderer does not take the pictures", r); }
   return r;
 }
@@ -717,8 +744,10 @@ static DWORD drawer(void *number)
     if (x && gate && mine == draw_run) { drawn_no = number_of(x); draw(x, newer); }
     if (x) M(x, 2)(x);
     if (on_way) { u32 at = direct_seen(plane_is_ours); if (at) seen(direct_no, at); }      /* the decoder has its sample back meanwhile */
-    ADD(drawing, -1); ADD(inside, -1);
-    if (wait) Sleep(1); else if (none) WaitForSingleObject(draw_go, 100);
+    ADD(drawing, -1);
+    if (laid_waits) SetEvent(laid);
+    ADD(inside, -1);
+    if (wait) Sleep(1); else if (none) WaitForSingleObject(draw_go, IDLE_MS);
   }
   direct_end();
   if (has_com) co_end();
@@ -726,23 +755,28 @@ static DWORD drawer(void *number)
 }
 static void drawer_start(void)                         /* graph thread, before the filters run */
 {
-  apart = 0;
+  draws = DRAWS_DECODER;
   drawn_no = 0;
   if (!graph30_own_drawing) { LOG("[graph] the decoder draws its pictures itself, one after the other"); return; }
   if (!draw_go) draw_go = CreateEventW(0, 0, 0, 0);
-  if (draw_go) draw_thread = thread_start("drawing", drawer, (void *)ADD(draw_run, 1), 128 * 1024, DRAW_PRIORITY);
-  if (draw_thread) apart = 1; else LOGE("[graph] no thread for the drawing, error %u: the decoder does it itself", GetLastError());
+  if (!laid) laid = CreateEventW(0, 0, 0, 0);
+  if (draw_go && laid) draw_thread = thread_start("drawing", drawer, (void *)ADD(draw_run, 1), 128 * 1024, DRAW_PRIORITY);
+  if (draw_thread) draws = DRAWS_APART; else LOGE("[graph] no thread for the drawing, error %u: the decoder does it itself", GetLastError());
 }
 /* The picture is laid down, and the decoder goes on; or it waits until it is drawn. */
 static void lay_down(void *sample, int wait)
 {
   M(sample, 1)(sample);
-  laid = 1;
+  draws = DRAWS_LAID;
   void *old = SWAP(waiting, sample);
   if (old && further()) old = SWAP(older, old);
   skip_one(old);
   SetEvent(draw_go);
-  while (wait && gate && (waiting || (FENCE(), drawing))) Sleep(1);      /* in this order, the other way round than drawer() */
+  if (!wait) return;
+  u32 t = GetTickCount();
+  laid_waits = 1; FENCE();                             /* before it looks: whoever draws looks at this after it has done so */
+  while (gate && (waiting || (FENCE(), drawing)) && GetTickCount() - t < STUCK_MS) WaitForSingleObject(laid, GATE_MS);      /* in this order, the other way round than drawer() */
+  laid_waits = 0;
 }
 OURS hr m_picture(void *s, void *sample)
 {
@@ -762,7 +796,7 @@ static hr give_on(void *sample)
   if (!gate) return 0;
   int wait = in_turn();
   if (wait && skipped()) return 0;
-  if (!apart) return draw(sample, 0);
+  if (draws == DRAWS_DECODER) return draw(sample, 0);
   lay_down(sample, wait || I.decoded == 1);            /* what the renderer says about it is counted in draw(); the decoder would end for good if it heard of it */
   return 0;
 }
@@ -895,7 +929,7 @@ static int build(void)
   TRY("the renderer takes no pictures from memory", ask(G.rin, &IMEMIN, &mid.to_mem));
   r = join();
   LOG("[graph] the decoder offers %ux%u, %u bytes a picture, type %x; joined to the renderer: %x", I.offered[1], I.offered[2], I.offered[3], I.offered[0], (unsigned)r);
-  if (r < 0 && contended) { fail("another player still has the decoder, and the renderer does not join", r); return 0; }     /* and so the decoder is never run beside it */
+  if (r < 0 && rival == RIVAL_STAYS) { fail("another player still has the decoder, and the renderer does not join", r); return 0; }     /* and so the decoder is never run beside it */
   TRY("the renderer does not take the stream", r);
   /* seen in a car when another program had just been ended with its picture up: half the width, and no joining */
   HAVE("the decoder offers another size than the stream's", !I.offered[1] || (I.offered[1] == (u32)P.told && I.offered[2] >= (u32)P.h && I.offered[2] <= lines));
@@ -966,21 +1000,20 @@ static int down(void)                                  /* the renderer first: it
 /* ---- on the screen and off it ---- */
 static int hide(void)                                  /* any thread. The renderer lock covers the transition; 1: the display has left the picture's mode */
 {
-  frame *old = 0;
   int was = gate || ours();                            /* what waits for its place is kept: the phone is often faster than the window */
   gate = 0; FENCE();                                   /* first, and without the lock: a thread that is stuck in show is not waited for */
-  int mine_ = !pm || take(pm, 150);
-  if (state == G30_PICTURE) state = G30_READY;
+  int mine_ = !pm || take(pm, DISPLAY_MS);
+  state_to(G30_PICTURE, G30_READY);
   if (mine_ && ours()) { int left = plane_hide(mode); LOG("[graph] the picture is taken off the screen: the display %s", left ? "is as it was" : "does NOT leave its mode yet"); if (left) note(NOTE_JOINED); }
   int off = mine_ && !ours();
   if (mine_ && pm) ReleaseMutex(pm);
-  if (was && qm && take(qm, 50)) { if (current()) { old = take_all(); need_key = 1; } ReleaseMutex(qm); drop_list(old); }
+  if (was && qm && take(qm, HIDE_MS)) { if (current()) { drop_all(); need_key = 1; } ReleaseMutex(qm); }
   return off;
 }
 static int show(int old)
 {
   int ok = 0;
-  if (!take(pm, 150)) return 0;
+  if (!take(pm, DISPLAY_MS)) return 0;
   up_w = want_w; FENCE();
   up_x = want_x; up_y = want_y; up_h = want_h; FENCE();
   if (display == OFF && gate && up_w > 0 && up_w == want_w && plane_mode() == old) {     /* the camera may have come since: its surface is the same one */
@@ -1001,7 +1034,7 @@ void graph30_tidy(void)
 {
   if (display != COVERED) return;
   int m = plane_mode();
-  if ((m != mode && m != PLANE_MODE) || !take(pm, 150)) return;
+  if ((m != mode && m != PLANE_MODE) || !take(pm, DISPLAY_MS)) return;
   if (display == COVERED) { plane_hide(mode); LOG("[graph] the display is in mode %d again: what was left of the picture %s", m, display == COVERED ? "stays for now" : "is taken away"); }
   ReleaseMutex(pm);
 }
@@ -1062,13 +1095,14 @@ static void guard(void)
 }
 int graph30_wants_key(void)
 {
+  enum { MISSING_MS = 1000, AGAIN_MS = 3000, ASKS = 5 };
   u32 t = GetTickCount();
   int s = state;
-  if (!want_w || (!need_key && filters != PARTED) || waits != NOBODY || !current() || (s != G30_READY && s != G30_PICTURE)) { key_since = 0; return 0; }
-  if (!key_since) { key_since = t ? t : 1; return 0; }
-  if (t - key_since < 1000 || (key_asked && t - key_asked < 3000)) return 0;
-  if (++key_asks > 5) { fail("the phone sends no whole picture", 0); return 0; }
-  key_asked = t ? t : 1;
+  if (!want_w || (!need_key && filters != PARTED) || waits != NOBODY || !current() || (s != G30_READY && s != G30_PICTURE)) { key.since = 0; return 0; }
+  if (!key.since) { key.since = t ? t : 1; return 0; }
+  if (t - key.since < MISSING_MS || (key.asked && t - key.asked < AGAIN_MS)) return 0;
+  if (++key.times > ASKS) { fail("the phone sends no whole picture", 0); return 0; }
+  key.asked = t ? t : 1;
   return 1;
 }
 void graph30_place(int x, int y, int w, int h)
@@ -1091,15 +1125,15 @@ static DWORD run(void *unused)
   (void)unused;
   note(NOTE_JOINED);
   enter();
-  if (build()) { leave(); if (state == G30_OPENING) state = G30_READY; LOG("[graph] joined; nothing is started and the display is untouched"); } else leave();
+  if (build()) { leave(); state_to(G30_OPENING, G30_READY); LOG("[graph] joined; nothing is started and the display is untouched"); } else leave();
   while (!quit && state != G30_FAILED) {
     guard();
-    if (!gate || display != UP) { fresh = 1; WaitForSingleObject(qev, 100); continue; }
+    if (!gate || display != UP) { fresh = 1; WaitForSingleObject(qev, IDLE_MS); continue; }
     if (filters == JOINED) { enter(); int k = begin(); leave(); if (!k) break; filters = RUNNING; LOG("[graph] the filters run"); continue; }
-    if (!take(qm, 1000)) continue;
-    if ((x = current() ? head : 0)) { head = x->next; if (!head) tail = 0; count--; whole -= !x->more; bytes -= x->n; x->next = 0; }
+    if (!take(qm, QUEUE_MS)) continue;
+    if ((x = current() && queued() ? queue[queue_out++ % QUEUE] : 0)) { whole -= !x->more; bytes -= x->n; }
     ReleaseMutex(qm);
-    if (!x) { WaitForSingleObject(qev, 100); continue; }
+    if (!x) { WaitForSingleObject(qev, IDLE_MS); continue; }
     if (fresh && !x->key) { drop(x); need_key = 1; continue; }
     x->first = (u8)fresh; fresh = 0;
     if (!I.fed) STEP("the first picture goes into the decoder: %u bytes", x->n);
@@ -1111,7 +1145,7 @@ static DWORD run(void *unused)
     drop(x); I.fed++;
     if (r) bad++; else bad = 0;
     if (r && bad == 1) LOGE("[graph] the decoder refuses a picture: %x", (unsigned)r);
-    if (bad >= 30) fail("the decoder does not take the pictures", r);
+    if (bad >= MOST_BAD) fail("the decoder does not take the pictures", r);
   }
   hide();
   STEP("letting the filters go");
@@ -1130,35 +1164,33 @@ static int close_thread(void)
   if (WaitForSingleObject(gone, CLOSE_MS)) { fail("one of the unit's filters does not answer", 0); return 0; }
   CloseHandle(thread); thread = 0;
   if (state != G30_FAILED) state = G30_NONE;
-  if (!own_events && !contended && events_there()) { own_events = 1; LOG("[graph] the decoder's events stay behind in this program: they say nothing from now on"); }
+  if (!own_events && rival != RIVAL_STAYS && events_there()) { own_events = 1; LOG("[graph] the decoder's events stay behind in this program: they say nothing from now on"); }
   return 1;
 }
 
 int graph30_open(int w, int h, int from, int wide, int pw, int ph)
 {
-  static int told;
-  frame *old;
+  static int told;                                     /* the line about a decoder that was left open is in the log */
   int m;
-  if (ended || !ready() || !take(cm, 200)) return 0;
+  if (ended || !ready() || !take(cm, OPEN_MS)) return 0;
   hide();
   if ((thread && !close_thread()) || ours()) { ReleaseMutex(cm); LOGE("[graph] the last try has not let go yet"); return 0; }
   why[0] = 0; state = G30_NONE;
   if (inside) { fail("a picture of the last run has never come back from the filters", 0); ReleaseMutex(cm); return 0; }      /* the next one would be waited for without an end */
-  apart = laid = 0;
+  draws = DRAWS_DECODER;
   m = plane_mode();
   LOG("[graph] %dx%d, columns %d to %d, for a place of %dx%d; the display's mode is %d", w, h, from, from + wide, pw, ph, m);
   if (others(m)) { ReleaseMutex(cm); LOG("[graph] so the car itself has a picture up: its decoder is left alone"); return -1; }
-  if (ihu_file_exists(LEFT_OPEN)) { ReleaseMutex(cm); if (!(told & 1)) LOGE("[graph] a program has ended with the decoder open: it is left alone until the unit has restarted"); told |= 1; return -1; }
-  told &= ~2;
-  if (plane_state != 1) { fail("the display's library is not as expected", 0); ReleaseMutex(cm); return 0; }
+  if (ihu_file_exists(LEFT_OPEN)) { ReleaseMutex(cm); if (!told) LOGE("[graph] a program has ended with the decoder open: it is left alone until the unit has restarted"); told = 1; return -1; }
+  if (plane_state != PLANE_ALL) { fail("the display's library is not as expected", 0); ReleaseMutex(cm); return 0; }
   if (w < 16 || h < 16 || w > 1920 || h > 1088 || from < 0 || wide < 16 || from + wide > w || ((from | wide) & 1) || pw < 16 || ph < 16 || pw > 768 || ph > 1024) {
     fail("a size that cannot be", 0); ReleaseMutex(cm); return 0;
   }
-  contended = 0; player_gone = 0;
+  rival = RIVAL_NONE;
   if (events_there()) {
     int r = factory_stop();
     if (r < 0) { fail("the unit's own player does not end", 0); ReleaseMutex(cm); return 0; }
-    contended = !r; player_gone = r;
+    rival = r ? RIVAL_ENDED : RIVAL_STAYS;
   }
   if (ended) { ReleaseMutex(cm); return 0; }           /* the program ends meanwhile */
   m = plane_mode();                                    /* ending that player may have changed it */
@@ -1170,17 +1202,15 @@ int graph30_open(int w, int h, int from, int wide, int pw, int ph)
   memset(&I, 0, sizeof I);
   memset((void *)number, 0, sizeof number); ways_anew();
   tables();
-  gate = quit = 0; filters = JOINED; busy = drawn_since = 0; waits = NOBODY; key_since = key_asked = key_asks = 0;
-  if (!take(qm, 100)) { fail("the queue is held", 0); ReleaseMutex(cm); return 0; }
-  old = 0;
-  if (current() || due_w != w || due_h != h) { old = take_all(); begin_stream(w, h); }      /* nobody has said that it comes: what is there is of another one */
+  gate = quit = 0; filters = JOINED; busy = drawn_since = 0; waits = NOBODY; memset((void *)&key, 0, sizeof key);
+  if (!take(qm, GIVE_MS)) { fail("the queue is held", 0); ReleaseMutex(cm); return 0; }
+  if (current() || due_w != w || due_h != h) { drop_all(); begin_stream(w, h); }      /* nobody has said that it comes: what is there is of another one */
   I.sw = cfg_w; I.sh = cfg_h;
   mine = stream_no; state = G30_OPENING; FENCE();
   ReleaseMutex(qm);
-  drop_list(old);
   ResetEvent(gone);
-  if (!(thread = thread_start("graph", run, 0, 128 * 1024, 251))) { fail("no thread", 0); ReleaseMutex(cm); return 0; }
-  for (u32 t = GetTickCount(); state == G30_OPENING && GetTickCount() - t < SLOW_MS; ) Sleep(10);
+  if (!(thread = thread_start("graph", run, 0, 128 * 1024, GRAPH_PRIORITY))) { fail("no thread", 0); ReleaseMutex(cm); return 0; }
+  for (u32 t = GetTickCount(); state == G30_OPENING && GetTickCount() - t < SLOW_MS; ) Sleep(EACH_MS);
   m = graph30_state();
   ReleaseMutex(cm);
   if (m == G30_OPENING) fail("the unit's filters do not answer while they are joined", 0);
@@ -1190,17 +1220,15 @@ int graph30_open(int w, int h, int from, int wide, int pw, int ph)
 int graph30_close(void)
 {
   int r;
-  frame *old = 0;
   hide();
-  if (qm && take(qm, 50)) {                 /* release frames queued before a place existed */
-    if (current()) { old = take_all(); need_key = 1; }
+  if (qm && take(qm, HIDE_MS)) {                 /* release frames queued before a place existed */
+    if (current()) { drop_all(); need_key = 1; }
     ReleaseMutex(qm);
-    drop_list(old);
   }
   if (!cm) return 1;
-  if (!take(cm, 200)) return 0;
+  if (!take(cm, OPEN_MS)) return 0;
   r = close_thread();
-  if (r) { rows = 0; if (filters == PARTED) filters = JOINED; player_gone = 0; }
+  if (r) { rows = 0; frames_end(); if (filters == PARTED) filters = JOINED; if (rival == RIVAL_ENDED) rival = RIVAL_NONE; }
   ReleaseMutex(cm);
   return r && hide();
 }
