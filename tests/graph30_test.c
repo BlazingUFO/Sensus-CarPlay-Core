@@ -3,6 +3,7 @@
  * should with them, not that the unit behaves like them. Built and run by tests/test_graph30.py.
  *
  * By Salru13 and KxP, for Android Auto+ (https://github.com/aaayd/SensusAndroidAutoPlus), changed for CarPlay. */
+#include "../core/h264.c"
 #include "../core/graph30.c"
 #include "../core/ways.c"
 #include <stdio.h>
@@ -256,14 +257,15 @@ static int settings_of(int w, int h)                   /* start code, the settin
   memcpy(stream + n, "\0\0\0\1\x68\xCE\x38\x80", 8);
   return n + 8;
 }
-static void picture_of(int kind) { u8 p[300] = { 0, 0, 0, 1, (u8)kind, 0x88 }; memset(p + 6, 0x5A, sizeof p - 6); graph30_give(p, sizeof p); }
+static void picture_of(int kind) { u8 p[300] = { 0, 0, 0, 1, (u8)kind, 0x88 }; memset(p + 6, 0x5A, sizeof p - 6); graph30_give(p, sizeof p, 0); }
+static void picture_by_length(int n) { u8 p[300] = { 0, 0, (u8)(n >> 8), (u8)n, 0x41, 0x88 }; memset(p + 6, 0x5A, sizeof p - 6); graph30_give(p, sizeof p, 1); }
 static void picture(int whole) { picture_of(whole ? 0x65 : 0x41); }
 static int until(volatile int *what, int is_, int ms) { for (int t = 0; t < ms && *what != is_; t += 5) Sleep(5); return *what == is_; }
 static int until_state(int s, int ms) { for (int t = 0; t < ms && graph30_state() != s; t += 5) Sleep(5); return graph30_state() == s; }
 static int refs(void) { int n = 0; for (int i = 1; i < KINDS; i++) if (i != OUT_SAMPLE) n += things[i].refs; return n; }
 static int before_up(void) { return gate && display == OFF; }
 static int untouched(void) { return !strstr(calls, "show") && !strstr(calls, "disp") && !strstr(calls, "hide"); }
-static void up(void) { graph30_open(1280, 720, 320, 640, 748, 856); graph30_give(stream, (u32)settings_of(1280, 720)); graph30_place(10, 56, 748, 856); picture(1); until_state(G30_PICTURE, 3000); }
+static void up(void) { graph30_open(1280, 720, 320, 640, 748, 856); graph30_give(stream, (u32)settings_of(1280, 720), 0); graph30_place(10, 56, 748, 856); picture(1); until_state(G30_PICTURE, 3000); }
 static void fresh(void) { for (int i = 0; i < KINDS; i++) things[i].vt = table, things[i].refs = 0; HANDLE e = W.events; memset(&W, 0, sizeof W); W.events = e; calls[0] = said[0] = 0; }
 
 static HANDLE pm_held, pm_release;
@@ -279,7 +281,7 @@ static DWORD WINAPI hold_renderer_lock(void *unused)
 
 #define CARPLAY() graph30_open(748, 856, 0, 748, 748, 856)
 #define PLACE() graph30_place(10, 56, 748, 856)
-#define SHOWN() (CARPLAY(), PLACE(), n = settings_of(748, 856), graph30_give(stream, (u32)n), picture(1), until_state(G30_PICTURE, 3000))
+#define SHOWN() (CARPLAY(), PLACE(), n = settings_of(748, 856), graph30_give(stream, (u32)n, 0), picture(1), until_state(G30_PICTURE, 3000))
 #define GIVEN(x) (picture_address + (u32)((x) - 1) * STEP_BYTES)
 #define ALL_BACK() (!samples_out() && !refs() && !W.com && !drawers && !waiting && !older && !inside && !drawing)
 
@@ -305,7 +307,7 @@ static void own_thread(void)
   check("never two in the renderer at once, and one sample is always left for the decoder", !W.both && W.most_out <= 3 && !W.order_bad);
   check("closes: the thread has ended, all is given back", graph30_close() && ALL_BACK() && the_mode == 2);
   check("what was drawn is still known", graph30_apart()); check("an opening that fails at once has nothing to do with that", !graph30_open(8, 8, 0, 8, 748, 856) && graph30_state() == G30_FAILED && !graph30_apart()); state = G30_NONE;
-  fresh(); W.steps = 1; late_drawer = 150; CARPLAY(); PLACE(); graph30_give(stream, (u32)n); picture(1); for (int i = 0; i < 4; i++) picture(0);
+  fresh(); W.steps = 1; late_drawer = 150; CARPLAY(); PLACE(); graph30_give(stream, (u32)n, 0); picture(1); for (int i = 0; i < 4; i++) picture(0);
   check("the first picture is drawn, however late the thread is: it may carry a new type", until_state(G30_PICTURE, 3000) && W.first == GIVEN(1)); late_drawer = 0; Sleep(60); check("and all is given back", graph30_close() && ALL_BACK());
   fresh(); W.steps = 1; SHOWN(); int both = one_waits(200), before = (int)W.last;
   began = GetTickCount(); check("closed while one is drawn and one waits: the first is waited for, the other is not drawn any more", both && graph30_close() && (int)W.last == before && !W.in_renderer && !W.order_bad && !W.read_late && GetTickCount() - began < 1000 && !strstr(said, "still on its way") && ALL_BACK());
@@ -621,7 +623,7 @@ int main(int argc, char **argv)
   check("the display's library was started once, and nothing else was done to the display", !strcmp(calls, "init;add 2;mode 1;add 3;") || !strcmp(calls, "init;mode 1;add 2;add 3;"));
   check("the decoder was promised the whole stream, the renderer the middle of it in the shape of the place", W.in_w == 1280 && W.in_h == 720 && W.told_w == 640 && W.shape[0] == 561 && W.shape[1] == 560 && graph30_rows() == 840);
   check("the file that says the decoder is open is there", file_there && file_word == -1);
-  n = settings_of(1280, 720); graph30_give(stream, (u32)n); picture(1);
+  n = settings_of(1280, 720); graph30_give(stream, (u32)n, 0); picture(1);
   Sleep(300);
   check("nothing runs and nothing is shown before the picture has a place", !W.got && !W.runs[0] && the_mode == 2 && !strstr(calls, "show"));
   calls[0] = 0;
@@ -636,6 +638,9 @@ int main(int argc, char **argv)
   Sleep(100);
   check("every picture reaches the renderer", W.last == 6 && graph30_shown() == 6);
   check("and no memory is asked for with each of them", asked_for - memory <= 1);
+  picture_by_length(296); until((volatile int *)&W.last, 7, 1000); check("nor is a picture that comes with its length another one", W.last == 7 && !I.odd);
+  picture_by_length(297); picture(0); Sleep(40); check("one whose length is wrong is not given on, and a whole picture is waited for", W.last == 7 && I.odd == 1 && need_key);
+  picture(1); until((volatile int *)&W.last, 8, 1000); check("that one is shown", W.last == 8); I.odd = 0;
 
   calls[0] = 0; the_mode = 7;                           /* the camera, say, takes the display */
   check("another mode on the display: the picture steps aside", until_state(G30_READY, 1000) && until(&file_there, 0, 1000));
@@ -669,7 +674,7 @@ int main(int argc, char **argv)
   for (n = 0; n < 3; n++) { if (graph30_open(1280, 720, 320, 640, 748, 856) != -1) break; graph30_tidy(); graph30_anew(); Sleep(300); }
   check("asked to open while the camera is up: it waits however long that takes, and the camera's mode is not taken for the car's own", n == 3 && !W.made && untouched() && the_mode == 7 && graph30_covered());
   the_mode = 2; graph30_tidy(); up(); check("and opens after it", graph30_state() == G30_PICTURE && !graph30_covered());
-  the_mode = 7; until_state(G30_READY, 1000); until(&file_there, 0, 1000); graph30_give(stream, (u32)settings_of(800, 480));
+  the_mode = 7; until_state(G30_READY, 1000); until(&file_there, 0, 1000); graph30_give(stream, (u32)settings_of(800, 480), 0);
   check("a stream that does not fit comes meanwhile: failed", graph30_state() == G30_FAILED && graph30_covered());
   the_mode = 2; graph30_tidy(); check("and that is seen once the display is given back", !graph30_covered());
   graph30_close(); up(); graph30_close(); the_mode = 7; calls[0] = 0;
@@ -723,7 +728,7 @@ int main(int argc, char **argv)
   /* 4: a phone that sends another size; a decoder that keeps its events */
   fresh(); W.leak_events = 1;
   check("opens again", graph30_open(1280, 720, 320, 640, 748, 856) == 1);
-  n = settings_of(800, 480); graph30_give(stream, (u32)n);
+  n = settings_of(800, 480); graph30_give(stream, (u32)n, 0);
   check("another size than agreed: failed, and said", graph30_state() == G30_FAILED && strstr(said, "the stream itself says 800x480"));
   graph30_close();
   check("events that our own filters left behind do not keep us out", graph30_open(1280, 720, 320, 640, 748, 856) == 1 && strstr(said, "stay behind"));
@@ -742,7 +747,7 @@ int main(int argc, char **argv)
   check("the decoder is told 960, the renderer 748", W.in_w == 960 && W.in_h == 856 && W.told_w == 748 && P.wide == 748 && P.from == 0);
   check("nobody else takes anything from the stream then", graph30_alone());
   check("nothing has run, the display is untouched", !strstr(calls, "run") && !strstr(calls, "show") && the_mode == 2);
-  graph30_place(10, 56, 748, 856); n = settings_of(748, 856); graph30_give(stream, (u32)n); picture(1);
+  graph30_place(10, 56, 748, 856); n = settings_of(748, 856); graph30_give(stream, (u32)n, 0); picture(1);
   check("the picture is on the plane", until_state(G30_PICTURE, 3000) && the_mode == 12 && W.address == picture_address && !W.order_bad && W.dest[2] == 748 && W.dest[3] == 856);
   check("each step was on the disk before it was taken", !W.unsynced && strstr(said, "[step] ending the unit's own player") && strstr(said, "[step] the first picture goes into the decoder"));
   check("closes, and all is given back", graph30_close() && !refs() && !W.com && the_mode == 2 && !file_there && !graph30_alone());
@@ -779,10 +784,10 @@ int main(int argc, char **argv)
   CloseHandle(W.events); W.events = 0; own_events = 0;
 
   fresh(); W.silent = 1;
-  CARPLAY(); graph30_place(10, 56, 748, 856); n = settings_of(748, 856); graph30_give(stream, (u32)n); picture(1);
+  CARPLAY(); graph30_place(10, 56, 748, 856); n = settings_of(748, 856); graph30_give(stream, (u32)n, 0); picture(1);
   check("one picture went in and the stream ends: that says nothing about the width", until(&W.got, 1, 3000) && graph30_close() && !tell_true);
   fresh(); W.silent = 1;
-  CARPLAY(); graph30_place(10, 56, 748, 856); graph30_give(stream, (u32)n); picture(1);
+  CARPLAY(); graph30_place(10, 56, 748, 856); graph30_give(stream, (u32)n, 0); picture(1);
   for (int i = 0; i < SILENT_FED + 2; i++) { Sleep(20); picture(0); }
   check("a decoder that is fed and stays silent: given up, and said", until_state(G30_FAILED, SILENT_MS + 2000) && strstr(graph30_error(), "none comes out"));
   graph30_close(); fresh();
@@ -795,29 +800,29 @@ int main(int argc, char **argv)
 
   /* a slow opening leaves seconds of pictures waiting */
   graph30_own_drawing = 0; fresh(); W.slow = 35;
-  CARPLAY(); n = settings_of(748, 856); graph30_give(stream, (u32)n); picture(1);
+  CARPLAY(); n = settings_of(748, 856); graph30_give(stream, (u32)n, 0); picture(1);
   for (int i = 0; i < 200; i++) picture(0);
   graph30_place(10, 56, 748, 856);
   check("far behind: the first picture is drawn at once", until_state(G30_PICTURE, 1000) && whole > 100 && !I.overflow);
   Sleep(1200);
   check("and some of those that follow, while it catches up", I.drawn >= 3 && I.drawn < I.decoded / 4 && whole > BEHIND && graph30_state() == G30_PICTURE);
   check("letting go is on the disk before it is done", graph30_close() && !W.unsynced && strstr(said, "[step] letting the filters go"));
-  graph30_own_drawing = 1; fresh(); W.steps = 1; W.keeps_ms = 25; W.slow = 4; CARPLAY(); graph30_give(stream, (u32)n); picture(1); for (int i = 0; i < 200; i++) picture(0);
+  graph30_own_drawing = 1; fresh(); W.steps = 1; W.keeps_ms = 25; W.slow = 4; CARPLAY(); graph30_give(stream, (u32)n, 0); picture(1); for (int i = 0; i < 200; i++) picture(0);
   PLACE(); check("the same with a thread that draws: nobody waits for the renderer, and the picture is up to date soon", until_state(G30_PICTURE, 1000) && until((volatile int *)&I.decoded, 201, 5000) && I.drawn > 18 && I.drawn < 100 && (Sleep(100), W.address == GIVEN(201)) && !W.both && !W.order_bad && graph30_close() && ALL_BACK());
 
   /* the queue takes pictures before the filters are there, and while those of the last stream are still in use */
-  fresh(); graph30_expect(748, 856); n = settings_of(748, 856); graph30_give(stream, (u32)n); picture(1); picture(0); picture(0);
+  fresh(); graph30_expect(748, 856); n = settings_of(748, 856); graph30_give(stream, (u32)n, 0); picture(1); picture(0); picture(0);
   check("what comes before the filters are joined is kept", graph30_waiting() == 3);
   graph30_place(10, 56, 748, 856);
   check("and shown from its beginning", CARPLAY() == 1 && until_state(G30_PICTURE, 3000) && until(&W.got, 3, 1000) && !W.order_bad && !graph30_wants_key());
-  graph30_expect(748, 480); graph30_give(stream, (u32)settings_of(748, 480)); picture(1); picture(0); Sleep(300);
+  graph30_expect(748, 480); graph30_give(stream, (u32)settings_of(748, 480), 0); picture(1); picture(0); Sleep(300);
   check("the next stream comes while the old filters run: they get nothing of it", W.got == 3 && graph30_waiting() == 2 && graph30_state() == G30_PICTURE);
   check("and letting them go loses nothing of it", graph30_close() && graph30_waiting() == 2 && graph30_open(748, 480, 0, 748, 748, 856) == 1 && until_state(G30_PICTURE, 3000) && until(&W.got, 5, 1000) && W.in_h == 480 && !W.order_bad);
   graph30_expect(0, 0); picture(1); check("none is expected: nothing is taken", !graph30_waiting() && graph30_close() && !refs() && !blocks);
 
   /* 5: a filter that never answers */
   fresh(); W.hang = REN;
-  graph30_open(1280, 720, 320, 640, 748, 856); graph30_place(10, 56, 748, 856); n = settings_of(1280, 720); graph30_give(stream, (u32)n); picture(1);
+  graph30_open(1280, 720, 320, 640, 748, 856); graph30_place(10, 56, 748, 856); n = settings_of(1280, 720); graph30_give(stream, (u32)n, 0); picture(1);
   check("the plane comes up, the renderer hangs", until((volatile int *)&the_mode, 12, 2000));
   graph30_place(0, 0, 0, 0);                           /* the graph thread would take it away, and hangs: so closing does it */
   check("closing gives up after a while, and the file stays: the decoder may still be open", !graph30_close() && file_there && graph30_open(1280, 720, 320, 640, 748, 856) != 1);

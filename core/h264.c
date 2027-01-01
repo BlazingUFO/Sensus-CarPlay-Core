@@ -7,7 +7,7 @@ static void unit(h264_info *i, const u8 *p, u32 from, u32 to)      /* from: behi
   int type = p[from] & 31;
   i->units++;
   i->types |= 1u << type;
-  if (type >= 1 && type <= 5 && i->body == ~0u) i->body = from >= 4 && !p[from - 4] ? from - 4 : from - 3;
+  if (type >= 1 && type <= 5 && i->body == ~0u) i->body = from >= 4 && !p[from - 4] ? from - 4 : from - 3;      /* a length too begins with a 0: nothing here has 16 MB */
   if (type == 7 && !i->sps) { i->sps = p + from; i->sps_bytes = to - from; }
   if (type == 8 && !i->pps) { i->pps = p + from; i->pps_bytes = to - from; }
 }
@@ -32,19 +32,30 @@ void h264_look(h264_info *i, const u8 *p, u32 n)
 }
 
 /* The lengths say where the units are. To look for start codes afterwards was 92 % of all code that ran for a picture. */
-void h264_take(h264_info *i, u8 *p, u32 n)
+#define UNIT_BYTES(p, at) ((u32)(p)[at] << 24 | (p)[(at) + 1] << 16 | (p)[(at) + 2] << 8 | (p)[(at) + 3])
+static int has_lengths(h264_info *i, const u8 *p, u32 n)      /* 0: nothing is changed, and it goes by the start codes */
 {
   u32 at, k;
-#define UNIT_BYTES (k = (u32)p[at] << 24 | p[at + 1] << 16 | p[at + 2] << 8 | p[at + 3])
-  for (at = 0; n - at > 4 && UNIT_BYTES && k <= n - at - 4; at += 4 + k) ;
-  if (!n || at != n) { h264_look(i, p, n); return; }   /* those are no lengths: nothing is changed */
+  for (at = 0; n - at > 4 && (k = UNIT_BYTES(p, at)) && k <= n - at - 4; at += 4 + k) ;
+  if (!n || at != n) { h264_look(i, p, n); return 0; }
   memset(i, 0, sizeof *i);
   i->body = ~0u; i->starts = 1;
-  for (at = 0; at < n; at += 4 + k) {
-    UNIT_BYTES;
+  return 1;
+}
+void h264_take(h264_info *i, u8 *p, u32 n)
+{
+  if (!has_lengths(i, p, n)) return;
+  for (u32 at = 0, k; at < n; at += 4 + k) {
+    k = UNIT_BYTES(p, at);
     p[at] = p[at + 1] = p[at + 2] = 0; p[at + 3] = 1;
     unit(i, p, at + 4, at + 4 + k);
   }
+}
+void h264_take_as_is(h264_info *i, const u8 *p, u32 n)
+{
+  if (!has_lengths(i, p, n)) return;
+  i->types = H264_LENGTHS;
+  for (u32 at = 0, k; at < n; at += 4 + k) unit(i, p, at + 4, at + 4 + (k = UNIT_BYTES(p, at)));
 }
 
 typedef struct { u8 b[256]; u32 bits, at; int over; } bitr;
@@ -94,6 +105,7 @@ int h264_read_sps(h264_sps *s, const u8 *p, u32 n)
   if (bit(&r)) { l = ue(&r); rt = ue(&r); t = ue(&r); b = ue(&r); }
   if (r.over || w > 256 || h > 256 || l > 4096 || rt > 4096 || t > 4096 || b > 4096) return 0;
   u32 cx = chroma == 1 || chroma == 2 ? 2 : 1, cy = (chroma == 1 ? 2 : 1) * (s->progressive ? 1u : 2u);
-  s->width = (int)(w * 16) - (int)(cx * (l + rt)); s->height = (int)(h * 16) - (int)(cy * (t + b));
+  s->coded_w = (int)(w * 16); s->coded_h = (int)(h * 16);
+  s->width = s->coded_w - (int)(cx * (l + rt)); s->height = s->coded_h - (int)(cy * (t + b));
   return s->width > 0 && s->height > 0;
 }

@@ -7,6 +7,7 @@
 #include "both.h"
 #include "trials.h"
 #include "graph30.h"
+#include "h264.h"
 
 /* ---- 60 pictures a second, and a thread that only draws (graph30.c). Without that thread the display shows fewer if more come than 30: the decoder and the
  * renderer wait for each other. So the two go together, and are given up together: then the iPhone is asked for 30, and the decoder draws, as up to CarPlay
@@ -186,7 +187,7 @@ void plane_start(int w, int h, int x, int y, int cw, int ch)
   lock_out(&lk);
   SetEvent(work);
 }
-void plane_push(const u8 *p, u32 n, u32 ts, u32 types) { (void)types; if (wanted) { graph30_times(ts, ts + picture_left); graph30_give(p, n); if (!joined) SetEvent(work); } }
+void plane_push(const u8 *p, u32 n, u32 ts, u32 types) { if (wanted) { graph30_times(ts, ts + picture_left); graph30_give(p, n, (types & H264_LENGTHS) != 0); if (!joined) SetEvent(work); } }
 void plane_stop(void)
 {
   if (!work) return;

@@ -57,6 +57,8 @@ def main():
                 seen["no lengths"] += 1
             want, got = (run(so.h264_look, by_code)[0], by_code), run(so.h264_take, by_length)
             seen["bad" if want[0][3] else "good"] += 1
+            kept = run(so.h264_take_as_is, by_length)              # an IHU 3.0: nothing is changed, and all else is the same
+            if n % 7 and (kept[1] != by_length or kept[0][2] != got[0][2] | 1 << 31 or kept[0][:2] + kept[0][3:] != got[0][:2] + got[0][3:]): fails += 1; print("FAILED with the lengths kept", kept[0], got[0])
             if got != want:
                 fails += 1
                 if fails < 4: print("FAILED", by_length[:80].hex(), "\n  by the start codes", want[0], "\n  by the lengths   ", got[0])

@@ -27,6 +27,7 @@
  * width x rows / columns x (ay / ax) high, cut down to a multiple of 4 (read out of the unit's DTDVideoRenderer.dll). */
 #include "internal.h"
 #include "graph30.h"
+#include "h264.h"
 
 #define LEFT_OPEN L"\\Temp\\CarPlayCore-decoder.open"
 
@@ -423,8 +424,19 @@ int graph30_room(void)
   return room > 0 ? room : 0;
 }
 
-/* one piece after the other, between start codes of three or four bytes. 0 at the end, -1: this is not such a stream */
-static int next_unit(const u8 *p, u32 n, u32 *at, const u8 **q, u32 *k)
+/* One piece after the other. 0 at the end, -1: this is not such a stream */
+static int good_unit(const u8 *q, u32 *k) { while (*k && !q[*k - 1]) --*k; return *k && !(*q & 0x80) ? 1 : -1; }
+static int next_by_length(const u8 *p, u32 n, u32 *at, const u8 **q, u32 *k)
+{
+  if (*at == n) return 0;
+  if (n - *at <= 4) return -1;
+  *q = p + *at + 4; *k = (u32)p[*at] << 24 | p[*at + 1] << 16 | p[*at + 2] << 8 | p[*at + 3];
+  if (*k > n - *at - 4) return -1;
+  *at += 4 + *k;
+  return good_unit(*q, k);
+}
+/* between start codes of three or four bytes: all of it has to be read, so only for a stream that comes without lengths. h264_take() sees which it is */
+static int next_by_code(const u8 *p, u32 n, u32 *at, const u8 **q, u32 *k)
 {
   u32 i = *at, j;
   if (i >= n) return 0;
@@ -433,67 +445,34 @@ static int next_unit(const u8 *p, u32 n, u32 *at, const u8 **q, u32 *k)
   i++;
   for (j = i; j + 2 < n && (p[j + 2] > 1 || p[j] || p[j + 1]); ) j += p[j + 2] > 1 ? 3 : 1;
   if (j + 2 >= n) j = n;
-  *q = p + i; *at = j;
-  while (j > i && !p[j - 1]) j--;
-  *k = j - i;
-  return *k && !(**q & 0x80) ? 1 : -1;
+  *q = p + i; *at = j; *k = j - i;
+  return good_unit(*q, k);
 }
 
-/* the picture's size, as the stream's own settings say it, in whole blocks of 16 */
-typedef struct { const u8 *p; u32 n, i; int z, left; u32 b; } bit_reader;
-static u32 bit(bit_reader *s)
-{
-  if (!s->left) {
-    u32 v = 0;
-    if (s->i < s->n) { v = s->p[s->i++]; if (s->z >= 2 && v == 3) { s->z = 0; v = s->i < s->n ? s->p[s->i++] : 0; } s->z = v ? 0 : s->z + 1; }
-    s->b = v; s->left = 8;
-  }
-  return s->b >> --s->left & 1;
-}
-static u32 bits(bit_reader *s, int n) { u32 v = 0; while (n--) v = v << 1 | bit(s); return v; }
-static u32 ue(bit_reader *s) { int n = 0; while (!bit(s) && n < 31) n++; return (1u << n) - 1 + bits(s, n); }
-static int size_of(const u8 *p, u32 n, u32 *w, u32 *h, u32 *refs)
-{
-  bit_reader s = { p, n, 1, 0, 0, 0 };
-  u32 prof = bits(&s, 8), i, k, c;
-  bits(&s, 16); ue(&s);
-  if (prof == 100 || prof == 110 || prof == 122 || prof == 244 || prof == 44 || prof == 83 || prof == 86 || prof == 118 || prof == 128) {
-    c = ue(&s); if (c == 3) bit(&s);
-    ue(&s); ue(&s); bit(&s);
-    if (bit(&s)) for (i = 0; i < (c == 3 ? 12u : 8u); i++) if (bit(&s)) {
-      int last = 8, next = 8;
-      for (k = 0; k < (i < 6 ? 16u : 64u); k++) { if (next) { u32 v = ue(&s); next = (last + (v & 1 ? (int)(v / 2) + 1 : -(int)(v / 2))) & 255; } if (next) last = next; }
-    }
-  }
-  ue(&s); c = ue(&s);
-  if (!c) ue(&s);
-  else if (c == 1) { bit(&s); ue(&s); ue(&s); k = ue(&s); if (k > 255) return 0; while (k--) ue(&s); }
-  *refs = ue(&s); bit(&s);
-  *w = (ue(&s) + 1) * 16; *h = (ue(&s) + 1) * 16;
-  if (!bit(&s)) *h *= 2;
-  return s.i <= s.n && *w <= 4096 && *h <= 4096;
-}
 static int other_size(void) { return cfg_w && (cfg_w != (u32)((due_w + 15) & ~15) || cfg_h != (u32)((due_h + 15) & ~15)); }
 
 static u32 came_at, due_at;                            /* of what is given next, see graph30_times() */
 void graph30_times(unsigned came, unsigned due) { came_at = came; due_at = due; }
 
 /* The decoder gets each piece with its length in front, and the stream's settings inside every whole picture. */
-void graph30_give(const u8 *p, u32 n)
+void graph30_give(const u8 *p, u32 n, int lengths)
 {
-  static struct { const u8 *p; u32 n; } part[128];
+  enum { PARTS = 128 };
+  static struct { const u8 *p; u32 n; } part[PARTS];
+  h264_sps is;
   const u8 *q;
-  u32 k, at = 0, total = 0, w, h, refs;
+  u32 k, at = 0, total = 0;
   int parts = 0, r, more = 0, idr = 0, pic = 0, had_s = 0, had_p = 0, full = 0, s = state, now = current();
   frame *x;
   if (!due_w || (now && s != G30_OPENING && s != G30_READY && s != G30_PICTURE)) return;
-  while (parts < 128 && (r = next_unit(p, n, &at, &part[parts].p, &part[parts].n)) > 0) parts++;
-  if (r || !parts || parts == 128) { if (I.odd++ < 5) LOGE("[graph] a picture that cannot be read, %u bytes", n); need_key = 1; return; }
+  while (parts < PARTS && (r = (lengths ? next_by_length : next_by_code)(p, n, &at, &part[parts].p, &part[parts].n)) > 0) parts++;
+  if (r || !parts || parts == PARTS) { if (I.odd++ < 5) LOGE("[graph] a picture that cannot be read, %u bytes", n); need_key = 1; return; }
   for (int i = 0; i < parts; i++) {
     q = part[i].p; k = part[i].n;
     int t = *q & 31;
     if (t == 9 || t == 12) continue;                   /* marks and filling: the decoder gets on without them */
-    if (t == 7 && k <= CFG && k > 3 && size_of(q, k, &w, &h, &refs)) {
+    if (t == 7 && k <= CFG && h264_read_sps(&is, q, k)) {
+      u32 w = (u32)is.coded_w, h = (u32)is.coded_h, refs = (u32)is.ref_frames;
       if (w != cfg_w || h != cfg_h || refs != cfg_refs) LOG("[graph] the stream itself says %ux%u, and that %u pictures are kept", w, h, refs);
       memcpy(sps, q, k); nsps = k; had_s = 1; I.sw = cfg_w = w; I.sh = cfg_h = h; cfg_refs = refs;
     }

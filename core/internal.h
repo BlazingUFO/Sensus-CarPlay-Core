@@ -151,6 +151,7 @@ typedef struct {
   int stops_anew;                                      /* 1: what still waits for the decoder is thrown away when CarPlay is asked for once more */
   int shown_only;                                      /* 1: video_pictures are those that have been on the screen. How many were decoded is not known */
   int traced;                                          /* 1: the way of each picture is noted (trace.c) */
+  int lengths;                                         /* 1: push gets the units with their lengths in front, as the iPhone sends them: H264_LENGTHS */
   int timed;                                           /* 1: push wants to know when each picture is to be seen: picture_left */
   int round_ms;                                        /* so long carplay.c waits between two rounds while there is something to show */
   u32 map_fps;                                         /* so many pictures a second of the map for the driver display it can do beside its own, whatever was chosen; 0: as many as were chosen */

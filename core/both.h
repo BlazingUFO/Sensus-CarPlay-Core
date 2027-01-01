@@ -15,7 +15,7 @@
 /* plane.c and graph30.c: an IHU 3.0. map_fps: it has one decoder, which the middle screen needs, and a weak processor: 14 to 15 pictures of the map a second went well in a car
  * when 15 were asked for, and of 30 it drew 10 (Stormbreaker 0.1.8 and 0.1.12). end_rounds: 11 s, as joining the filters has ten itself */
 #define PLANE_WAY { \
-  .under = 1, .full_only = 1, .camera_waits = 1, .ends_player = 1, .stops_anew = 1, .shown_only = 1, .traced = 1, .timed = 1, \
+  .under = 1, .full_only = 1, .camera_waits = 1, .ends_player = 1, .stops_anew = 1, .shown_only = 1, .traced = 1, .timed = 1, .lengths = 1, \
   .first_ms = 8000, .again_ms = 100, .end_rounds = 550, .round_ms = 4, .map_fps = 15, .map_show = display30_run, .read = ring_read_30, \
   .start = plane_start, .push = plane_push, .room = graph30_room, .stop = plane_stop, .closed = plane_closed, .waits = graph30_waiting, .shown = plane_shown, \
   .found = plane_found, .fps = plane_fps, .round = plane_round, .anew = graph30_anew, .place = graph30_place, .opening = plane_joining, \

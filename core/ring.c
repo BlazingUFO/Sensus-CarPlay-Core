@@ -104,7 +104,7 @@ IN_RUN void show_picture(const picture_way *way, u32 n, u32 now)
 {
   static int odd;
   h264_info i;
-  h264_take(&i, picture, n);
+  if (way->lengths) h264_take_as_is(&i, picture, n); else h264_take(&i, picture, n);
   if (!i.starts || i.bad) { if (odd++ < 5) { char h[80]; LOGE("[ring] %u bytes that are no H.264: %s", n, hex_text(h, sizeof h, picture, n, 16)); } return; }
   ring_count.pictures++; ring_count.bytes += n; ring_came = now;
   if (way->traced) { trace_size(n); trace(PATH_CAME); }
@@ -123,7 +123,7 @@ IN_RUN void show_picture(const picture_way *way, u32 n, u32 now)
     }
     ring_need_key = 0;
   }
-  if (i.types & 1 << 5) { ring_count.keys++; keys_all++; }
+  if (i.types & H264_KEY) { ring_count.keys++; keys_all++; }
   if (ring_need_key) return;                                /* nothing to begin with yet */
   way->push(picture, n, now, i.types);
 }
