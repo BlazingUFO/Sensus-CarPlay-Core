@@ -1,4 +1,11 @@
-/* page.c - see page.h */
+/* page.c - see page.h
+ *
+ * `page`: whose page CarPlay is on (PAGE_...). page_to() and page_look() change it.
+ *   STARTED  this app's, since it has started: a "CarPlay" of the menu is from before that, and says nothing -> OURS, once the menu says something else or this app is in full view
+ *   OURS     this app's -> THEIRS, when the menu says "CarPlay" and full view was not left just now
+ *   THEIRS   the car's own -> OURS, when this app is opened, in full view, or its size is asked for
+ *   BEFORE   the car's own was used last, before this app started -> THEIRS, once the menu says something else; or as from there, but to STARTED when only the size is asked for
+ * `here`: what of this app is on the screen: NOTHING, or only a tile behind the car's own page; its TILE; FULL view. Only page_look() changes it. */
 #include "car.h"
 #include "marks.h"
 #include "menu.h"
@@ -6,29 +13,29 @@
 #include "size.h"
 #include "turn.h"
 
-enum { PAGE_OURS, PAGE_THEIRS };
-static int page = PAGE_OURS;
-static int large;                                      /* THEIRS: the large size is to come again after it */
+static enum { PAGE_STARTED, PAGE_OURS, PAGE_THEIRS, PAGE_BEFORE } page;
+static int ours(int p) { return p == PAGE_STARTED || p == PAGE_OURS; }
+static int large;                                      /* the car's own: the large size is to come again after it */
 
 void page_remembered(void)
 {
   if (!has_mark(L"theirs")) return;
   LOG("[car] the car's own CarPlay was used last: the large size waits until this app is on the screen");
-  page = PAGE_THEIRS; large = size_wish > 0; size_wish = 0;      /* not large if the last start went down with that */
+  page = PAGE_BEFORE; large = size_wish > 0; size_wish = 0;      /* not large if the last start went down with that */
   if (marks_trying) marks_settle(GetTickCount(), 1);
 }
 
-static void page_to(int next, const char *why)
+static void page_to(int next, const char *why)          /* from this app's to the car's own, or back */
 {
-  int was = page;
+  int from_ours = ours(page), to_ours = ours(next);
   page = next;
-  keep_mark(L"theirs", next == PAGE_THEIRS);
-  if (was == PAGE_OURS) large = carplay_size == 1 || carplay_size == 2;
+  keep_mark(L"theirs", !to_ours);
+  if (from_ours) large = carplay_size == 1 || carplay_size == 2;
   if (size_wish > 0) large = 1;                        /* not done yet, or asked for just now */
-  LOG("[car] %s: the next iPhone gets the %s size", why, next == PAGE_OURS && large ? "large" : "car's");
-  if (large && next == PAGE_OURS && (size_wish > 0 || marks_size_may())) size_wish = 1;      /* as at the app's start: if the unit goes down with that, the next start leaves the size alone */
-  if (large && was == PAGE_OURS) size_wish = -1;
-  if (marks_trying && was == PAGE_OURS) marks_settle(GetTickCount(), 1);      /* nothing can go down with the large size any more */
+  LOG("[car] %s: the next iPhone gets the %s size", why, to_ours && large ? "large" : "car's");
+  if (large && to_ours && (size_wish > 0 || marks_size_may())) size_wish = 1;      /* as at the app's start: if the unit goes down with that, the next start leaves the size alone */
+  if (large && from_ours) size_wish = -1;
+  if (marks_trying && from_ours) marks_settle(GetTickCount(), 1);      /* nothing can go down with the large size any more */
 }
 
 /* The menu's own word. "CarPlay" is noted by this app too, while the screen is lent, and when it gives the screen back until DiPO.exe has come to the word for that: see turn_car_takes() */
@@ -41,21 +48,21 @@ static int menu_says_carplay(void)
 
 void page_look(int place)
 {
-  enum { LEAVES_MS = 1000 };
-  static int full;                                     /* it was in full view at the last look */
-  static u32 left;                                     /* full view was left then, and the menu's word for what comes instead may be a little late. 0: that is over */
-  static int counted;                                  /* that this app is on the screen. Its tile counts only as it comes: it may stay open behind the car's own page */
-  static int heard;                                    /* a "CarPlay" that was there when the app started is out of date, until the menu says something else or this app is in full view */
+  enum { LEAVES_MS = 1000 };                           /* the menu's word for what comes instead of full view may be that late */
+  static enum { NOTHING, TILE, FULL } here;
+  static u32 left;                                     /* when full view was left; 0: that is over */
   if (place == PLACE_FULL) {
-    full = counted = heard = 1;
-    if (page != PAGE_OURS) page_to(PAGE_OURS, "this app is in full view");
+    here = FULL;
+    if (!ours(page)) page_to(PAGE_OURS, "this app is in full view");
+    page = PAGE_OURS;
     return;
   }
-  if (full) { full = 0; left = GetTickCount() | 1; }
+  if (here == FULL) { here = TILE; left = GetTickCount() | 1; }
   else if (left && (int)(GetTickCount() - left) >= LEAVES_MS) left = 0;
-  int says = menu_says_carplay(), comes = place && !counted && !says;
-  counted = place && (counted || comes);
-  if (!says) heard = 1;
-  if (page != PAGE_OURS && (comes || size_wish > 0)) { page_to(PAGE_OURS, comes ? "this app is opened" : "it is asked for"); return; }
-  if (page != PAGE_THEIRS && says && heard && !left) page_to(PAGE_THEIRS, "the car's own CarPlay has been opened");
+  int says = menu_says_carplay(), opened = place && here == NOTHING && !says;      /* a tile counts only as it comes: it may stay open behind the car's own page */
+  if (!place) here = NOTHING; else if (opened) here = TILE;
+  if (!says) page = ours(page) ? PAGE_OURS : PAGE_THEIRS;
+  if (!ours(page) && opened) page_to(PAGE_OURS, "this app is opened");
+  else if (!ours(page) && size_wish > 0) page_to(page == PAGE_BEFORE ? PAGE_STARTED : PAGE_OURS, "it is asked for");
+  else if (page == PAGE_OURS && says && !left) page_to(PAGE_THEIRS, "the car's own CarPlay has been opened");
 }
