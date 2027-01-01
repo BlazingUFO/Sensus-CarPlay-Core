@@ -270,11 +270,13 @@ static void step_aside(const char *why)
 }
 static int beside(void) { return stream != NONE && aside.state != UNDECODED; }      /* the map takes something from the middle screen */
 /* at once: pictures of the middle screen wait for their decoder, which loses them, and with them the stream, when it has no room for more. Not at the beginning,
- * as they wait there until the decoder is open. 10 are a sixth of a second: the decoder needs up to a tenth for the first one (VIDEO_SLOTS) */
+ * as they wait there until the decoder is open, nor while the car has the screen and for three seconds after that (carplay_lent 2): then a second's pictures come
+ * at once. In an XC60 of 2019 with a 3.2 the map was taken away 0.12 s after the first of them, in two of three returns from the camera.
+ * 10 are a sixth of a second: the decoder needs up to a tenth for the first one (VIDEO_SLOTS) */
 static void look_at_middle(u32 now)
 {
   enum { BEGINS_MS = 3000, MANY_WAIT = 10, LONG_MS = 100, LONGER_MS = 300 };      /* LONGER: once it is not drawn any more, which is to help first */
-  if (carplay_live != LIVE_YES) { aside.live_since = aside.full_since = 0; return; }
+  if (carplay_live != LIVE_YES || carplay_lent) { aside.live_since = aside.full_since = 0; return; }
   if (!aside.live_since) aside.live_since = now | 1;
   if (!beside() || now - aside.live_since < BEGINS_MS || carplay_waits() <= MANY_WAIT) { aside.full_since = 0; return; }
   if (!aside.full_since) aside.full_since = now | 1;

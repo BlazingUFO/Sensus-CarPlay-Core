@@ -23,6 +23,7 @@ STORIES = ["show", "small", "menu", "jam", "silent", "nothing", "gone", "stale",
 STORIES += [s + unit for s in ("freedgone", "pinch", "pinchpulled", "pinchuntied", "pinchlate", "pinchother", "together", "otherleft") for unit in ("", "_new", "_30")]
 STORIES += ["secondword", "othernone_30"]
 STORIES += ["burst"]
+STORIES += ["mapcamera", "mapcamera_new", "mapcamera_30"]
 STORIES += ["unasked", "unaskedfirst", "unaskedquick", "unaskedtile", "unaskedopen", "unaskedlate", "unaskedbusy", "unaskedleft", "unaskedagain", "unaskedthere", "unaskedaway", "unaskedown", "unaskedshut", "unaskedshutold", "unaskedshutown", "unaskedloan", "unaskedmore", "unaskedend", "unaskedendlarge", "waitsasked", "waitsleft", "adapterfirst", "cableonly"]
 STORIES += ["freed", "freed_30", "fewslots"]
 STORIES += [s + "_30" for s in ("older", "map", "maplook", "maplooklive", "mapthreads", "mapother", "mapdown", "maptries", "mapflaps", "mapback", "mapwrong", "mapdeaf", "mapended", "mapbroken", "mapslow", "maptaken", "mapover", "mapforced", "mapnospare", "mapneeds", "mapneedsdrawn", "mapdriver", "plane", "small", "menu", "jam", "playerless", "lateend", "silent", "nothing", "gone", "stale", "other", "wrongplaces", "closed", "refused", "back", "busy", "leave", "own", "faster", "clock", "swipes", "broken", "early", "again",
@@ -2546,6 +2547,18 @@ def mapchip():
     Dim.alive = False; Car.unplug(); advance(1000)
     check("unplugged: the car has its display back", Dim.untouched() and now_is("dim") == (1,), props)
     Dim.server(); advance(200); Dim.connect(); Car.connect(); check("the next connection has the map again", until(lambda: props["dim"] == 5, 6000), props)
+
+
+def mapcamera():
+    """from the log of a car: after the camera all pictures of a second come at once, and the decoder needs up to 0.2 s for the first ones"""
+    def jam(yes):
+        if OLD: Plane.deaf = yes; yes or Plane.show()
+        else: Decoder.delay = 390 * yes
+    map_on(30); advance(1200); live(); check("the map is there", until(lambda: props["dim"] == 5, 3000), props); advance(4000)
+    for wait in (2700, 6000):
+        n = the_log().count("[ring] settings in"); Car.menu(0); advance(wait); Car.menu(3)
+        back = until(lambda: the_log().count("[ring] settings in") > n, 6000); jam(True); advance(390); jam(False); advance(2000)
+        check("the camera for %d ms, and its end with a jam: the map stays" % wait, back and "falls behind" not in the_log() and now_is("dim", "live") == (5, 2), (back, props, the_log()[-500:]))
 
 
 def mapkeys():
