@@ -8,6 +8,7 @@ static u32 clock_ms = 5000000;
 #define GetTickCount() clock_ms
 #include "../core/trace.c"
 int ways_now(void) { return 2; }
+#define trace trace_note                              /* as if `tracing` were 1 */
 static int fails, silent;
 static char said[1 << 18];
 static void check(const char *what, int ok) { printf("%s %s\n", ok ? "ok   " : "FAIL ", what); if (!ok) fails++; }

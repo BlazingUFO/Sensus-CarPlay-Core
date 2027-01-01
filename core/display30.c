@@ -1,4 +1,4 @@
-/* display30.c - the driver display of an IHU 3.0: the iPhone's map in the place of the car's own. display.c does it on a 3.2, whose chip is another one.
+/* display30.c - the driver display of an IHU 3.0: the iPhone's map in the place of the car's own. display32.c does it on a 3.2, whose chip is another one.
  *
  * The chip is not touched here. The unit's display driver, DTD1:, reads and writes a register for whoever gives it the register's number, as the unit's
  * own GraphicsLib.dll has it do. One of its two outputs has the middle screen, the other one layer of 640 x 480 with two pictures, four bytes a dot: the car's map
@@ -9,7 +9,7 @@
  *
  * That memory is slow, and it takes most of the time (Salru13's measurements for Android Auto+ in an S90). So only rows that are new are written.
  * Behind each of our pictures is noted where the layer was led to before: for a start after one that was ended by force. */
-#include "internal.h"
+#include "memory.h"
 
 enum { READ_REGISTER = (int)0x8000000C, WRITE_REGISTERS = (int)0x80000008, IS_VERSION = 0x12090003 };
 #define VERSION L"11.37"                               /* the numbers below are this one's. Another driver is asked for nothing more */
@@ -19,6 +19,8 @@ enum { MODE, ROW, ALPHA, WIDE, HIGH, AT_X, AT_Y, PICTURE_1, PICTURE_2, PICTURE_3
 enum { KIND_BITS = 0x33, PLAIN = 1, SECOND_ONE = 0x80 };      /* of MODE. SECOND_ONE: which of its pictures the car shows; it changes that whenever its map moves */
 enum { W = 640, H = 480, TOP = H / 12, BYTES = W * H * 4, PAGE = 4096, ROOM = BYTES + PAGE, MIDDLE_W = 768, MIDDLE_H = 1024 };      /* above TOP the display has a line of text of its own */
 enum { MOST_ROWS = H - TOP, PAIRS = MOST_ROWS / 2, NOTE = 0x4E4F5445, AGAIN_MOST = 5, SPAN_MS = 60000, LOOK_MS = 50, TAKEN_MS = 100 };
+enum { ROUND_MS = 5, NO_MAP_MS = 100, TAKEN_OVER_MS = 40, BACK_TRIES = 10, BACK_MS = 20, MOST_WAITING = 6, TOLD = 3 };      /* as in display32.c. BACK: how often, and after what time, the layer is led back; a refresh is 17 ms */
+#define BLACK 0xFF000000u
 
 static HANDLE driver = INVALID_HANDLE_VALUE;
 static BOOL (*control)(HANDLE, DWORD, const void *, DWORD, void *, DWORD, DWORD *, void *);
@@ -105,7 +107,7 @@ static void put_back(int n)
       int m = k - TOP, r = m / 2;
       if ((m >= 0 && o.due[n][r]) != unknown) continue;
       if (!unknown) {
-        if (m >= 0) row_colours(mine, last + m * W, last + W * MOST_ROWS + r * W, W); else for (int x = 0; x < W; x++) mine[x] = 0xFF000000u;
+        if (m >= 0) row_colours(mine, last + m * W, last + W * MOST_ROWS + r * W, W); else for (int x = 0; x < W; x++) mine[x] = BLACK;
         copy_large((u8 *)there, va + k * W * 4, W * 4);
         if (memcmp(there, mine, W * 4)) { theirs = 1; continue; }
       }
@@ -147,10 +149,10 @@ static int memory_works(void)                          /* black, and does it kee
 {
   static u32 black[W] __attribute__((aligned(64)));
   u32 wrong = 0;
-  for (int x = 0; x < W; x++) black[x] = 0xFF000000u;
+  for (int x = 0; x < W; x++) black[x] = BLACK;
   for (int i = 0; i < 2; i++) {
     for (int r = 0; r < H; r++) copy_large(o.va[i] + r * W * 4, (const u8 *)black, W * 4);
-    for (u32 k = 0; k < W * H; k += 97) wrong += ((volatile u32 *)(void *)o.va[i])[k] != 0xFF000000u;
+    for (u32 k = 0; k < W * H; k += 97) wrong += ((volatile u32 *)(void *)o.va[i])[k] != BLACK;
   }
   if (wrong) LOGE("[screen] that memory does not keep what is written to it: %u dots are wrong", wrong);
   return !wrong;
@@ -166,7 +168,7 @@ static int led_before(const u32 *l)                    /* by a start that was en
   if (is) {
     LOG("[screen] the last start was ended while the layer was led aside: given back to %x, %x", n[1], n[2]);
     is = lead(n[1], n[2]);
-    if (is) { Sleep(40); memset(va + BYTES, 0, sizeof n); }
+    if (is) { Sleep(TAKEN_OVER_MS); memset(va + BYTES, 0, sizeof n); }
   }
   memory_unmap(va);
   return is;
@@ -179,7 +181,7 @@ static int begin(void)
   memset(&o, 0, sizeof o);
   if (!driver_open() || !read_all(&s)) return 0;
   LOG("[screen] orders %x and %x, rule %x", s.a, s.b, s.rule);
-  for (int n = 0; n < LAYERS && told < 3; n++) {
+  for (int n = 0; n < LAYERS && told < TOLD; n++) {
     const u32 *l = s.layer[n];
     LOG("[screen]   layer %d: %u x %u at %u,%u from %u,%u, row %u, mode %x, alpha %x, pictures at %x %x %x", n + 1, l[WIDE], l[HIGH], l[AT_X], l[AT_Y], l[FROM_X], l[FROM_Y], l[ROW], l[MODE], l[ALPHA], l[PICTURE_1], l[PICTURE_2], l[PICTURE_3]);
   }
@@ -202,7 +204,7 @@ static void end(void)
   if (o.led) {                                         /* what the car has set itself meanwhile stays */
     u32 at[2] = { o.at[0], o.at[0] };
     int back = 0;
-    for (int i = 0; i < 10 && !back; i++, Sleep(20)) {
+    for (int i = 0; i < BACK_TRIES && !back; i++, Sleep(BACK_MS)) {
       if (!where(at)) continue;
       for (int k = 0; k < 2; k++) if (!ours(at[k])) o.was[k] = at[k];
       back = !ours(at[0]) && !ours(at[1]);
@@ -210,7 +212,7 @@ static void end(void)
     }
     if (!back) { LOGE("[screen] the layer cannot be led back"); goto keep; }      /* our pictures stay where they are, with the note */
     o.led = 0;
-    Sleep(40);                                         /* until the display has let go of the last one */
+    Sleep(TAKEN_OVER_MS);                                         /* until the display has let go of the last one */
   }
   memory_back();
 keep:
@@ -276,7 +278,7 @@ static int draw(const u8 *y, const u8 *uv, int pairs, u32 *rows)      /* 0: it i
   for (u32 t = GetTickCount(), at[2]; first;) {
     if (!where(at) || GetTickCount() - t > TAKEN_MS) { LOGE("[screen] the layer does not go to ours"); return 0; }
     if (at[0] == o.at[n] && at[1] == o.at[n]) break;
-    Sleep(5);
+    Sleep(ROUND_MS);
   }
   o.next = !n;
   return 1;
@@ -291,13 +293,13 @@ int display30_run(const volatile int *wanted, int what)      /* on display.c's t
     int w = 0, h = 0;
     const u8 *uv = 0, *y = map_look(&uv, &w, &h);
     u32 t = GetTickCount(), newest = map_pictures;
-    if (!y) { if (open) { end(); open = 0; } Sleep(100); continue; }      /* the map stands still: the car's own is better */
+    if (!y) { if (open) { end(); open = 0; } Sleep(NO_MAP_MS); continue; }      /* the map stands still: the car's own is better */
     if (w != W || h < 2 || h > MOST_ROWS) { LOGE("[screen] a map of %d x %d is not shown", w, h); is = DISPLAY_NONE; break; }
     if (!open) {
       open = 1; tried = 0;
       if (!begin()) { is = DISPLAY_NONE; break; }
     }
-    if ((tried != newest || !o.led) && t - last_at >= (u32)map_gap() && t - last_at >= 2 * cost && carplay_waits() < 6) {      /* never more than half of the time, and not while the middle screen is behind */
+    if ((tried != newest || !o.led) && t - last_at >= (u32)map_gap() && t - last_at >= 2 * cost && carplay_waits() < MOST_WAITING) {      /* never more than half of the time, and not while the middle screen is behind */
       tried = newest;
       if (something_new(y, uv, h / 2) || !seen || !o.led) {
         last_at = t; seen = 1;
@@ -306,7 +308,7 @@ int display30_run(const volatile int *wanted, int what)      /* on display.c's t
       }
     }
     if (t - o.looked_at >= LOOK_MS && !still_ours(t)) { is = DISPLAY_NONE; break; }
-    Sleep(5);
+    Sleep(ROUND_MS);
   }
   if (open) end();
   LOG("[screen] over: drawn %u times in %u ms, %u rows each", drawn, spent, drawn ? rows / drawn : 0);

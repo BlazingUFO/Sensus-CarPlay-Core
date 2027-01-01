@@ -1,7 +1,7 @@
 /* decoder.c - what FFmpeg's H.264 decoder asks of the rest of FFmpeg, as little of it as a phone's map needs: 8 bits, 4:2:0, one thread,
  * no extra data beside the pictures. What goes in comes out at once: nothing is held back to be put in order.
  *
- * All of its memory is in a list, so that closing leaves nothing, also when the decoder has given up half way (abort). */
+ * All of its memory is noted in `all`, so that closing leaves nothing, also when the decoder has given up half way (abort). */
 #include "config.h"
 #include "libavutil/avassert.h"
 #include "libavutil/buffer.h"
@@ -24,29 +24,29 @@ __attribute__((noreturn)) void soft_back(unsigned *);
 
 /* ---- memory ---- */
 enum { MOST = 32 << 20, HEAD = 64 };                   /* HEAD: a block's own words, and the vector unit wants its rows at 16 */
-typedef struct block { struct block *next, *before; void *raw; size_t n; } block;
-static block *all;
+enum { BLOCKS = 1024 };                                /* so many at a time. 127 were the most in the emulator, with pictures as large as the map; with more the decoder gives up, as without memory */
+typedef struct { void *raw; size_t n; unsigned at; } block;      /* at: its place in `all` */
+static block *all[BLOCKS];                             /* without gaps: the last one goes where one has gone */
+static unsigned many;
 static size_t used;
 static block *head(void *p) { return (block *)((uint8_t *)p - HEAD); }
 
 void *av_malloc(size_t n)
 {
-  if (n > MOST || used + n > MOST) return 0;
+  if (n > MOST || used + n > MOST || many == BLOCKS) return 0;
   uint8_t *raw = ihu_alloc(n + HEAD + 64);
   if (!raw) return 0;
   uint8_t *p = (uint8_t *)(((uintptr_t)raw + 63) & ~(uintptr_t)63) + HEAD;
   block *b = head(p);
-  b->raw = raw; b->n = n; b->before = 0; b->next = all;
-  if (all) all->before = b;
-  all = b; used += n;
+  b->raw = raw; b->n = n; b->at = many;
+  all[many++] = b; used += n;
   return p;
 }
 void av_free(void *p)
 {
   if (!p) return;
   block *b = head(p);
-  if (b->next) b->next->before = b->before;
-  if (b->before) b->before->next = b->next; else all = b->next;
+  all[b->at] = all[--many]; all[b->at]->at = b->at;
   used -= b->n;
   ihu_free(b->raw);
 }
@@ -248,7 +248,7 @@ void soft_close(void)
   marked = 0;
   context = 0; shown = 0;
   memset(spare, 0, sizeof spare);
-  while (all) { block *b = all; all = b->next; ihu_free(b->raw); }
+  while (many) ihu_free(all[--many]->raw);
   used = 0;
 }
 
@@ -280,16 +280,15 @@ int soft_decode(const unsigned char *p, int n, soft_picture *out)
   marked = 1;
   H264Context *h = context->priv_data;
   AVPacket packet = { .data = (uint8_t *)p, .size = n };
-  int got = 0, whole = 0, slices = 0;
+  int got = 0, whole = 0;
   said = "";
-  for (int i = 0; i + 3 < n; i++) if (!p[i] && !p[i + 1] && p[i + 2] == 1) { int kind = p[i + 3] & 31; slices += kind == H264_NAL_SLICE || kind == H264_NAL_IDR_SLICE; }
   av_frame_unref(shown);
   int r = ff_h264_decoder.cb.decode(context, shown, &got, &packet);
-  if (slices && r >= 0 && h->cur_pic_ptr && h->cur_pic_ptr->f->data[0]) {      /* this one, not one that would be due by now */
+  if (r >= 0 && h->cur_pic_ptr && h->cur_pic_ptr->f->data[0]) {      /* this one, not one that would be due by now */
     const AVFrame *f = h->cur_pic_ptr->f;
     *out = (soft_picture){ f->data[0], f->data[1], f->data[2], f->linesize[0], f->linesize[1], f->width, f->height };
     whole = 1;
-  } else if (slices) ff_h264_decoder.flush(context);
+  } else ff_h264_decoder.flush(context);
   marked = 0;
-  return whole ? 1 : slices ? -1 : 0;
+  return whole ? 1 : -1;
 }

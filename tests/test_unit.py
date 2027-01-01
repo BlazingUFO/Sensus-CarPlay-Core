@@ -1176,8 +1176,10 @@ class Plane:
         early, p.early = p.early, []
         if p.joins: [p.take(b) for b in early]
         return int(p.joins)
-    def give(at, n, *_):
-        p, b = Plane, bytes(uc.mem_read(at, n)); assert p.due, "nothing is expected"
+    def give(at, n, lengths, *_):
+        p, b, i = Plane, bytearray(uc.mem_read(at, n)), 0; assert p.due, "nothing is expected"
+        while lengths and i < n: k = int.from_bytes(b[i:i + 4], "big"); b[i:i + 4] = b"\0\0\0\1"; i += 4 + k; assert i <= n, "no length"
+        b = bytes(b)
         if p.state == p.FAILED: return 0              # as graph30_give() does
         if p.state == p.NONE or p.old: p.early.append(b)
         else: p.take(b)

@@ -4,7 +4,7 @@
 #pragma once
 #include "dipo.h"
 
-/* having a connected iPhone connect once more, without the cable. Asked for only where way->under, so that a round costs nothing elsewhere */
+/* having a connected iPhone connect once more, without the cable. `again` in `car`: where that is 0, a round costs nothing */
 enum { DUE_NOT, DUE_NOW, DUE_LOST };
 enum { ANSWER_NONE, ANSWER_NO, ANSWER_BACK, ANSWER_NEVER };
 typedef struct {
@@ -19,9 +19,11 @@ typedef struct {
 enum { TAKE_FAILED, TAKE_DONE, TAKE_AGAIN, TAKE_HAS };       /* AGAIN: nothing was done, as the menu has said something else since the last look. HAS: from allow() only: the phone has taken the screen by itself */
 struct car {
   const char *name;
+  int (*run)(u32 start);                               /* carplay.c's rounds with this kind as a constant */
   const picture_way *way;                              /* how its pictures are decoded and shown */
   int words;                                           /* 1: it has been read what is at input + 0x40: see turn_await_word() */
   int guides;                                          /* 1: where it keeps who guides is known, see carplay_look() */
+  int maps;                                            /* 1: each known build of it can have the map for the driver display in it; 0: one of which car_places.ui is known */
   int told_late;                                       /* 1: what iPhones are told may be anything until the first one has connected */
   int unasked;                                         /* 1: for DiPO.exe it is news if a phone takes the screen without being asked, and it has the car's own page come up. So adapter.c and turn_hold() are on the watch for that. A 3.0 has phone_took_it() */
   int player_stays;                                    /* 1: the unit's own player lives on while this app shows the picture, and can go on with the stream: see turn_pass_on() */
@@ -35,10 +37,11 @@ struct car {
 };
 extern const car car_32, car_30;
 extern const rejoin_way rejoin_30;
-extern const picture_way video_way;                    /* car32.c. plane_way: internal.h */
+extern const picture_way video_way;                    /* an IHU 3.2. plane_way: internal.h */
 enum { LIBRARY_30 = 0xB810C };                         /* a 3.0's DiPO.exe: its pointer into DipoClient.dll */
 
 /* ---- carplay.c, for these ---- */
+int carplay_run_32(u32 start), carplay_run_30(u32 start);      /* car.run */
 extern volatile int carplay_ending;                    /* 1: the app is being closed, 2: all is put back */
 extern volatile int carplay_rejoining;                 /* the program must not end now, see carplay_end() */
 int carplay_look(void);                                /* 0: DiPO.exe is not there any more */

@@ -29,6 +29,10 @@ In the core each job has one file, and only that file knows its details:
 | [core/touch.c](../core/touch.c) | touches |
 | [core/car32.c](../core/car32.c), [core/car30.c](../core/car30.c) | what is different on an IHU 3.2 and on a 3.0, behind one form: [core/car.h](../core/car.h) |
 | [core/marks.c](../core/marks.c) | what one start of the app leaves for the next |
+| [core/trials.c](../core/trials.c) | the same for something new that may bring the unit down: whether it is new, proven or given up, and how often a start ended badly with it |
+| [core/pictures.c](../core/pictures.c) | decoded pictures on their way to the screen, and who holds which of them |
+| [core/memory.c](../core/memory.c) | the unit's own memory, and pieces of it that its graphics can read too |
+| [core/map.c](../core/map.c) | the map for the driver display: three states, written out at its top. [map_soft.c](../core/map_soft.c) decodes it on the processor, [display.c](../core/display.c) has it drawn |
 | [core/carplay.c](../core/carplay.c) | the thread that has them do it. A round is a row of steps: look, begin, does it go on, what does the menu say, ask, read, watch |
 
 What a step decides can only change with a look at `DiPO.exe`, with what the page asks for, or with the state. So `run()` passes the steps over until one of these is new. With nothing to show and the
@@ -154,6 +158,8 @@ in a car. The decoder needed up to a tenth of a second to come to the first one,
 ## 4. Decoding and drawing
 
 * The decoder is the car's: Renesas OpenMAX IL, `libomxr_core.dll`, component `OMX.RENESAS.VIDEO.DECODER.H264`.
+* **Who holds a picture** is in [core/pictures.c](../core/pictures.c), once for the middle screen and once for the map: being written, the newest, on the screen, on it until just now.
+  One that nobody holds is written again, or goes back to the decoder if it is one of its own buffers.
 * **Redraw on arrival.** Each decoded picture calls `video_came`. The example passes a queued Qt signal on to the window's thread, one at a time.
   There is no timer in between.
 * **Copying.** The decoder's memory is slow to read. `copy_large()` reads 64 bytes with each access. As this may differ between head units,
@@ -224,7 +230,8 @@ pixmap: width, height, format, address; the format is 2 for four bytes a dot, th
 by side, and a shader of its own takes them apart.
 
 Nobody has described this for the unit, so it has to prove itself. Test pictures are drawn unseen and every dot is compared. Then it is timed beside the
-other way, and stays only if it is faster (`data\share-good`, `share-bad`). If a start ends badly twice while it is new, it is not used again.
+other way, and stays only if it is faster (`data\share-good`, `share-bad`). If a start ends badly twice while it is new, it is not used again: that is `share_trial` in `trials.c`, whose
+thread writes the files, as the drawing thread is not to wait for the disk. How far this has come is one state, `stage` in `screen.c`.
 With the format that `GraphicsLib.dll` says, a car found every dot wrong and went on in the other way. With 2 (0.3.4)
 every dot was right, and a picture took 2.9 ms of the drawing thread instead of 13.3.
 
@@ -248,8 +255,8 @@ the changes below it has run in an XC40 too.
   connects. The car's `DipoClient.dll` does not, so a piece of code is put into `DiPO.exe`'s memory, and two pointers in the library's server, which
   it calls on the way, lead there. It adds the second screen, answers the iPhone's request for stream 111, reads that, has the library's own functions
   decrypt it, and puts it into a ring. Before this, the places of the library that are used are compared by a checksum (`into.c`).
-* **Decoding** (`map_video.c`, `h264/`): on the processor, with FFmpeg's decoder, so that the video chip is CarPlay's alone. `dim_way(1)` has the chip do it.
-* **Drawing** (`display.c`). The driver display's map is a layer of the unit's display chip. Its two addresses are led to memory of our own, and
+* **Decoding** (`map_video.c`, `map_soft.c`, `h264/`): on the processor, with FFmpeg's decoder, so that the video chip is CarPlay's alone. `dim_way(1)` has the chip do it.
+* **Drawing** (`display32.c`, on a 3.0 `display30.c`; `chip32.c` reads the chip). The driver display's map is a layer of the unit's display chip. Its two addresses are led to memory of our own, and
   back at the end. The car goes on drawing its map, unseen.
 
 **No picture may be left out.** The iPhone sends one whole picture by itself, the first. If it is gone, as when the app is opened while the iPhone is
@@ -312,9 +319,11 @@ The last row is what this core did for both before. The newer way writes to `INP
 
 In the code, what is done differently is in files of its own, and `carplay.c` does not ask which unit it is on: [core/car32.c](../core/car32.c) and [core/car30.c](../core/car30.c) have what differs in talking with
 `DiPO.exe` (`car` in [core/car.h](../core/car.h)), [core/rejoin30.c](../core/rejoin30.c) has an iPhone connect once more, and [core/plane.c](../core/plane.c) with [core/graph30.c](../core/graph30.c) what differs in decoding and showing (`picture_way` in
-[core/internal.h](../core/internal.h)). The main loop, `run()`, is compiled once for each of the two ways from the same source, and which one runs is chosen once, when
+[core/internal.h](../core/internal.h)). What the two ways are is spelled out in [core/both.h](../core/both.h), so that the compiler knows it: the main loop, `run()`, and the ring's are compiled once for each of them from the same source, and which one runs is chosen once, when
 `DiPO.exe` has been recognised. So a 3.2 does no work for a 3.0 in it. Places and numbers are in `BUILDS`. The tile is not there: the
 video plane is used in full view only.
+
+The iPhone sends each unit of a picture with its length in front, and the 3.0's decoder wants them just so. So they stay there (`picture_way.lengths`); on a 3.2 start codes take their place.
 
 What is on the display is one state, `display` in `graph30.c`: `OFF` → `RISING` → `UP` → `LEAVING` → `OFF`, and `COVERED` from any of them when something else takes the display. The display
 tells nobody that its mode has changed, as far as we know, so that is read ten times a second. A mode that is neither ours nor the one from before counts as somebody else's for as long as it stays.
@@ -415,7 +424,7 @@ shown (`WAY_ORDER`). Nothing in the renderer is changed, and it goes on alone wh
 It is tried only after the thread that draws has gone well once, so from the next start or connection on. If the pictures pile up, this goes first, then each second picture, and the thread last.
 There is no switch for it. The `[direct]` lines in the log say what it does.
 
-**It is tried first, and given up if it does not go well** ([core/plane.c](../core/plane.c)). `data\draw-try` is there until it has gone well for 20 seconds, once. If a start finds it, that run does without, and after the
+**It is tried first, and given up if it does not go well** ([core/plane.c](../core/plane.c), [core/trials.c](../core/trials.c)). `data\draw-try` is there until it has gone well for 20 seconds, once. If a start finds it, that run does without, and after the
 second time all later ones do (`data\draw-old`). It is also given up if the filters fail in that time, if the pictures pile up in front of the decoder for 10 seconds, or if the decoder has to wait for each
 picture. Then the iPhone is asked for 30 from its next connection on, and the decoder draws as before. The way straight into the display has the same marks with `direct-`; without it the iPhone is still asked for 60. **The code in this core has only been tested on a PC.**
 

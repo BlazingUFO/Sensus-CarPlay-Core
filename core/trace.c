@@ -24,7 +24,8 @@ static moment rough = { .name = "roughest" }, smooth = { .name = "smoothest" };
 static moment *writing;
 static u32 next, first_at, looked_at, written_at, written;
 
-void trace(int what)
+volatile int tracing;
+void trace_note(int what)
 {
   u32 i = __atomic_fetch_add(&put, 1, __ATOMIC_SEQ_CST);
   event[i % KEPT] = GetTickCount() << 4 | (u32)what;

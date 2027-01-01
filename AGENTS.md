@@ -56,10 +56,10 @@ below for each pattern that you need.
 | Which step comes next in a round | A `STEP` function that gives `ON` or `AGAIN`. No deep nesting, no flag that a later line looks at | `carplay.c` |
 | A difference between units | A table of functions and fields; 0 where there is nothing to do | `car_32`, `car_30` |
 | Numbers for each build | A row in a table, found by checksum | `BUILDS` in `dipo.c` |
-| Code of its own for each unit in the busiest loops | One source, built twice with a constant `way` | `read_32()`, `read_30()` in `ring.c` |
+| Code of its own for each unit in the busiest loops | One source, built twice with a constant `way` from `both.h` | `ring_read_32()`, `ring_read_30()` in `ring.c` |
 | Work that is seldom needed | One word that says whether there is any, looked at before the call | `pinch_wakes` |
 | Something to remember for the next start | An empty file, by `has_mark()` and `keep_mark()` | `marks.h` |
-| Something new that may bring the unit down | A mark before, taken away after. If a start finds it, it is not tried again | `try_mark()` in `shared.c` |
+| Something new that may bring the unit down | A mark before, taken away after. If a start finds it, it is not tried again | a `trial` of `trials.h`, `share_trial` in `screen.c` |
 | Slow work: disk, opening a decoder | A thread of its own. Never on Qt's drawing thread | `log.c`, `plane.c` |
 
 Never:
@@ -78,8 +78,8 @@ Never:
   that is a power of two, so that it holds when the counters begin at 0 again. Say what happens when it is full. See `trace.c` and `log.c`.
 - **From one thread to another** goes through a lock held for a few lines (`video.c`) or an atomic counter (`trace.c`). `volatile` alone is only for a single
   word that one side writes. Say in a comment which thread owns what.
-- **Pictures are not passed on, their numbers are.** The drawing thread keeps the one it shows, and the writer takes one that nobody looks at: `to_fill()` in
-  `video.c`. Copy each picture once at most.
+- **Pictures are not passed on, their numbers are.** The drawing thread keeps the one it shows, and the writer takes one that nobody holds: `pictures_fill()` in
+  `pictures.c`. Copy each picture once at most.
 - **Read `DiPO.exe`'s memory once in each look,** into `dipo` (`dipo_read()`), and decide from that. What lies side by side is read in one go. Right before
   you write, read again what it depends on.
 - **Structures shared with another program** have a check of their size or places when they are compiled, like `counters_check` in `map.c`.
@@ -89,7 +89,7 @@ Never:
 
 - **The work grows with what is new,** never with how long the app runs or how much there is in all. Nothing new: return first, before anything else, as
   `ring_read()` and `watch()` do.
-- **Use what the data says.** The pictures come with their lengths, so `h264_take()` goes from one to the next. Looking for start codes was 92 % of all code run.
+- **Use what the data says.** The pictures come with their lengths, so `h264_take()` goes from one to the next, and an IHU 3.0's keep them (`h264_take_as_is()`). Looking for start codes was 92 % of all code run.
 - **One pass, whole rows or blocks.** Never dot by dot, and never a call for each byte. Memory that is not cached is read in large pieces (`copy_large()`), and
   colours are converted sixteen dots at a time (`convert.c`).
 - **Compare times by their difference,** `now - since > SOME_MS`, with `u32`, as the clock begins at 0 again. Read the clock once in each round and pass it on.

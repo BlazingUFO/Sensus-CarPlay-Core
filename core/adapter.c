@@ -60,13 +60,13 @@ static void meets(void)
 }
 
 /* ---- what carplay.c asks and tells ---- */
-int adapter_has_it(void) { return next.state && !next.ran && dipo.session == 4 && dipo.stream; }
+int adapter_has_it(void) { return next.state && !next.ran && dipo.session == STARTED && dipo.stream; }
 int adapter_comes(void) { return next.state == LET_GO; }
 void adapter_waited(void) { if (phone.is == UNKNOWN && !phone.sent) phone.is = IPHONE; }
 void adapter_asked(int had) { if (had) is_adapter("it has taken the screen by itself, and is not asked"); next_to(NOTHING, 0); }
 void adapter_gone(int ends) { next_to(NOTHING, 0); turn_not_ahead(ends); if (!ends) phone.is = UNKNOWN; }
 
-static int may_return(void) { return met && phone.is != IPHONE && dipo.session == 4 && calm(); }
+static int may_return(void) { return met && phone.is != IPHONE && dipo.session == STARTED && calm(); }
 void adapter_returns(u32 now) { if (may_return()) ahead(RETURNS, now, "the car has taken the screen"); }
 int adapter_lets_go(u32 now, int seen)
 {
@@ -93,7 +93,7 @@ static int begins(u32 now, int here)
     ahead(RETURNS, now, "the phone is to be asked");
     return 1;
   }
-  int connects = dipo.session == 3 || (turn_connected && (int)(now - turn_connected) < FRESH_MS);
+  int connects = dipo.session == COMING || (turn_connected && (int)(now - turn_connected) < FRESH_MS);
   if (phone.is != UNKNOWN || !here || !connects || dipo.stream || dipo.owner != OWNER_CAR || !ring_open()) return 0;      /* the ring: a stream begins with its only whole picture */
   ahead(CONNECTS, now, "one connects while this app is on the screen");
   return 1;
