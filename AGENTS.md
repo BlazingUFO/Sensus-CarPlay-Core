@@ -78,8 +78,8 @@ Never:
   that is a power of two, so that it holds when the counters begin at 0 again. Say what happens when it is full. See `trace.c` and `log.c`.
 - **From one thread to another** goes through a lock held for a few lines (`video.c`) or an atomic counter (`trace.c`). `volatile` alone is only for a single
   word that one side writes. Say in a comment which thread owns what.
-- **Pictures are not passed on, their numbers are.** The drawing thread keeps the one it shows, and the writer takes one that nobody looks at: `to_fill()` in
-  `video.c`. Copy each picture once at most.
+- **Pictures are not passed on, their numbers are.** The drawing thread keeps the one it shows, and the writer takes one that nobody holds: `pictures_fill()` in
+  `pictures.c`. Copy each picture once at most.
 - **Read `DiPO.exe`'s memory once in each look,** into `dipo` (`dipo_read()`), and decide from that. What lies side by side is read in one go. Right before
   you write, read again what it depends on.
 - **Structures shared with another program** have a check of their size or places when they are compiled, like `counters_check` in `map.c`.

@@ -154,6 +154,8 @@ in a car. The decoder needed up to a tenth of a second to come to the first one,
 ## 4. Decoding and drawing
 
 * The decoder is the car's: Renesas OpenMAX IL, `libomxr_core.dll`, component `OMX.RENESAS.VIDEO.DECODER.H264`.
+* **Who holds a picture** is in [core/pictures.c](../core/pictures.c), once for the middle screen and once for the map: being written, the newest, on the screen, on it until just now.
+  One that nobody holds is written again, or goes back to the decoder if it is one of its own buffers.
 * **Redraw on arrival.** Each decoded picture calls `video_came`. The example passes a queued Qt signal on to the window's thread, one at a time.
   There is no timer in between.
 * **Copying.** The decoder's memory is slow to read. `copy_large()` reads 64 bytes with each access. As this may differ between head units,
