@@ -1,6 +1,7 @@
 /* ring.c - see ring.h. A record is its length, the data, and zeros up to a multiple of 4; it goes on at the start of the data where it does not
  * fit. Each picture is two records: 8 bytes of time, then H.264. The writer moves `put` on after the length and after the data. */
 #include "h264.h"
+#include "both.h"
 #include "ring.h"
 #include "size.h"
 #include "unit.h"
@@ -94,8 +95,8 @@ int ring_open(void)
 }
 
 
-/* The two below are in the program twice, from this one source: ring_read() gives each its `way` as a constant, so the compiler leaves out of the one for a 3.2 all
- * that asks for way->under, and calls the decoder directly. */
+/* The two below are in the program twice, from this one source, each with its `way` as a constant (both.h), so the compiler leaves out of the one for a 3.2 all
+ * its way does not need, and calls the decoder directly. */
 #define IN_RUN static inline __attribute__((always_inline))
 IN_RUN void show_picture(const picture_way *way, u32 n, u32 now)
 {
@@ -104,9 +105,9 @@ IN_RUN void show_picture(const picture_way *way, u32 n, u32 now)
   h264_take(&i, picture, n);
   if (!i.starts || i.bad) { if (odd++ < 5) { char h[80]; LOGE("[ring] %u bytes that are no H.264: %s", n, hex_text(h, sizeof h, picture, n, 16)); } return; }
   ring_count.pictures++; ring_count.bytes += n; ring_came = now;
-  if (way->under) { trace_size(n); trace(PATH_CAME); }
+  if (way->traced) { trace_size(n); trace(PATH_CAME); }
   if (n > ring_count.most) ring_count.most = n;
-  if (way->under && dipo.status <= SAID_CALL) return;    /* nothing is opened beside the camera there: it has the same video surface. Nor shown during a call, when an iPhone can take the screen by itself */
+  if (way->camera_waits && dipo.status <= SAID_CALL) return;      /* nothing is opened beside the camera there. Nor shown during a call, when an iPhone can take the screen by itself */
   if (i.sps) {
     h264_sps s;
     char h[200];
@@ -127,7 +128,7 @@ IN_RUN void show_picture(const picture_way *way, u32 n, u32 now)
 
 /* How long the unit's player has to have left the ring alone before it is emptied. Once is enough to know it, or if it has been ended by us: a moving
  * map fills the ring within a second on a 3.0 (96 % were seen), so there it is way->again_ms from then on. */
-enum { IDLE_MS = 1000 };
+enum { IDLE_MS = 1000, PLAYER_MS = 2000 };             /* PLAYER_MS: so long the unit's player has for its first picture */
 IN_RUN void read_on(const picture_way *way, u32 now)
 {
   u32 end = seen, behind = (ring->put - at + RING) % RING;
@@ -145,8 +146,8 @@ IN_RUN void read_on(const picture_way *way, u32 now)
   if (!begun) {                                        /* the unit's player goes first: it gets its decoder before we ask for one */
     was_behind = behind;
     if (behind && !first_seen) { first_seen = now; got_moved = now; LOG("[ring] something comes"); }
-    /* on a 3.0 that player is ended for our picture anyway, and at 60 a second the ring is full before the two seconds are over */
-    if (!first_seen || (now - first_seen < 2000 && !(way->under && ring->used > RING / 4 * 3))) return;
+    /* at 60 a second the ring is full before the two seconds are over */
+    if (!first_seen || (now - first_seen < PLAYER_MS && !(way->ends_player && ring->used > RING / 4 * 3))) return;
     LOG("[ring] the unit's player has taken nothing for %u ms", now - first_seen);
     begun = 1;
   }
@@ -162,10 +163,10 @@ IN_RUN void read_on(const picture_way *way, u32 now)
     if ((ring->put - at + RING) % RING < behind) { LOGE("[ring] overtaken by the writer while reading"); at = ring->put; ring_lost = 1; break; }
     behind = (ring->put - next + RING) % RING;
     at = next;
-    if (n != 8) { show_picture(way, n, now); if (way->under) picture_left = 0; } else if (way->under) { trace_stamp(picture); picture_left = time_left(picture); }
+    if (n != 8) { show_picture(way, n, now); if (way->timed) picture_left = 0; } else if (way->timed) { trace_stamp(picture); picture_left = time_left(picture); }
   }
   was_behind = (ring->put - at + RING) % RING;
-  if (ring->used > RING / 2 && now - got_moved > (way->under && (ring_count.freed || way->alone()) ? way->again_ms : IDLE_MS) && was_behind < RING / 4 && unit_locked(ring_lock, 20)) {
+  if (ring->used > RING / 2 && now - got_moved > (way->again_ms && (ring_count.freed || way->alone()) ? way->again_ms : IDLE_MS) && was_behind < RING / 4 && unit_locked(ring_lock, 20)) {
     ring->got = ring->put; ring->used = 0;             /* the unit's player does not read: the writer would wait for it, half a second for each picture */
     SetEvent(ring_event);
     ReleaseMutex(ring_lock);
@@ -173,12 +174,13 @@ IN_RUN void read_on(const picture_way *way, u32 now)
     got_moved = now;
   }
 }
-static __attribute__((noinline)) void read_32(u32 now) { read_on(&video_way, now); }
-static __attribute__((noinline)) void read_30(u32 now) { read_on(&plane_way, now); }
+static const picture_way ON_32 = VIDEO_WAY, ON_30 = PLANE_WAY;
+void ring_read_32(u32 now) { read_on(&ON_32, now); }
+void ring_read_30(u32 now) { read_on(&ON_30, now); }
 void ring_read(const picture_way *way, u32 now)
 {
   if (begun && !ring->used && ring->put == at && seen == at) { got_moved = now; return; }      /* nothing has come: most rounds */
-  if (way->under) read_30(now); else read_32(now);
+  way->read(now);
 }
 
 void ring_rest(u32 ms) { if (ring) WaitForSingleObject(ring_news, ms); else Sleep(ms); }

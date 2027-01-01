@@ -123,7 +123,7 @@ static DWORD fingers(void *unused)
     }
     before = whole(t[n - 1].time); named_at = now; done = presses; waits = 0; outside = 0;
     if (!named++) log_sync();
-    if (carplay_plane) trace(PATH_FINGER);
+    trace(PATH_FINGER);
     /* shortcut: of a touch during which the 16 bits begin anew, what came after that and before this call is left out; matters once in thousands */
     int e = name_finger(1, &t[from].finger, t[from].time);
     fingered.settled = 0;                                  /* it empties the list */

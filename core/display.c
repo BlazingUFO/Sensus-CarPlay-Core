@@ -15,7 +15,7 @@
  * All of this is an IHU 3.2's. display30.c has what a 3.0 needs.
  *
  * Nothing here runs before it is asked for. From Lysview 2.0 by Zephyre195, without its other pictures; how often it draws is map.c's map_gap(). */
-#include "internal.h"
+#include "car.h"
 
 volatile int display_state;                            /* DISPLAY_... */
 unsigned display_drawn, display_ms;                    /* for the log: how often it was drawn, and all the time that took */
@@ -132,7 +132,6 @@ static int planes(plane *p, int tell)
 /* ---- drawing over the other screens ---- */
 static struct { u32 at, bytes, stamp; u8 *va, *old; } buffer[MOST_BUFFERS];
 static int buffers;
-static volatile int wanted;                            /* what display_show was last called with */
 
 static u32 colour(int kind, int r, int g, int b)
 {
@@ -213,7 +212,7 @@ static int aside_never;
 
 static int ours(u32 at) { return at == aside.at || at == aside.at + aside.room; }
 static void lead(volatile u32 *reg, u32 first, u32 second) { reg[0] = first; reg[1] = second; }      /* DSA0R, DSA1R: taken over by the chip between two pictures */
-void display_crashed(void) { display30_crashed(); if (aside.on) { lead(aside.reg, aside.was[0], aside.was[1]); aside.let_go = 1; } }      /* if the program goes on after all, show_thread() leads it aside again */
+void display_crashed(void) { display30_crashed(); if (aside.on) { lead(aside.reg, aside.was[0], aside.was[1]); aside.let_go = 1; } }      /* if the program goes on after all, display32_run() leads it aside again */
 
 static int in_use(int layer)
 {
@@ -387,17 +386,17 @@ static void put_back(void)
   }
 }
 
-static DWORD show_thread(void *unused)
+int display32_run(const volatile int *wanted, int what)
 {
   static plane p[MOST_PLANES];
   u32 window = 0, taken = 0, before[MOST_PLANES] = { 0 }, began = GetTickCount(), drawn = 0, changed = 0, spent = 0, number = 1, seen = 0, last = 0, cost = 0, shown = 0;
-  int what = (int)(u32)unused, there = 0, end = DISPLAY_OFF;      /* not `wanted`, which may be another by now */
+  int there = 0, end = DISPLAY_OFF;
   touch_stack(8);
   ready_plane = -1;
   planes(p, 1);
   for (;;) {
     u32 t = GetTickCount();
-    if (wanted != what) break;
+    if (*wanted != what) break;
     if (t - window >= 10000) { window = t; aside.again = 0; aside.tries = 0; }      /* only a car that does it all the time is given way to */
     const u8 *y = 0, *uv = 0;
     unsigned newest = map_pictures;
@@ -454,11 +453,11 @@ static DWORD show_thread(void *unused)
   }
   put_back();
   LOG("[screen] over: drawn %u times in %u ms, the car's own picture changed %u times in %u ms; it took the layer back %u times", drawn, spent, changed, GetTickCount() - began, taken);
-  display_state = end;
-  return 0;
+  return end;
 }
 
-static DWORD show30_thread(void *what) { display_state = display30_run(&wanted, (int)what); return 0; }
+static volatile int wanted;                            /* what display_show was last called with */
+static DWORD show_thread(void *what) { display_state = dipo_at->kind->way->map_show(&wanted, (int)what); return 0; }
 
 void display_show(int what)                            /* 0: off, 1: the iPhone's map */
 {
@@ -466,6 +465,6 @@ void display_show(int what)                            /* 0: off, 1: the iPhone'
   if (display_state > 0) return;
   wanted = what;
   display_state = what;
-  HANDLE thread = thread_start("driver display", carplay_plane ? show30_thread : show_thread, (void *)what, 0, 252);
+  HANDLE thread = thread_start("driver display", show_thread, (void *)what, 0, 252);
   if (thread) CloseHandle(thread); else display_state = DISPLAY_NONE;
 }

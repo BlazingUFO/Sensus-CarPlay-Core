@@ -80,6 +80,7 @@ void video_push(const u8 *p, u32 n, u32 ts, u32 types)
 }
 
 int video_room(void) { return SLOTS - (int)(slot_in - slot_out); }
+int video_waits(void) { return (int)(slot_in - slot_out); }
 
 /* ---- the decoder ---- */
 static struct {
@@ -357,9 +358,9 @@ static omx_buffer *free_input(void)
 /* one picture, or the stream's settings and the picture after them: in pieces if it is larger than a buffer */
 static int give(const u8 *a, u32 an, const u8 *b, u32 bn, u32 ts, u32 types)
 {
+  (void)types;
 #ifdef SECOND
   if (soft.on) {
-  (void)types;
     int good = soft_give(a, an, b, bn, ts, types);
     if (good) { fed++; fed_bytes += an + bn; }         /* also what decoder() logs the first pictures by */
     return good;

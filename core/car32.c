@@ -1,5 +1,6 @@
 /* car32.c - how DiPO.exe of an IHU 3.2 is dealt with, where it is more than a place or a number (those are in BUILDS, dipo.c), and how its pictures are shown: video.c and screen.c */
 #include "adapter.h"
+#include "both.h"
 #include "size.h"
 #include "turn.h"
 
@@ -51,8 +52,5 @@ static int taken_32(u32 in)
   return in == SAID_CARPLAY ? TAKE_DONE : TAKE_FAILED;
 }
 
-static unsigned drawn(void) { return screen_drawn; }
-enum { END_ROUNDS = 250 };                             /* 5 s. More than menu_call() needs to take a call back: if the app is gone before, DiPO.exe waits for its second signal for ever */
-static int waits(void) { return VIDEO_SLOTS - video_room(); }
-const picture_way video_way = { 0, 15, 3000, 0, END_ROUNDS, video_start, video_push, video_room, video_stop, video_closed, waits, drawn, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
-const car car_32 = { "IHU 3.2", &video_way, 1, 1, 0, 1, 1, told_32, told_forget, allow_32, taken_32, 0, 0, 0 };
+const picture_way video_way = VIDEO_WAY;
+const car car_32 = { .name = "IHU 3.2", .run = carplay_run_32, .way = &video_way, .words = 1, .guides = 1, .unasked = 1, .player_stays = 1, .told = told_32, .told_forget = told_forget, .allow = allow_32, .taken = taken_32 };

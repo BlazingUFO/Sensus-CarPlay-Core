@@ -54,6 +54,7 @@ static lock drawing;
 static int begun, closed;
 static void (*gl_finish)(void);
 volatile unsigned screen_drawn;
+unsigned screen_shown(void) { return screen_drawn; }
 
 /* ---- where the time goes, and the faster way ----
  * The graphics may still be reading the last picture when the next one is written over it, and then one waits for the other. With a few

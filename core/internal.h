@@ -20,7 +20,9 @@ enum { PATH_CAME, PATH_IN, PATH_OUT, PATH_SKIPPED, PATH_DRAW, PATH_SEEN, PATH_FI
                                                         * decoder; come out of it; made way for a newer one; is drawn; is on the screen. A finger; Mjolnir's own window is drawn; the log is written to the disk. BACK: the
                                                         * call into the decoder has come back; WAY: another way of drawing; DRAW_OLDER: like DRAW, but not the newest one; UNEVEN: right after SEEN, the movement up to
                                                         * that one was too short or too long for the time it took, see ways.c */
-void trace(int what);                                  /* from any thread, never waits */
+extern volatile int tracing;                           /* picture_way.traced of this unit. 0: nothing is noted */
+void trace_note(int what);
+static inline void trace(int what) { if (tracing) trace_note(what); }      /* from any thread, never waits */
 void trace_stamp(const void *eight);                   /* the time that comes with a picture, before PATH_CAME */
 void trace_size(unsigned bytes);                       /* of the same picture */
 void trace_watch(u32 now, int last);                   /* judges and writes; carplay.c's thread */
@@ -119,9 +121,10 @@ void memory_unmap(u8 *va);
 void piece_end(piece *p);
 void display_crashed(void);                            /* the car's own picture back, before anything else */
 void display_show(int what);
+int display32_run(const volatile int *wanted, int what);      /* picture_way.map_show of an IHU 3.2 */
 
 /* ---- display30.c ---- */
-int display30_run(const volatile int *wanted, int what);
+int display30_run(const volatile int *wanted, int what);      /* picture_way.map_show of an IHU 3.0 */
 void display30_crashed(void);
 
 /* ---- convert.c ---- */
@@ -136,16 +139,28 @@ void video_push(const u8 *p, u32 n, u32 ts, u32 types);     /* types: h264_info.
  * decoder needed up to a tenth of a second to come to the first one, the ring has room for 450 KB, and its writer does not wait for us. So all has to be out of there in time. Memory is taken for as many as have waited at once */
 enum { VIDEO_SLOTS = 128, MAP_SLOTS = 32 };
 int video_room(void);                                  /* how many more video_push takes now */
+int video_waits(void);                                 /* how many wait */
 void video_stop(void);
 void video_closed(void);                               /* waits until it is */
 void map_closed(void);
 
 /* ---- how the middle screen's pictures are decoded and shown. One for each kind of unit; car32.c and car30.c say which one it is, and no other file knows more of it than this ---- */
 typedef struct {
-  int under;                                           /* 1: it shows them under the window and by itself, and in full view only: carplay_plane. It has the camera's own surface then, so it is let go of before the camera comes */
+  int under;                                           /* 1: it shows them under the window and by itself: carplay_plane. It has to be told where (place) */
+  int full_only;                                       /* 1: in full view only, not in the tile */
+  int camera_waits;                                    /* 1: it has the camera's own surface, so it is let go of before the camera comes, and nothing is opened beside that */
+  int ends_player;                                     /* 1: the unit's own player is ended for it: with the ring nearly full, that one is not waited for */
+  int stops_anew;                                      /* 1: what still waits for the decoder is thrown away when CarPlay is asked for once more */
+  int shown_only;                                      /* 1: video_pictures are those that have been on the screen. How many were decoded is not known */
+  int traced;                                          /* 1: the way of each picture is noted (trace.c) */
+  int timed;                                           /* 1: push wants to know when each picture is to be seen: picture_left */
+  int round_ms;                                        /* so long carplay.c waits between two rounds while there is something to show */
+  u32 map_fps;                                         /* so many pictures a second of the map for the driver display it can do beside its own, whatever was chosen; 0: as many as were chosen */
+  void (*read)(u32 now);                               /* ring_read() with this way as a constant */
+  int (*map_show)(const volatile int *wanted, int what);      /* shows that map on the driver display of its kind of unit until `wanted` is not `what` any more. Gives DISPLAY_OFF, or DISPLAY_NONE */
   int block;                                           /* the sizes that it is told are whole blocks, of this + 1 */
   u32 first_ms;                                        /* how long the first picture may take while pictures come */
-  u32 again_ms;                                        /* if `under`: how long the unit's own player has to have left the ring alone, once that is known */
+  u32 again_ms;                                        /* 0: the same each time. How long the unit's own player has to have left the ring alone, once that is known */
   int end_rounds;                                      /* how long the app's end waits for the car, in 20 ms */
   void (*start)(int width, int height, int crop_x, int crop_y, int crop_w, int crop_h);     /* a new stream */
   void (*push)(const u8 *p, u32 n, u32 ts, u32 types);
@@ -154,7 +169,7 @@ typedef struct {
   void (*closed)(void);                                /* the app ends: waits until all is given back */
   int (*waits)(void);                                  /* how many whole pictures wait for the decoder */
   unsigned (*shown)(void);                             /* pictures that have been on the screen */
-  /* only if `under`: */
+  /* 0 where there is nothing to do: */
   void (*found)(void);                                 /* the unit is known now. Before anything else */
   u32 (*fps)(void);                                    /* how many pictures a second the iPhone is asked for; after a change: carplay_rate() */
   void (*round)(int looked);                           /* now and then; looked: at least five times in a second */
@@ -165,7 +180,7 @@ typedef struct {
   int (*wants_key)(void);
   int (*alone)(void);                                  /* the unit's own player has been ended */
 } picture_way;
-extern const picture_way plane_way;                    /* plane.c and graph30.c: an IHU 3.0. That of a 3.2 is in car32.c */
+extern const picture_way plane_way;                    /* an IHU 3.0. What both are is in both.h */
 void copy_large(u8 *to, const u8 *from, u32 n);        /* memory that is not cached, a multiple of 4 */
 void video_drawn(void);                                /* the picture that video_take gave has been drawn: for the log */
 u32 video_waited(void);                                /* how long ago, in ms, that picture came out of the decoder and was copied */
@@ -199,6 +214,10 @@ u8 *shared_memory(int which);
 void shared_end(void);                                 /* nothing may be drawn from them any more */
 void *image_make(u32 at, int rows);                    /* of memory with rows of SHARE_ROW bytes */
 void image_end(void *image);
-/* screen.c */
+/* ---- ring.c ---- */
+void ring_read_32(u32 now), ring_read_30(u32 now);      /* picture_way.read: all that has come goes to the decoder */
+
+/* ---- screen.c ---- */
+unsigned screen_shown(void);                           /* screen_drawn */
 void screen_end(void);
 void screen_buffers_gone(void);                        /* on the decoder's thread: returns once nothing is drawn from its buffers any more */

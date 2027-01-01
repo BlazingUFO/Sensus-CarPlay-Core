@@ -6,7 +6,7 @@
  * Everything runs on carplay.c's thread and is in memory only: when the unit restarts, it is as it was. The code stays in DiPO.exe when
  * the app ends, as the iPhone is connected with it; the next start finds it there. If the iPhone cannot connect with it three times, or the unit went
  * down twice right after it had connected, it is turned off by itself. Nothing of this runs before dim_map() is called. */
-#include "internal.h"
+#include "car.h"
 #include "h264.h"
 #include "inside.h"
 
@@ -15,10 +15,7 @@ static volatile int on, changed, looks_new;            /* from the page */
 enum { LOOK_STEPS = 1, LOOK_ALL };                     /* looks_new: only the zoom or the size, or the address too */
 static int stream_now(void);
 static int strikes, slow;                              /* see dim_watch */
-/* An IHU 3.0 has one decoder, which the middle screen needs, and a weak processor: 14 to 15 a second went well in a car when 15 were asked for, and of 30 it drew 10
- * (Stormbreaker 0.1.8 and 0.1.12). Whatever is chosen counts as "on" there */
-enum { RATE_30 = 15 };
-static u32 asked_rate(void) { return carplay_plane ? RATE_30 : (u32)dim_rate; }
+static u32 asked_rate(void) { u32 most = dipo_at->kind->way->map_fps; return most ? most : (u32)dim_rate; }      /* where the unit can do so many only, whatever is chosen counts as "on" */
 enum { MAP_W = 640, MAP_H = 384 };                     /* the rows of the driver display that can be seen, in whole blocks of 16 */
 static u32 there;                                      /* where our memory is in DiPO.exe (into.c), once it is ready for the map */
 static struct { u32 infos, sessions, setups, asked, came, ended, bad, port, error, sealed; } is, was;
@@ -227,7 +224,7 @@ static void look_anew(void)
 }
 void map_look_new(int all) { if (all) looks_new = LOOK_ALL; else if (!looks_new) looks_new = LOOK_STEPS; }
 
-int map_gap(void) { return dim_rate > 30 && !carplay_plane ? 15 : 30; }  /* ms from one picture on the driver display to the next, at least: its chip takes over a new one 60 times a second */
+int map_gap(void) { enum { GAP_60 = 15, GAP_30 = 30 }; return asked_rate() > 30 ? GAP_60 : GAP_30; }      /* ms from one picture on the driver display to the next, at least: its chip takes over a new one 60 times a second */
 
 /* The middle screen comes first. Step 1: the map is not drawn any more, and the car's own is there again. Step 2: it is not decoded any more
  * either, which is not to be undone before the iPhone connects anew. */

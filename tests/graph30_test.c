@@ -28,7 +28,8 @@ void log_line(int level, const char *f, ...)
 }
 static char path[1 << 14];                             /* what trace.c would be told */
 static volatile int came_back;                         /* from the decoder: that is told beside what the thread that draws tells, so its place is not known */
-void trace(int what) { size_t n = strlen(path); if (n + 2 < sizeof path) { if (what == PATH_BACK) { came_back++; return; } if (what == PATH_UNEVEN) return; path[n] = "cioxdsfwlLbyD"[what]; path[n + 1] = 0; } }
+volatile int tracing = 1;
+void trace_note(int what) { size_t n = strlen(path); if (n + 2 < sizeof path) { if (what == PATH_BACK) { came_back++; return; } if (what == PATH_UNEVEN) return; path[n] = "cioxdsfwlLbyD"[what]; path[n + 1] = 0; } }
 static size_t synced;                                 /* how much of `said` was on the disk */
 void log_sync(void) { synced = strlen(said); }
 int fmt(char *out, int cap, const char *f, ...) { va_list a; va_start(a, f); int n = vsnprintf(out, (size_t)cap, f, a); va_end(a); return n; }
@@ -490,6 +491,8 @@ u32 picture_left;
 #define lock_init(l) ((l)->cs[0] = (int)CreateMutexW(0, 0, 0))
 #define lock_in(l) WaitForSingleObject((HANDLE)(l)->cs[0], INFINITE)
 #define lock_out(l) ReleaseMutex((HANDLE)(l)->cs[0])
+void ring_read_30(u32 now) { (void)now; }
+int display30_run(const volatile int *w, int what) { (void)w; (void)what; return 0; }
 #include "../core/plane.c"
 #undef shown
 #undef seen
@@ -563,7 +566,7 @@ static int stream_up(int state_is)                     /* a new start of the pro
   plane_way.found(); plane_way.anew();
   slice[4] = 0x65;
   if (!from_ring(stream, (u32)settings_of(748, 856), 1) || !from_ring(slice, sizeof slice, 0)) return 0;
-  return until(&joined, 1, 3000) && until_state(G30_PICTURE, 3000);      /* round_() asks judge() only from then on */
+  return until(&joined, 1, 3000) && until_state(G30_PICTURE, 3000);      /* plane_round() asks judge() only from then on */
 }
 static void stream_down(void) { plane_way.stop(); plane_way.place(0, 0, 0, 0); for (int i = 0; i < 100 && shut_for != asked; i++) Sleep(20); }
 static void piles(int on) { if (on) ADD(whole, PILE + 1); else ADD(whole, -(PILE + 1)); }

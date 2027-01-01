@@ -3,8 +3,8 @@
  *
  *   carplay.c -> the queue in graph30.c -> [graph thread] -> the unit's filters
  *
- * Joining the filters can take seconds, so it is done on a thread of its own. The queue takes pictures from start() on. */
-#include "internal.h"
+ * Joining the filters can take seconds, so it is done on a thread of its own. The queue takes pictures from plane_start() on. */
+#include "both.h"
 #include "graph30.h"
 
 /* ---- 60 pictures a second, and a thread that only draws (graph30.c). Without that thread the display shows fewer if more come than 30: the decoder and the
@@ -46,14 +46,14 @@ static void found_one(trial *t)
   }
   if (has_mark(t->old)) t->off = 1;
 }
-static void found(void)                                /* before any iPhone is told anything by this run */
+void plane_found(void)                                /* before any iPhone is told anything by this run */
 {
   graph30_check();
   found_one(&own); found_one(&direct);
   if (own.off) graph30_own_drawing = 0;
   LOG("[plane] %d pictures a second are asked for%s", graph30_own_drawing ? FPS_QUICK : FPS_SAFE, !graph30_own_drawing || direct.off ? "" : own.proven ? ", straight into the display if that is possible" : ", straight into the display later");
 }
-static u32 fps(void) { return graph30_own_drawing ? FPS_QUICK : FPS_SAFE; }
+u32 plane_fps(void) { return graph30_own_drawing ? FPS_QUICK : FPS_SAFE; }
 static int try_one(trial *t)                           /* 0: it cannot be marked, so it is not tried */
 {
   if (t->proven || t->trying) return 1;
@@ -143,7 +143,7 @@ static void judge(u32 now, int state)                  /* carplay.c's thread, so
   }
 }
 
-static void round_(int looked)                         /* counts the pictures, and sees whether the filters still work */
+void plane_round(int looked)                         /* counts the pictures, and sees whether the filters still work */
 {
   if (looked) graph30_tidy();
   if (!joined) return;
@@ -161,7 +161,7 @@ static void round_(int looked)                         /* counts the pictures, a
 static void let_go(void)
 {
   if (!joined) { try_ends(); return; }
-  round_(0);                                           /* the last ones count too */
+  plane_round(0);                                           /* the last ones count too */
   lock_in(&lk); joined = 0; lock_out(&lk);
   if (!graph30_close()) { LOGE("[plane] the unit's filters do not let go: %s", graph30_error()); video_failed = 1; }
   ways_end();
@@ -202,7 +202,7 @@ static DWORD plane(void *unused)
   return 0;
 }
 
-static void start(int w, int h, int x, int y, int cw, int ch)
+void plane_start(int w, int h, int x, int y, int cw, int ch)
 {
   (void)y; (void)ch;
   if (!work) {
@@ -224,19 +224,19 @@ void plane_stop(void)
   lock_in(&lk); wanted = 0; asked++; graph30_expect(0, 0); lock_out(&lk);
   SetEvent(work);
 }
-static void closed(void)
+void plane_closed(void)
 {
   enum { MOST_MS = 11000 };                            /* joining is not broken off, and has ten seconds itself */
   u32 t = GetTickCount();
   if (work) {
-    stop();
+    plane_stop();
     while (shut_for != asked && GetTickCount() - t < MOST_MS) WaitForSingleObject(shut_event, 50);
     if (shut_for != asked) LOGE("[plane] the filters are not let go");
   }
   if (!graph30_end()) LOGE("[plane] the display may not be as it was: %s", graph30_error());
   LOG("[plane] closed, waited for %u ms", GetTickCount() - t);
 }
-static int is_joining(void) { return joining; }
-static unsigned shown(void) { return video_pictures; }
+int plane_joining(void) { return joining; }
+unsigned plane_shown(void) { return video_pictures; }
 
-const picture_way plane_way = { 1, 0, 8000, 100, 550, start, push, graph30_room, stop, closed, graph30_waiting, shown, found, fps, round_, graph30_anew, graph30_place, is_joining, graph30_covered, graph30_wants_key, graph30_alone };
+const picture_way plane_way = PLANE_WAY;
