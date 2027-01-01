@@ -33,8 +33,8 @@ void trace_note(int what) { size_t n = strlen(path); if (n + 2 < sizeof path) { 
 static size_t synced;                                 /* how much of `said` was on the disk */
 void log_sync(void) { synced = strlen(said); }
 int fmt(char *out, int cap, const char *f, ...) { va_list a; va_start(a, f); int n = vsnprintf(out, (size_t)cap, f, a); va_end(a); return n; }
-static int blocks;
-void *ihu_alloc(size_t n) { InterlockedIncrement((LONG *)&blocks); return calloc(1, n); }
+static int blocks, asked_for;                          /* asked_for: so often was memory asked for */
+void *ihu_alloc(size_t n) { InterlockedIncrement((LONG *)&asked_for); InterlockedIncrement((LONG *)&blocks); return calloc(1, n); }
 void ihu_free(void *p) { InterlockedDecrement((LONG *)&blocks); free(p); }
 
 static volatile LONG drawers;                          /* threads that draw, now */
@@ -478,12 +478,9 @@ static void directly(void)
 /* core/plane.c on the real graph30.c, from the program's start on, in the order in which carplay.c's read_ring() uses the two: a picture is only taken
  * out of the ring if there is room for it, and only then is it known that a stream comes. */
 u32 picture_left;
-#define shown plane_shown
 #define seen plane_seen
 #define let_go plane_let_go
 #define show plane_show_
-#define stop plane_stop_
-#define start plane_start_
 #define join plane_join
 #undef lock_init
 #undef lock_in
@@ -494,12 +491,9 @@ u32 picture_left;
 void ring_read_30(u32 now) { (void)now; }
 int display30_run(const volatile int *w, int what) { (void)w; (void)what; return 0; }
 #include "../core/plane.c"
-#undef shown
 #undef seen
 #undef let_go
 #undef show
-#undef stop
-#undef start
 #undef join
 volatile unsigned video_pictures;
 static char marks[200];                                /* the files in data: "name;" for each */
@@ -636,9 +630,11 @@ int main(int argc, char **argv)
         !strcmp(calls, "show 10,56,748,856,0000;disp 3;set 12;place 0,0,748,840;style 0;style 5;pause 2;pause 3;run 2;run 3;"));
   check("the renderer gets the address of column 320, and the decoder's own stays as it was", W.address == picture_address + 320 && !W.order_bad && !W.bad_stream);
   check("while it is up the file holds the display's old mode", file_there && file_word == 2);
+  int memory = asked_for;
   for (int i = 0; i < 5; i++) { picture(0); Sleep(20); }
   Sleep(100);
   check("every picture reaches the renderer", W.last == 6 && graph30_shown() == 6);
+  check("and no memory is asked for with each of them", asked_for - memory <= 1);
 
   calls[0] = 0; the_mode = 7;                           /* the camera, say, takes the display */
   check("another mode on the display: the picture steps aside", until_state(G30_READY, 1000) && until(&file_there, 0, 1000));
