@@ -15,12 +15,18 @@ Item {
     property int layoutState: 0                   // 2: closed on the home screen, 3: open there, 4: full view
     property int car: 0                           // carplay_link in core/carplay_core.h
     property int sum: 0                           // carplay_sum, with car -2: the number of a CarPlay program that is not known
+    property int like: 0                          // with sum, from carplay_other: what has to be reported
+    property int moved: 0
+    property int ui: 0
+    property int code: 0
     property int size: 0                          // carplay_size
     property int live: 0                          // carplay_live
     property int pictureHeight: 0                 // of the iPhone's picture while it is on the screen
     property int under: 0                         // carplay_plane. 1: an IHU 3.0, where the picture lies under this page and only in full view
     signal fullScreenAsked()
     signal command(int what, int value)           // 1: carplay_resize, 2: carplay_show(value), 3: carplay_press, 4: dim_map(value), 5: dim_way(value)
+    function hex(n) { return (n >>> 0).toString(16).toUpperCase() }
+    property string report: [hex(sum), like ? hex(like) + (moved < 0 ? "" : "+") + moved : "NONE", hex(ui), hex(code)].join(" ")
     property bool shown: layoutState === 3 || layoutState === 4
     property bool showing: shown && live === 2 && (full || !under)
     property bool full: layoutState === 4
@@ -40,7 +46,7 @@ Item {
             anchors.centerIn: parent; anchors.verticalCenterOffset: (plane.freeY - plane.safeY) / 2
             width: parent.width - 72; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap
             color: "#ffffff"; font.pixelSize: 32
-            text: plane.car === -3 ? "Another CarPlay app is running. Only one can." : plane.car === -2 ? "This car has another CarPlay program: " + (plane.sum >>> 0).toString(16).toUpperCase() + ". Nothing was changed."
+            text: plane.car === -3 ? "Another CarPlay app is running. Only one can." : plane.car === -2 ? "This car has another CarPlay program: " + plane.report + ". Nothing was changed."
                 : plane.car === -1 ? "The car's CarPlay program is out of reach." : plane.car === 0 ? "Looking for the car's CarPlay program."
                 : plane.live === 3 ? "The iPhone connects once more, for the full view. This takes about 10 seconds." : plane.live === -5 ? "The iPhone did not come back. Unplug it and connect it again."      // car is 1 then
                 : plane.car === 1 ? "Connect the iPhone."

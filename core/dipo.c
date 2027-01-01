@@ -3,9 +3,8 @@
  * All places and names were read out of the programs of an IHU 3.2, and of a 3.0. Before anything is written, the code of the running DiPO.exe is compared with
  * those by a checksum; with one that is not in BUILDS, nothing is done. */
 #include "car.h"
+#include "other.h"
 
-enum { CODE = 0x1E000, CODE_BYTES = 0x1A000 };         /* the functions that were read */
-enum { PLACES = 9 };                                   /* from status to stream: looked for in its code */
 static const car_places BUILDS[] = {
   { 0x4971FD1F, 0xC2ADC, 0xD038C, 0xD0390, 0xD0398, 0xD03A8, 0xD03AC, 0xD03B9, 0xD03BC, 0xD03ED, 0xBF124, 0x3C, 0x2C, 6, 3, 60, &car_32 },
   { 0x0F5D5C05, 0xC2ACC, 0xD037C, 0xD0380, 0xD0388, 0xD0398, 0xD039C, 0xD03A9, 0xD03AC, 0xD03DD, 0xBF124, 0x3C, 0x2C, 6, 3, 60, &car_32 },      /* found by zengchao0215 (Lysview, pull request 2); ui is from its table of imports, where it did not move with the others */
@@ -105,11 +104,11 @@ enum { PART = 1024 };
 static u32 part[PART];                                 /* of the code; for the two below */
 int dipo_checksum(u32 at, u32 bytes, u32 *sum)              /* FNV-1a over 32-bit words. 0: it cannot be read */
 {
-  *sum = 0x811C9DC5u;
+  *sum = SUM_BEGIN;
   for (u32 n; bytes; at += n, bytes -= n) {
     n = bytes < sizeof part ? bytes : sizeof part;
     if (!dipo_peek(at, part, n)) { LOGE("[car] DiPO.exe cannot be read at %x, error %u", at, GetLastError()); return 0; }
-    for (u32 i = 0; i < n / 4; i++) *sum = (*sum ^ part[i]) * 0x01000193u;
+    for (u32 i = 0; i < n / 4; i++) *sum = sum_add(*sum, part[i]);
   }
   return 1;
 }
@@ -123,7 +122,7 @@ static int known(int may_under)
   if (!dipo_checksum(CODE, CODE_BYTES, &sum)) return LINK_CLOSED;
   carplay_sum = sum;
   while (b < end && b->sum != sum) b++;
-  if (b == end) { LOGE("[car] this DiPO.exe is another one: %x. Nothing is changed", sum); return LINK_OTHER; }
+  if (b == end) { LOGE("[car] this DiPO.exe is another one: %x. Nothing is changed", sum); other_read(BUILDS, end - BUILDS); return LINK_OTHER; }
   for (u32 at = CODE; at < CODE + CODE_BYTES; at += sizeof part) {
     if (!dipo_peek(at, part, sizeof part)) { LOGE("[car] DiPO.exe cannot be read at %x, error %u", at, GetLastError()); return LINK_CLOSED; }
     for (int i = 0; i < PART; i++) for (int k = 0; k < PLACES; k++) seen[k] += part[i] == (&b->status)[k];

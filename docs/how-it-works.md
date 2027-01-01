@@ -19,6 +19,7 @@ In the core each job has one file, and only that file knows its details:
 | | |
 |---|---|
 | [core/dipo.c](../core/dipo.c) | finds `DiPO.exe`, knows its build, reads and writes its memory |
+| [core/other.c](../core/other.c) | reads what has to be reported of a `DiPO.exe` that is not known |
 | [core/size.c](../core/size.c) | the picture's size that the iPhone is told |
 | [core/page.c](../core/page.c) | which page the next iPhone is for: this app's, or the car's own CarPlay, which needs the unit's own size |
 | [core/menu.c](../core/menu.c) | the menu's call |
@@ -459,6 +460,23 @@ An iPhone that has gone silent stays so: a further try did not help, also not wi
 The filters, how they are joined and the video plane were worked out by Salru13 for Android Auto+; the credits are in [NOTICE.txt](../NOTICE.txt).
 
 ## Another DiPO.exe
+
+With a build that is not known, `other_read()` ([core/other.c](../core/other.c)) reads the code once and writes nothing to it. What it found is in `carplay_other` and in the log, and the
+example shows it on its page, for the owner to report:
+
+`78D72916 4971FD1F-16 BF124 7FC789C7` (an example: nobody has reported one yet)
+
+| | |
+|---|---|
+| `78D72916` | the checksum of the build, for its row |
+| `4971FD1F-16` | its code uses all nine places of this known build, if each is moved by -16. `NONE`: they are not there, or there is more than one way to move them |
+| `BF124` | `car_places.ui`: what its code has at `0x257D8`, where that of `4971FD1F` has it. Only right if the code is the same. 0 with an IHU 3.0, which has none |
+| `7FC789C7` | the sum of its code without addresses and without how far its jumps out of that code go. **`7FC789C7` is that of `4971FD1F`: with it the code is the same, and the row can be written from this line.** Those of the other three builds are not noted yet, as we do not have their files |
+
+`python3 -I tools/read_dipo.py 78D72916 4971FD1F-16 BF124 7FC789C7` checks such a line and prints the finished row, or says why there is none. Compare the line with the photo once more before you use it.
+A row made in this way has not been tried in a car until an owner says so.
+
+With another last number the code is a different one. The log then has such a sum for each 4 kB of it, which shows where it differs; what differs has to be read in the file.
 
 For another version, these have to be found again, and a row with its checksum added to `BUILDS`:
 

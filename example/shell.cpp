@@ -258,7 +258,10 @@ private:
     if (!video_came) onPicture();                      /* only where its signal could not be connected */
     if (under != carplay_plane) { under = carplay_plane; set("under", under); }
     if (beats++ % 20) return;
-    if (carplay_link == LINK_OTHER) set("sum", (int)carplay_sum);
+    if (carplay_link == LINK_OTHER) {
+      set("sum", (int)carplay_sum);
+      set("like", (int)carplay_other.like); set("moved", carplay_other.moved); set("ui", (int)carplay_other.ui); set("code", (int)carplay_other.code);
+    }
     set("car", carplay_link); set("size", carplay_size); set("live", carplay_live);
     set("dim", dim_state); set("dimRate", dim_rate); set("dimChip", dim_chip); set("route", carplay_route); set("lent", carplay_lent);
     static const char *const LOOK[MAP_LOOKS] = { "mapShow", "mapCard", "mapArrival", "mapZoom", "mapSize" };      /* a page without them has none of it to choose */

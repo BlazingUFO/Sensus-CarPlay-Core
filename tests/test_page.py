@@ -127,6 +127,7 @@ tell(live=3); look("connects once more"); check("it connects once more", "once m
 tell(size=0); tap("touch"); did("a tap sets the size too, if it is not", (1, 1), (2, 1))
 for car, why in ((-1, "out of reach"), (-2, "another CarPlay program"), (-3, "Only one can")): tell(car=car); look("car %d" % car); check(why, why in says(), says())
 tell(car=-2, sum=0xD9E75D0D - (1 << 32)); check("with its number", "D9E75D0D" in says(), says())
+tell(like=0x4971FD1F, moved=-16, ui=0xBF124, code=0xA1B2C3D4 - (1 << 32)); look("another program"); check("and what a row for it needs", "D9E75D0D 4971FD1F-16 BF124 A1B2C3D4" in says(), says())
 clear = lambda: part("box").property("color").alpha() == 0
 tell(car=2, size=2, live=2, pictureHeight=856); did("an iPhone comes in full view: once more", (2, 1)); check("the core draws over the page, which is not see-through", not clear())
 tell(under=1); look("full, an IHU 3.0"); check("on an IHU 3.0 the picture is under the page, which lets it through", clear() and not says(), says())

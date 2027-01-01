@@ -39,4 +39,8 @@ int dipo_alone(void);                                  /* 0: another app on this
 u32 dipo_word(u32 at);
 int dipo_poke_word(u32 at, u32 v);
 int dipo_checksum(u32 at, u32 bytes, u32 *sum);
+enum { CODE = 0x1E000, CODE_BYTES = 0x1A000 };         /* the functions that were read */
+enum { PLACES = 9 };                                   /* of car_places, from status to stream: looked for in its code */
+#define SUM_BEGIN 0x811C9DC5u                          /* FNV-1a over 32-bit words */
+static inline u32 sum_add(u32 sum, u32 word) { return (sum ^ word) * 0x01000193u; }
 u32 dipo_number(void);

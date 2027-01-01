@@ -40,6 +40,9 @@ enum {
 };
 extern volatile int carplay_link;
 extern volatile unsigned carplay_sum;                  /* the checksum of the unit's DiPO.exe once it has been read, also of one that is not known: show it with LINK_OTHER, as it is what has to be reported */
+/* With LINK_OTHER, what a row for that program needs, as far as it could be read: to be shown and reported beside carplay_sum. See "Another DiPO.exe" in docs/how-it-works.md.
+ * like: the sum of the known build whose places fit if they are moved, 0: none; moved: by how much; ui: see car_places; code: the sum of its code without addresses */
+extern struct carplay_other { unsigned like; int moved; unsigned ui, code; } carplay_other;
 extern volatile int carplay_size;                      /* the iPhone's picture. 0: the unit's own size; 1: large from the next connection on; 2: large; 3: the unit's own from the next connection on */
 enum { LIVE_NOT_BACK = -5, LIVE_NO_DECODER, LIVE_NO_PICTURE, LIVE_NO_ANSWER, LIVE_NO_RING, LIVE_NO, LIVE_ASKED, LIVE_YES, LIVE_REJOIN };
 extern volatile int carplay_lent;                      /* 1: the camera, a call or a dark screen has the screen; 2: for three seconds after that. The unit may bring the app back on the home screen */

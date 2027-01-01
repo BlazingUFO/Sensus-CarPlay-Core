@@ -23,6 +23,11 @@ down the head unit. Wasted work shows as stutter.
   before `--accept` is run. Running it to note *less* work is welcome.
 - **The speed check counts work, it does not time it.** Claims about real speed need the times in a log from a car.
 
+## Somebody reports a build that is not known
+
+The app shows such an owner a line like `78D72916 4971FD1F-16 BF124 7FC789C7`. Give it to `python3 -I tools/read_dipo.py`, which prints the finished row for `BUILDS`, or says
+why there is none. Never make up a row or change one until it fits. Read "Another DiPO.exe" in `docs/how-it-works.md` first.
+
 ## These rules are binding
 
 They hold for everyone, and for every line of a change. **A change that breaks one of them is not merged, even if it works and all tests pass.** Only the

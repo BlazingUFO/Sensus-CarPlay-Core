@@ -4,6 +4,9 @@
 A known build: is each of our places used by its code, and is `ui` where its table of imports has it?
 An unknown one: a row to begin with, if all nine places are there when they are moved by the same amount. That is a proposal and no proof: before it goes into the table, the code
 around each place has to be read (docs/how-it-works.md, "Another DiPO.exe").
+
+Or the line that the app shows in a car whose build is not known: python3 -I tools/read_dipo.py 78D72916 4971FD1F-16 BF124 7FC789C7
+It prints the finished row if the code is the same as that of a build that we know, and otherwise says what is missing.
 Nothing is written, and the file of the car stays where it is."""
 import os
 import re
@@ -13,7 +16,8 @@ from collections import Counter
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CODE, CODE_END, PLACES = 0x1E000, 0x38000, ("status", "client", "session", "ask_kind", "screen", "input", "ask", "ask_not", "stream")
-MOST_MOVED = 0x20000
+MOST_MOVED, UI_USED = 0x20000, 0x257D8
+SAME_CODE = {0x4971FD1F: 0x7FC789C7}                   # the sum of its code without addresses, for each build whose file we have read
 
 
 class Program:
@@ -42,6 +46,20 @@ class Program:
         return 0
 
 
+def bare(word, at):
+    """a word of the code without what depends on where things lie, as in core/other.c"""
+    if 0x10000 <= word < 0x100000: return 0
+    if word & 0x0E000000 != 0x0A000000: return word
+    to = at + 8 + 4 * ((word & 0xFFFFFF) - ((word & 0x800000) << 1))
+    return word if CODE <= to < CODE_END else word & 0xFF000000
+
+
+def sum_of(words):
+    total = 0x811C9DC5
+    for w in words: total = (total ^ w) * 0x01000193 & 0xFFFFFFFF
+    return total
+
+
 def table():
     with open(os.path.join(HERE, "core", "dipo.c"), encoding="utf-8") as f: rows = re.search(r"BUILDS\[\] = \{\n(.*?)\n\};", f.read(), re.S)[1]
     out = {}
@@ -51,14 +69,30 @@ def table():
     return out
 
 
+def row_from(line):
+    m = re.fullmatch(r"([0-9A-F]{1,8}) (?:NONE|([0-9A-F]{1,8})([+-]\d+)) ([0-9A-F]{1,8}) ([0-9A-F]{1,8})", line.upper())
+    if not m: sys.exit("this is not the line that the app shows: " + line)
+    total, ui, code, known = int(m[1], 16), int(m[4], 16), int(m[5], 16), table()
+    if total in known: sys.exit("%08X is in the table already" % total)
+    if not m[2]: sys.exit("NO ROW: our places do not fit. Its DiPO.exe is needed")
+    like, moved = int(m[2], 16), int(m[3])
+    if like not in known: sys.exit("NO ROW: %08X is not in the table. Was the line read correctly?" % like)
+    alike = [b for b, s in SAME_CODE.items() if s == code]
+    if not alike: sys.exit("NO ROW: its code is not that of a build whose file we have read, so the places are not proven. Its DiPO.exe is needed")
+    row, kind = known[like]
+    if known[alike[0]][1] != kind: sys.exit("NO ROW: the places are like %08X, but the code is that of %08X. Was the line read correctly?" % (like, alike[0]))
+    print("the same code as %08X: this row goes into BUILDS in core/dipo.c" % alike[0])
+    print("  { 0x%08X, %s, 0x%X, %s, %s }," % (total, ", ".join("0x%X" % (at + moved) for at in row[:9]), ui, ", ".join(["0x%X" % v for v in row[10:12]] + [str(v) for v in row[12:]]), kind))
+
+
 def main():
+    if len(sys.argv) in (2, 5) and not os.path.exists(sys.argv[1]): return row_from(" ".join(sys.argv[1:]))
     if len(sys.argv) != 2: sys.exit(__doc__)
     with open(sys.argv[1], "rb") as f: p = Program(f.read())
     words = [p.word(at) for at in range(CODE, CODE_END, 4)]
-    used, total = Counter(words), 0x811C9DC5
-    for w in words: total = (total ^ w) * 0x01000193 & 0xFFFFFFFF
+    used, total = Counter(words), sum_of(words)
     ui, known = p.slot("dipo_command_request_ui"), table()
-    print("checksum %08X, loaded at %x, ui 0x%X" % (total, p.base, ui))
+    print("checksum %08X, loaded at %x, ui 0x%X; its code without addresses: %08X, and the word at %X is %X" % (total, p.base, ui, sum_of(bare(w, CODE + 4 * i) for i, w in enumerate(words)), UI_USED, p.word(UI_USED)))
     if total in known:
         row, kind = known[total]
         print("in the table, as %s" % kind)
