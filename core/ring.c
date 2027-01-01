@@ -39,7 +39,7 @@ static const volatile u32 *guarded;                    /* once the guard runs: h
  * most urgent one is woken: this one. Two signals are not for it and are given back: "stop", for which the player is waited for, and pictures of
  * the unit's own size. read_on() finds the pictures all the same, as it goes by `put` only. This runs from an iPhone's connection on, as the
  * unit's own CarPlay page may be the one that asks for the pictures. */
-enum { SELDOM_MS = 20, NEWS_MS = 100, LOCK_MS = 1000, AFTER_MS = 10, TIMED_OUT = 258, TIME = 16, GUARDS = 100 };      /* SELDOM: the guard has nothing to do; AFTER: less than one picture at 60 a second; TIME: 8 bytes of it, and its length before. GUARDS: its priority, before the unit's player */
+enum { SELDOM_MS = 20, NEWS_MS = 100, LOCK_MS = 1000, AFTER_MS = 10, TIMED_OUT = 258, TIME = 16, GUARDS = 100 };      /* SELDOM: the guard has nothing to do; AFTER: less than one picture at 60 a second; TIME: 8 bytes of it, and its length before. GUARDS: its priority */
 static u32 slipped;                                    /* so often the unit's player was quicker */
 
 static int first_is_large(void)                        /* at `got`: 8 bytes of time with their length, a picture's length, its first unit's length, that unit */

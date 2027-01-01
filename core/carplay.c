@@ -166,7 +166,7 @@ STEP void speed(const picture_way *way, u32 now)
 /* What DiPO.exe has noted, when there may be something new. 0: DiPO.exe has ended */
 STEP int look_there(const picture_way *way, const rejoin_way *again, u32 now, int wakes, int *once_more)
 {
-  enum { LOOK_MS = 40, LOOK_IDLE_MS = 250 };           /* each look reads DiPO.exe's memory about ten times. 40: two and a half pictures at 60 a second; 250: nobody waits for anything then */
+  enum { LOOK_MS = 40, LOOK_IDLE_MS = 250 };           /* each look reads another program's memory. 40: two and a half pictures at 60 a second; 250: nobody waits for anything then */
   int news = turn_phase >= OURS && turn_news(now);
   if (again && turn_phase == OURS && shot.state != SEEN && dipo.owner == OWNER_PHONE && dipo_word(dipo.screen + SCREEN_OWNER) == OWNER_CAR) news = 1;      /* asked, and it says no: what follows on that is soon */
   if (!news && now - looked < (turn_phase || wakes ? (u32)LOOK_MS : (u32)LOOK_IDLE_MS)) return 1;
@@ -523,7 +523,7 @@ void carplay_under(void) { may_under = 1; }
 void carplay_press(void) { touch_press(); }
 void carplay_end(void)
 {
-  enum { ROUND_MS = 20, REJOIN_MS = 75000 };           /* REJOIN: all that rejoin30.c's steps may take in all: STOP_MS, PAUSE_MS, three times TAKEN_MS or JAM_MS, BACK_MS */
+  enum { ROUND_MS = 20, REJOIN_MS = 100000 };          /* REJOIN: more than rejoin30.c's steps can take in all, which is about 85 s: a key that ends the session 7, STOP_MS, PAUSE_MS, JAM_MS and three tries of 7 each, BACK_MS */
   display_show(0);                                     /* the driver display is the car's again */
   carplay_ending = 1;
   place_under();                                       /* the picture goes at once */

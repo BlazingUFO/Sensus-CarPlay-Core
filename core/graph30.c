@@ -33,7 +33,7 @@
 
 typedef int hr;
 enum { PLANE_MODE = 12, FILM_MODE = 6 };               /* the display's mode with a picture on the video plane; with the unit's own film player */
-enum { CLOSE_MS = 2500, STUCK_MS = 3000, SLOW_MS = 10000 };     /* the longest wait for the end; in a filter longer than this is a hang; the same while joining */
+enum { EACH_MS = 10, CLOSE_MS = 2500, STUCK_MS = 3000, SLOW_MS = 10000 };     /* EACH: between two looks; the longest wait for the end; in a filter longer than this is a hang; the same while joining */
 /* How long a lock is waited for. The queue's is held for some lines only, so only a program that is stuck takes that long: QUEUE where nothing else can be done, GIVE and HIDE where others wait for the one who
  * asks (the stream's thread, whoever takes the picture away), ROOM where the next round can ask again. DISPLAY: the unit's calls that put the picture up or take it away are made with it. OPEN: one opens or closes the filters */
 enum { QUEUE_MS = 1000, GIVE_MS = 100, HIDE_MS = 50, ROOM_MS = 10, DISPLAY_MS = 150, OPEN_MS = 200 };
@@ -1210,7 +1210,7 @@ int graph30_open(int w, int h, int from, int wide, int pw, int ph)
   ReleaseMutex(qm);
   ResetEvent(gone);
   if (!(thread = thread_start("graph", run, 0, 128 * 1024, GRAPH_PRIORITY))) { fail("no thread", 0); ReleaseMutex(cm); return 0; }
-  for (u32 t = GetTickCount(); state == G30_OPENING && GetTickCount() - t < SLOW_MS; ) Sleep(10);
+  for (u32 t = GetTickCount(); state == G30_OPENING && GetTickCount() - t < SLOW_MS; ) Sleep(EACH_MS);
   m = graph30_state();
   ReleaseMutex(cm);
   if (m == G30_OPENING) fail("the unit's filters do not answer while they are joined", 0);
