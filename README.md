@@ -70,7 +70,7 @@ carplay_press();                                    /* from MouseArea.onPressed 
 carplay_end();                                      /* the car gets its own size back */
 
 dim_map(60);                                        /* only if you want the map on the driver display */
-carplay_under();                                    /* only if your page is made for an IHU 3.0, see below */
+carplay_under();                                    /* only if your page is made for an IHU 3.0, see below; before carplay_start(), and again when your page is there */
 ```
 
 Read `carplay_link`, `carplay_size` and `carplay_live` to tell the user how things stand. The example does so five times a second.
