@@ -99,12 +99,17 @@ bool shell_plain()
 /* ---- the handshake --------------------------------------------------------------- */
 
 class ViewShell : public QObject {
+  enum { CLOSED = 2, TILE, FULL };                     /* layoutState: closed on the home screen, open there, full view. Anything else: another app's */
+  enum { LOADING, HIDDEN, SHOWN };
+  enum { TO_GIVE, GIVEN, EMPTY };
+  enum { BEAT_MS = 10, SLOW_BEATS = 20, LOOK_MS = 250, LOOKS = 24, BLANK_LOOKS = 8, BLANK_MOST = 40, LEAST_HIGH = 100 };      /* BLANK: looks at a window that is shown and not drawn. LEAST_HIGH: dots that the app's part of the tile has at least */
+  static bool on_screen(const SystemUI_LayoutInfo &l) { return l.layoutState == TILE || l.layoutState == FULL; }
 public:
   QQuickView *const view;
 
   ViewShell(QQuickView *v, QIVIBuiltInSystemUI *ui)
-    : QObject(0), view(v), sysui(ui), timer(0), ticks(0), changing(false), allowed(false), loaded(false), frames(0), blank(0), beat(0),
-      described(0), beats(0), seen(0), shown(0), last() {}
+    : QObject(0), view(v), sysui(ui), timer(0), ticks(0), window(LOADING), moves(false), frames(0), blank(0), beat(0),
+      tile(TO_GIVE), beats(0), seen(0), shown(0), last() {}
 
   const QMetaObject *metaObject() const override { return &shell_meta; }
   void *qt_metacast(const char *name) override { return name && same(name, "ViewShell") ? this : QObject::qt_metacast(name); }
@@ -126,8 +131,8 @@ public:
   void onWill()
   {
     LOG("[view] notifyWillSetWidgetState");
-    changing = true;
-    described = 0;                                     /* given anew after every change, as the unit may have shown another app */
+    moves = true;
+    tile = TO_GIVE;                                    /* given anew after every change, as the unit may have shown another app */
     watch();
     sysui->reportWillSetWidgetStateCompleted(QIVIBuiltInSystemUI::PausingResultNoCapture);
   }
@@ -136,7 +141,7 @@ public:
   void onDid()
   {
     LOG("[view] notifyDidSetWidgetState");
-    changing = false;
+    moves = false;
     applyLayout();
     sysui->reportDidSetWidgetStateCompleted(QIVIBuiltInSystemUI::DrawingResultFirstDrawCompleted);
     watch();
@@ -147,7 +152,7 @@ public:
   void onPicture()
   {
     __atomic_store_n(&coming, 0, __ATOMIC_SEQ_CST);
-    if (shown && allowed && seen != video_pictures) { seen = video_pictures; view->quickWindow()->update(); }
+    if (shown && window == SHOWN && seen != video_pictures) { seen = video_pictures; view->quickWindow()->update(); }
   }
 
   /* On the decoder's thread. One signal at a time is on its way: where the window is slower than the phone, it draws the newest picture. */
@@ -179,11 +184,11 @@ public:
   /* the QML is there: show the window if the unit already gave the app its place */
   void start()
   {
-    loaded = true;
+    window = HIDDEN;
     if (root() && root()->setProperty("under", QVariant(0))) carplay_under();      /* only a page that declares it is made for a picture that lies under it */
-    beat = startTimer(10, Qt::CoarseTimer);
+    beat = startTimer(BEAT_MS, Qt::CoarseTimer);
     if (!sysui) {                                      /* no way to ask the unit: just show it */
-      last.x = 10; last.y = 56; last.width = 748; last.height = 856; last.layoutState = 4;
+      last.x = 10; last.y = 56; last.width = 748; last.height = 856; last.layoutState = FULL;
       place(last);
       render(true);
       return;
@@ -197,19 +202,19 @@ public:
   {
     if (!sysui) return;
     SystemUI_LayoutInfo l = sysui->getWidgetAttribute();
-    int now = l.layoutState == 2 ? 1 : 2;
-    if (described != now) { described = now; describe(sysui, now == 1); }
-    if (changing && l.layoutState != 3 && l.layoutState != 4) return;      /* on its way out: as it is until onDid */
+    int now = l.layoutState == CLOSED ? GIVEN : EMPTY;
+    if (tile != now) { tile = now; describe(sysui, now == GIVEN); }
+    if (moves && !on_screen(l)) return;      /* on its way out: as it is until onDid */
     if (l.x != last.x || l.y != last.y || l.width != last.width || l.height != last.height || l.secondaryY != last.secondaryY || l.layoutState != last.layoutState) {
       last = l;
       LOG("[view] layout x=%d y=%d w=%d h=%d free from %d,%d state=%u", l.x, l.y, l.width, l.height, l.secondaryX, l.secondaryY, l.layoutState);
       place(l);
     }
-    render(l.layoutState == 3 || l.layoutState == 4);    /* on the home screen, full screen */
+    render(on_screen(l));
   }
 
   /* Where the part of the tile begins in which touches are the app's. The unit takes those in the strip above, but shows what is drawn there. */
-  static int tile_top(const SystemUI_LayoutInfo &l) { return l.layoutState == 3 && l.secondaryY > l.y && l.secondaryY < l.y + l.height - 100 ? l.secondaryY : l.y; }
+  static int tile_top(const SystemUI_LayoutInfo &l) { return l.layoutState == TILE && l.secondaryY > l.y && l.secondaryY < l.y + l.height - LEAST_HIGH ? l.secondaryY : l.y; }
 
   void place(const SystemUI_LayoutInfo &l)
   {
@@ -218,14 +223,14 @@ public:
     show();
   }
 
-  bool open() { return last.layoutState == 3 || last.layoutState == 4; }
+  bool open() { return on_screen(last); }
 
   /* the phone's picture: in its own size in full view; in the tile on the home screen its lower part, as wide as that: there are the dock, and in a
    * map the car and the time of arrival. The iPhone has only one
    * size for each connection, and the car's CarPlay program cannot tell it another one meanwhile */
   void show()
   {
-    bool full = last.layoutState == 4;
+    bool full = last.layoutState == FULL;
     bool there = carplay_place(full ? PLACE_FULL : open() ? PLACE_TILE : PLACE_NONE, last.x, last.y, last.width, last.height);
     shown = there ? carplay_w * 4096 + carplay_h : 0;
     set("live", carplay_live); set("pictureHeight", shown ? carplay_h : 0);
@@ -233,18 +238,18 @@ public:
   }
 
 protected:
-  /* right after a change the unit may not have settled the place yet: ask again for six seconds */
+  /* right after a change the unit may not have settled the place yet: ask again for LOOKS * LOOK_MS, six seconds */
   void timerEvent(QTimerEvent *e) override
   {
     if (e->timerId() == beat) { onBeat(); return; }
     applyLayout();
     /* shown for two seconds and nothing drawn: the window is hidden and shown again, which brought the first frame of SPAppstore's early versions */
-    if (allowed && !frames && ++blank % 8 == 0) {
+    if (window == SHOWN && !frames && ++blank % BLANK_LOOKS == 0) {
       LOG("[view] no frame drawn yet: the window is shown again");
       view->window()->hide();
       view->window()->show();
       view->window()->requestActivate();
-      if (blank < 40) ticks = 24;
+      if (blank < BLANK_MOST) ticks = LOOKS;
     }
     if (--ticks <= 0 && timer) { killTimer(timer); timer = 0; LOG("[view] settled: state %u, %u frames drawn", last.layoutState, frames); }
   }
@@ -254,10 +259,10 @@ private:
    * pictures do not wait for this: see onPicture */
   void onBeat()
   {
-    if (shown != ((carplay_plane ? last.layoutState == 4 : open()) && carplay_live == LIVE_YES ? carplay_w * 4096 + carplay_h : 0)) show();
+    if (shown != ((carplay_plane ? last.layoutState == FULL : open()) && carplay_live == LIVE_YES ? carplay_w * 4096 + carplay_h : 0)) show();
     if (!video_came) onPicture();                      /* only where its signal could not be connected */
     if (under != carplay_plane) { under = carplay_plane; set("under", under); }
-    if (beats++ % 20) return;
+    if (beats++ % SLOW_BEATS) return;
     if (carplay_link == LINK_OTHER) {
       set("sum", (int)carplay_sum);
       set("like", (int)carplay_other.like); set("moved", carplay_other.moved); set("ui", (int)carplay_other.ui); set("code", (int)carplay_other.code);
@@ -271,14 +276,14 @@ private:
 
   void watch()
   {
-    ticks = 24;
-    if (!timer) timer = startTimer(250, Qt::CoarseTimer);
+    ticks = LOOKS;
+    if (!timer) timer = startTimer(LOOK_MS, Qt::CoarseTimer);
   }
 
   void render(bool on)
   {
-    if (on == allowed || (on && !loaded)) return;
-    allowed = on;
+    if (window == LOADING || on == (window == SHOWN)) return;
+    window = on ? SHOWN : HIDDEN;
     LOG("[view] window %s", on ? "shown" : "hidden");
     if (!on) { view->window()->hide(); return; }
     if (plain && !frames) {
@@ -291,10 +296,11 @@ private:
 
   QIVIBuiltInSystemUI *sysui;
   int timer, ticks;
-  bool changing, allowed, loaded;
+  int window;                                          /* LOADING: the page is not there yet -> HIDDEN <-> SHOWN, by render() */
+  bool moves;                                          /* between the unit's onWill and onDid */
   unsigned frames, blank;
   int beat;                                            /* the timer of onBeat */
-  int described;                                       /* the tile: 0 to be given, 1 name and picture, 2 empty */
+  int tile;                                            /* what the unit has for it. TO_GIVE: it may be another app's; GIVEN: name and picture; EMPTY */
   unsigned beats, seen;
   int coming = 0;                                      /* 1: the signal of a new picture is on its way to onPicture */
   int shown;                                           /* the size of the picture that is on the screen, 0: none */
