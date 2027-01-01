@@ -112,16 +112,13 @@ const u8 *map_look(const u8 **uv, int *w, int *h);     /* the newest picture. di
 enum { DISPLAY_NONE = -1, DISPLAY_OFF, DISPLAY_MAP };  /* NONE: no other screen that can be drawn on */
 extern volatile int display_state;
 extern unsigned display_drawn, display_ms;
-typedef struct { void *it; u8 *va; u32 at, bytes, about[8]; } piece;      /* memory that the graphics can read too: ours, not cached; where it is; what the unit's EGL wants to know of it */
-void pieces_init(void);
-int piece_make(piece *p, u32 stride, u32 rows);        /* stride: a multiple of 64. For the graphics, so only on an IHU 3.2 */
-int piece_make_any(piece *p, u32 stride, u32 rows);    /* on any unit */
-u8 *memory_map(u32 at, u32 bytes);                     /* the unit's memory at that place; 0: it cannot be had */
-void memory_unmap(u8 *va);
-void piece_end(piece *p);
+void pieces_init(void);                                /* memory.c, before any of its pieces */
 void display_crashed(void);                            /* the car's own picture back, before anything else */
 void display_show(int what);
 int display32_run(const volatile int *wanted, int what);      /* picture_way.map_show of an IHU 3.2 */
+
+/* ---- display32.c ---- */
+void display32_crashed(void);
 
 /* ---- display30.c ---- */
 int display30_run(const volatile int *wanted, int what);      /* picture_way.map_show of an IHU 3.0 */

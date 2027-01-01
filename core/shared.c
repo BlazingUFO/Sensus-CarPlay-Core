@@ -6,6 +6,7 @@
  * the width. GraphicsLib.dll says the same of its memory, but with format 0, two bytes a dot, though it has four (0.3.3, in a car: other memory was
  * read). The decoder's own buffers can be had in the same way, without even the one copy. screen.c draws test pictures with it before it is used, and
  * compares every dot. If a start ends badly twice while it is new, or it turns out to be slower, it is not tried again. */
+#include "memory.h"
 #include "trials.h"
 
 enum { TWO_BYTES, FIVE_BITS, FOUR_BYTES };              /* 5:6:5, 1:5:5:5, 8:8:8:8 with blue first */
