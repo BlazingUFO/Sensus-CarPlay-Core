@@ -135,7 +135,7 @@ static void settings(const u8 *a, u32 n, u32 now)      /* an "avcC" record: the 
     map_start((s.width + 15) & ~15, (s.height + 15) & ~15, 0, 0, s.width, s.height);
   }
   need_key = 1;
-  map_push(o, m, now, 1);
+  map_push(o, m, now, H264_SETTINGS);
 }
 
 static void picture(u8 *p, u32 n, u32 now)
@@ -144,11 +144,11 @@ static void picture(u8 *p, u32 n, u32 now)
   if (!running) return;
   if (map_lost) { map_lost = 0; broken("a broken picture"); }
   h264_take(&i, p, n);
-  if (!i.starts || i.bad) return;
-  if (need_key && !(i.types & 1 << 5)) return;
+  if (!i.starts || i.bad || !(i.types & H264_PARTS)) return;
+  if (need_key && !(i.types & H264_KEY)) return;
   if (wants_key && asks) { LOG("[map] a whole picture came %u ms after it was asked for", now - asked_at); map_asking(0); }
   need_key = over = wants_key = asks = 0; frames++;
-  map_push(p, n, now, 0);
+  map_push(p, n, now, i.types);
 }
 
 static int from_ring(u32 from, u8 *to, u32 n)

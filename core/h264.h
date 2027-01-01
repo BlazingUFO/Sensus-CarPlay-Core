@@ -13,6 +13,7 @@ typedef struct {
   const u8 *sps; u32 sps_bytes;                        /* without the start code */
   const u8 *pps; u32 pps_bytes;
 } h264_info;
+enum { H264_PARTS = 0x3E, H264_KEY = 1 << 5, H264_SETTINGS = 1 << 7 | 1 << 8 };      /* of `types`: parts of a picture, those of a key picture, SPS and PPS */
 typedef struct { int profile, constraints, level, width, height, ref_frames, progressive; } h264_sps;
 void h264_look(h264_info *i, const u8 *p, u32 n);      /* reads all of it */
 /* what comes from the phone: each unit with its length in front, 4 bytes, the highest first. The decoder wants start codes, which are as long: they

@@ -101,7 +101,7 @@ extern volatile int map_failed, map_lost;              /* map_lost: a whole pict
 extern volatile unsigned map_pictures;
 extern unsigned map_ms;
 void map_start(int width, int height, int crop_x, int crop_y, int crop_w, int crop_h);
-void map_push(const u8 *p, u32 n, u32 ts, int config);
+void map_push(const u8 *p, u32 n, u32 ts, u32 types);
 int map_room(void);
 void map_stop(void);
 const u8 *map_look(const u8 **uv, int *w, int *h);     /* the newest picture. display.c's thread only; it stays valid until its next call */
@@ -131,10 +131,10 @@ void row_mixed(u8 *to, const u8 *u, const u8 *v, int n);
 /* ---- video.c ---- */
 extern volatile int video_failed;                      /* 1: the decoder cannot be had */
 void video_start(int width, int height, int crop_x, int crop_y, int crop_w, int crop_h);     /* a new stream */
-void video_push(const u8 *p, u32 n, u32 ts, int config);
+void video_push(const u8 *p, u32 n, u32 ts, u32 types);     /* types: h264_info.types. Settings without a picture go in front of the next one */
 /* So many pictures can wait for the decoder. An adapter for CarPlay without a cable keeps what its iPhone draws until it has the screen, and sends that at once: in a car 48 pictures within 0.11 seconds, 60 and 61 within 0.6. The
  * decoder needed up to a tenth of a second to come to the first one, the ring has room for 450 KB, and its writer does not wait for us. So all has to be out of there in time. Memory is taken for as many as have waited at once */
-enum { VIDEO_SLOTS = 128, MAP_SLOTS = 24 };
+enum { VIDEO_SLOTS = 128, MAP_SLOTS = 32 };
 int video_room(void);                                  /* how many more video_push takes now */
 void video_stop(void);
 void video_closed(void);                               /* waits until it is */
@@ -148,7 +148,7 @@ typedef struct {
   u32 again_ms;                                        /* if `under`: how long the unit's own player has to have left the ring alone, once that is known */
   int end_rounds;                                      /* how long the app's end waits for the car, in 20 ms */
   void (*start)(int width, int height, int crop_x, int crop_y, int crop_w, int crop_h);     /* a new stream */
-  void (*push)(const u8 *p, u32 n, u32 ts, int config);
+  void (*push)(const u8 *p, u32 n, u32 ts, u32 types);
   int (*room)(void);                                   /* how many more push takes now */
   void (*stop)(void);
   void (*closed)(void);                                /* the app ends: waits until all is given back */

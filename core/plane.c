@@ -217,8 +217,8 @@ static void start(int w, int h, int x, int y, int cw, int ch)
   lock_out(&lk);
   SetEvent(work);
 }
-static void push(const u8 *p, u32 n, u32 ts, int config) { (void)config; if (wanted) { graph30_times(ts, ts + picture_left); graph30_give(p, n); if (!joined) SetEvent(work); } }
-static void stop(void)
+void plane_push(const u8 *p, u32 n, u32 ts, u32 types) { (void)types; if (wanted) { graph30_times(ts, ts + picture_left); graph30_give(p, n); if (!joined) SetEvent(work); } }
+void plane_stop(void)
 {
   if (!work) return;
   lock_in(&lk); wanted = 0; asked++; graph30_expect(0, 0); lock_out(&lk);

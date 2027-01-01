@@ -7,6 +7,7 @@
  * decoder is the middle screen's alone. If that cannot be, or is not wanted (dim_chip), it goes the way above too.
  *
  * The parameter numbers and structures were read out of the unit's DLLs. Structures are arrays of 32-bit words here. */
+#include "h264.h"
 #include "pictures.h"
 
 enum { STATE_LOADED = 1, STATE_IDLE = 2, STATE_RUN = 3, CMD_STATE = 0 };
@@ -44,7 +45,7 @@ enum { SLOTS = VIDEO_SLOTS };
 #else
 enum { SLOTS = MAP_SLOTS };
 #endif
-static struct { u8 *p; u32 n, cap, ts; int config; } slot[SLOTS];
+static struct { u8 *p; u32 n, cap, ts, types; } slot[SLOTS];
 static u32 slot_in, slot_out, slots_full;
 static int in_use = -1;                                /* the decoder is reading this one, also if a video_start has emptied the queue meanwhile */
 
@@ -54,7 +55,7 @@ static pictures pics = PICTURES_NONE;
 static int picture_mode;                               /* the decoder runs, and may be given buffers */
 
 /* Only one thread starts, stops and pushes: carplay.c's. So a picture is copied without the lock, which the drawing thread wants too: the decoder does not look at the place before slot_in has moved on. */
-void video_push(const u8 *p, u32 n, u32 ts, int config)
+void video_push(const u8 *p, u32 n, u32 ts, u32 types)
 {
   lock_in(&lk);
   int full = slot_in - slot_out >= SLOTS || !wanted;
@@ -73,7 +74,7 @@ void video_push(const u8 *p, u32 n, u32 ts, int config)
   }
   if (slot[i].cap < n) { LOGE("[video] no memory for a picture of %u bytes", n); return; }
   copy_fast(slot[i].p, p, n);
-  slot[i].n = n; slot[i].ts = ts; slot[i].config = config;
+  slot[i].n = n; slot[i].ts = ts; slot[i].types = types;
   lock_in(&lk); slot_in++; lock_out(&lk);
   SetEvent(work);
 }
@@ -153,14 +154,10 @@ static void soft_end(void)
   soft.on = soft.wait = 0;
   if (soft.tried) { soft.tried = 0; keep_mark(L"soft-try", 0); }
 }
-static int soft_give(const u8 *a, u32 an, const u8 *b, u32 bn, u32 ts)
+static int soft_give(const u8 *a, u32 an, const u8 *b, u32 bn, u32 ts, u32 types)
 {
   u32 n = an + bn, t = GetTickCount();
-  if (soft.key) {                                      /* only then is it looked for: that is a walk over all of the picture */
-    int whole = 0;
-    for (u32 i = 0; i + 3 < bn && !whole; i++) whole = !b[i] && !b[i + 1] && b[i + 2] == 1 && (b[i + 3] & 31) == 5;
-    if (!whole) return 1;
-  }
+  if (soft.key && !(types & H264_KEY)) return 1;
   if (soft.room < n + SOFT_PADDING) {
     if (soft.in) ihu_free(soft.in);
     soft.room = n + n / 2 + 65536; soft.in = ihu_alloc(soft.room);
@@ -358,11 +355,12 @@ static omx_buffer *free_input(void)
 }
 
 /* one picture, or the stream's settings and the picture after them: in pieces if it is larger than a buffer */
-static int give(const u8 *a, u32 an, const u8 *b, u32 bn, u32 ts)
+static int give(const u8 *a, u32 an, const u8 *b, u32 bn, u32 ts, u32 types)
 {
 #ifdef SECOND
   if (soft.on) {
-    int good = soft_give(a, an, b, bn, ts);
+  (void)types;
+    int good = soft_give(a, an, b, bn, ts, types);
     if (good) { fed++; fed_bytes += an + bn; }         /* also what decoder() logs the first pictures by */
     return good;
   }
@@ -437,13 +435,13 @@ static DWORD decoder(void *unused)
 #endif
         if (open < 0) { LOGE("[video] there will be no picture"); video_failed = 1; shut(); }
       }
-      if (slot[i].config) {
+      if (!(slot[i].types & H264_PARTS)) {
         char h[200];
         LOG("[video] the stream's settings, %u bytes: %s", slot[i].n, hex_text(h, sizeof h, slot[i].p, slot[i].n, 48));
         if (slot[i].n <= sizeof config) { memcpy(config, slot[i].p, slot[i].n); config_n = config_all = slot[i].n; } else LOGE("[video] settings too large");
       } else if (open > 0) {
         if (fed < 3 || slot[i].n > 200000) { char h[80]; LOGD("[video] picture %u, %u bytes, time %u: %s", fed, slot[i].n, slot[i].ts, hex_text(h, sizeof h, slot[i].p, slot[i].n, 16)); }
-        if (give(config, config_n, slot[i].p, slot[i].n, slot[i].ts)) { config_n = 0; bad = 0; } else bad++;
+        if (give(config, config_n, slot[i].p, slot[i].n, slot[i].ts, slot[i].types)) { config_n = 0; bad = 0; } else bad++;
         if (bad > 3 || broken > 20) {
           LOGE("[video] the decoder is started anew");
           shut(); open = 0; bad = 0; config_n = config_all;

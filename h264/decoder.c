@@ -280,16 +280,15 @@ int soft_decode(const unsigned char *p, int n, soft_picture *out)
   marked = 1;
   H264Context *h = context->priv_data;
   AVPacket packet = { .data = (uint8_t *)p, .size = n };
-  int got = 0, whole = 0, slices = 0;
+  int got = 0, whole = 0;
   said = "";
-  for (int i = 0; i + 3 < n; i++) if (!p[i] && !p[i + 1] && p[i + 2] == 1) { int kind = p[i + 3] & 31; slices += kind == H264_NAL_SLICE || kind == H264_NAL_IDR_SLICE; }
   av_frame_unref(shown);
   int r = ff_h264_decoder.cb.decode(context, shown, &got, &packet);
-  if (slices && r >= 0 && h->cur_pic_ptr && h->cur_pic_ptr->f->data[0]) {      /* this one, not one that would be due by now */
+  if (r >= 0 && h->cur_pic_ptr && h->cur_pic_ptr->f->data[0]) {      /* this one, not one that would be due by now */
     const AVFrame *f = h->cur_pic_ptr->f;
     *out = (soft_picture){ f->data[0], f->data[1], f->data[2], f->linesize[0], f->linesize[1], f->width, f->height };
     whole = 1;
-  } else if (slices) ff_h264_decoder.flush(context);
+  } else ff_h264_decoder.flush(context);
   marked = 0;
-  return whole ? 1 : slices ? -1 : 0;
+  return whole ? 1 : -1;
 }

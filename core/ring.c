@@ -122,7 +122,7 @@ IN_RUN void show_picture(const picture_way *way, u32 n, u32 now)
   }
   if (i.types & 1 << 5) { ring_count.keys++; keys_all++; }
   if (ring_need_key) return;                                /* nothing to begin with yet */
-  way->push(picture, n, now, i.body == ~0u);          /* settings alone go in front of the next picture */
+  way->push(picture, n, now, i.types);
 }
 
 /* How long the unit's player has to have left the ring alone before it is emptied. Once is enough to know it, or if it has been ended by us: a moving
