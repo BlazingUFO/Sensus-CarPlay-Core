@@ -490,6 +490,7 @@ u32 picture_left;
 #define lock_out(l) ReleaseMutex((HANDLE)(l)->cs[0])
 void ring_read_30(u32 now) { (void)now; }
 int display30_run(const volatile int *w, int what) { (void)w; (void)what; return 0; }
+#include "../core/trials.c"
 #include "../core/plane.c"
 #undef seen
 #undef let_go
@@ -555,7 +556,7 @@ static u8 slice[300] = { 0, 0, 0, 1, 0x65, 0x88 };
 static void pictures(int n) { for (int i = 0; i < n; i++) { slice[4] = 0x41; from_ring(slice, sizeof slice, 0); Sleep(4); } }
 static int stream_up(int state_is)                     /* a new start of the program, with the marks that are there */
 {
-  own.off = own.proven = direct.off = direct.proven = all_shown = 0; graph30_own_drawing = 1; tick = GetTickCount() | 1;      /* odd, as judge() notes a time as now | 1: from an even one a wait would be 1 ms short at its last half second */
+  own.state = direct.state = TRIAL_NEW; all_shown = 0; graph30_own_drawing = 1; tick = GetTickCount() | 1;      /* odd, as judge() notes a time as now | 1: from an even one a wait would be 1 ms short at its last half second */
   wants_direct(state_is); Y.scale_ms = 1;
   plane_way.found(); plane_way.anew();
   slice[4] = 0x65;
@@ -587,7 +588,7 @@ static int trials(void)
   check("and so it is from then on", stream_up(DIRECT_NOT) && !graph30_own_drawing && direct_state == DIRECT_NOT); stream_down();
 
   strcpy(marks, "draw-ok;"); check("refused", stream_up(DIRECT_NOT)); marked("while it is looked at there is a mark", "draw-ok;direct-try;"); direct_state = DIRECT_REFUSED; time_goes(1);
-  marked("that is no bad end: the next start looks again", "draw-ok;"); check("the renderer draws in this run", direct.off && ways_now() == WAY_SECOND && graph30_own_drawing); stream_down();
+  marked("that is no bad end: the next start looks again", "draw-ok;"); check("the renderer draws in this run", direct.state == TRIAL_OFF && ways_now() == WAY_SECOND && graph30_own_drawing); stream_down();
   check("also with the next stream", stream_up(DIRECT_NOT)); marked("the next start does", "draw-ok;direct-try;"); pictures(5); until(&Y.draws, 1, 1000); time_goes(1);
   judge(tick, G30_FAILED); marked("the picture fails soon after: not again", "draw-ok;direct-old;"); check("60 a second all the same", graph30_own_drawing && plane_way.fps() == 60); stream_down();
   strcpy(marks, "draw-ok;direct-try;"); check("the last run ended in it", stream_up(DIRECT_NOT) && direct_state == DIRECT_NOT); marked("this one does without", "draw-ok;direct-try-2;"); stream_down();

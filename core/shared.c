@@ -6,36 +6,13 @@
  * the width. GraphicsLib.dll says the same of its memory, but with format 0, two bytes a dot, though it has four (0.3.3, in a car: other memory was
  * read). The decoder's own buffers can be had in the same way, without even the one copy. screen.c draws test pictures with it before it is used, and
  * compares every dot. If a start ends badly twice while it is new, or it turns out to be slower, it is not tried again. */
-#include "internal.h"
+#include "trials.h"
 
 enum { TWO_BYTES, FIVE_BITS, FOUR_BYTES };              /* 5:6:5, 1:5:5:5, 8:8:8:8 with blue first */
 enum { NATIVE_PIXMAP = 0x30B0, PRESERVED = 0x30D2, NONE = 0x3038 };
 static struct { void *display; void *(*make)(void *, void *, unsigned, void *, const int *); unsigned (*end)(void *, void *); } egl;
 static piece part[SHARES];
 static void *image[SHARES];
-
-static const struct { const wchar_t *now, *twice, *good, *bad; } MARK[] = { { L"share-try", L"share-try-2", L"share-good", L"share-bad" }, { L"direct-try", L"direct-try-2", L"direct-good", L"direct-bad" } };
-static const char *const NAME[] = { "shared memory", "the decoder's own memory" };
-static int marked[2];
-
-void try_mark(int what, int on) { if (marked[what] != on) keep_mark(MARK[what].now, marked[what] = on); }
-int try_may(int what)
-{
-  if (has_mark(MARK[what].now)) {
-    int twice = has_mark(MARK[what].twice);
-    LOGE("[shared] the last start ended while %s was new to the graphics: %s", NAME[what], twice ? "for the second time, not used any more" : "not used this time");
-    keep_mark(MARK[what].now, 0); keep_mark(MARK[what].twice, !twice);
-    if (twice) keep_mark(MARK[what].bad, 1);
-    return SHARE_NO;
-  }
-  return has_mark(MARK[what].bad) ? SHARE_NO : has_mark(MARK[what].good) ? SHARE_GOOD : SHARE_NEW;
-}
-void try_found(int what, int well)
-{
-  keep_mark(MARK[what].good, well); keep_mark(MARK[what].bad, !well);
-  if (well) keep_mark(MARK[what].twice, 0);
-  try_mark(what, 0);
-}
 
 static int egl_open(void)
 {
@@ -59,7 +36,6 @@ void image_end(void *image) { if (image) egl.end(egl.display, image); }
 int shared_begin(void)
 {
   if (!egl_open()) return 0;
-  try_mark(TRY_SHARED, 1);
   for (int i = 0; i < SHARES; i++) {
     if (!piece_make(&part[i], SHARE_ROW, SHARE_ALL)) { LOGE("[shared] no memory for picture %d", i); shared_end(); return 0; }
     const u32 *a = part[i].about;
@@ -80,5 +56,5 @@ void shared_end(void)
     image[i] = 0;
     piece_end(&part[i]);
   }
-  try_mark(TRY_SHARED, 0);
+  trial_mark(&share_trial, 0); trials_wake();
 }

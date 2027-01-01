@@ -203,12 +203,7 @@ int video_held(void);                                  /* its number, -1: none y
 
 /* ---- shared.c ---- */
 enum { SHARES = 4, SHARE_ROW = 768, SHARE_ROWS = 896, SHARE_ALL = SHARE_ROWS * 3 / 2 };      /* the largest picture is 748 x 856; the colours come behind it */
-enum { SHARE_NO, SHARE_NEW, SHARE_GOOD };
-enum { TRY_SHARED, TRY_DIRECT };                       /* what is new, and may end a start badly: noted in data */
-int try_may(int what);                                 /* once for each start. SHARE_...: what earlier starts have found */
-void try_mark(int what, int on);                       /* it begins, or it is over */
-void try_found(int what, int well);                    /* what came of it: for the next start */
-int shared_begin(void);                                /* on the drawing thread. 1: there is an image of each of the four, not tried out yet */
+int shared_begin(void);                                /* on the drawing thread, with share_trial (trials.h) marked. 1: there is an image of each of the four, not tried out yet */
 void *shared_image(int which);
 u8 *shared_memory(int which);
 void shared_end(void);                                 /* nothing may be drawn from them any more */
