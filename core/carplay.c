@@ -508,7 +508,7 @@ static DWORD worker(void *unused)
   if (ready) put_back();
   if (its_way()->traced) trace_watch(GetTickCount(), 1);
   early_end();
-  map_trying(0); map_asking(0);                        /* an orderly end: the unit did not go down */
+  map_end();
   if (turn_phase >= WAITING) end_live(LIVE_NO, "the app ends");
   if (ready) pinch_end();
   carplay_ending = 2;                                  /* not before: carplay_end() then waits for the decoder, which end_live() stops */
