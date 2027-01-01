@@ -160,7 +160,7 @@ static int method(thing *o, int i, int a, int b, int c, int d)
   case GRAPH * 100 + 3: called("add %d;", ((thing *)a)->kind); ((thing *)a)->refs++; return 0;
   case GRAPH * 100 + 4: ((thing *)a)->refs--; return 0;
   case GRAPH * 100 + 9: return 0;
-  case DEC * 100 + 4: case REN * 100 + 4: if (o->kind == DEC && apart && (W.in_renderer || waiting)) W.read_late++; W.runs[o->kind - DEC] = 0; called("stop %d;", o->kind); return 0;
+  case DEC * 100 + 4: case REN * 100 + 4: if (o->kind == DEC && draws != DRAWS_DECODER && (W.in_renderer || waiting)) W.read_late++; W.runs[o->kind - DEC] = 0; called("stop %d;", o->kind); return 0;
   case DEC * 100 + 5: case REN * 100 + 5: if (W.hang == o->kind) Sleep(INFINITE); W.runs[o->kind - DEC] = 1; called("pause %d;", o->kind); return 0;
   case DEC * 100 + 6: case REN * 100 + 6: W.runs[o->kind - DEC] = 2; called("run %d;", o->kind); return 0;
   case DEC * 100 + 10: case REN * 100 + 10: of(ENUM)->at = o->kind == DEC ? DEC_IN : REN_IN; of(ENUM)->refs++; *(void **)a = of(ENUM); return 0;
@@ -789,7 +789,9 @@ int main(int argc, char **argv)
   check("the next try tells the true width", CARPLAY() == 1 && W.in_w == 748 && graph30_close());
   filters = RUNNING; state = G30_READY; I.fed = up_fed + SILENT_FED; I.decoded = 1; gate = 0; watch(up_at + SILENT_MS + 1);
   check("a picture that is just being taken away on another thread is no silent decoder", state == G30_READY);
-  gate = 1; watch(up_at + SILENT_MS + 1); check("and one that stays is", state == G30_FAILED); filters = JOINED; state = G30_NONE; gate = 0;
+  gate = 1; watch(up_at + SILENT_MS + 1); check("and one that stays is", state == G30_FAILED);
+  check("what has failed meanwhile on another thread stays so: neither a picture that is taken nor one that is taken away says otherwise", !state_to(G30_READY, G30_PICTURE) && !state_to(G30_PICTURE, G30_READY) && state == G30_FAILED);
+  filters = JOINED; state = G30_NONE; gate = 0;
 
   /* a slow opening leaves seconds of pictures waiting */
   graph30_own_drawing = 0; fresh(); W.slow = 35;
