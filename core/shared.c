@@ -1,7 +1,7 @@
 /* shared.c - memory that both sides can use: the decoder's pictures are copied into it once (video.c), and the graphics read them from there (screen.c).
  * Handing a picture over to OpenGL is a second copy, on Qt's drawing thread; it took 15 to 19 ms of each picture in a car.
  *
- * The memory is that of display.c's driver display, from the unit's GraphicsLib.dll. EGL makes an image of it, and OpenGL a texture of the image. What
+ * The memory is that of memory.c, from the unit's GraphicsLib.dll. EGL makes an image of it, and OpenGL a texture of the image. What
  * the unit's EGL takes for a "native pixmap" was read out of its wsegl_usermem.dll: width, height, format, address for programs; a row is as long as
  * the width. GraphicsLib.dll says the same of its memory, but with format 0, two bytes a dot, though it has four (0.3.3, in a car: other memory was
  * read). The decoder's own buffers can be had in the same way, without even the one copy. screen.c draws test pictures with it before it is used, and
