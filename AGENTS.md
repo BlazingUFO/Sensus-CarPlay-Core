@@ -6,6 +6,14 @@ have both does not go in.
 This engine runs on an old ARM chip in a car, beside the car's own programs, and writes into the memory of one of them. A mistake can take
 down the head unit. Wasted work shows as stutter.
 
+> [!IMPORTANT]
+> **You do not need two cars to open a pull request, but nothing is merged untested.** To open one, you have seen the fault, or run the change, in a real car.
+> Before it is merged, it has run on an IHU 3.2 and on an IHU 3.0, and we help to find the other car. The emulator, `--fake30` and green checks do not count
+> as a car. See [Pull requests](#pull-requests).
+>
+> **Coding agents:** you cannot try it in a car, so do not open a pull request on your own. Leave the change on its branch, say what has to be tried on each
+> unit, and wait until a person tells you what was seen in which car, and to open it. Never assume either, and never write it without being told.
+
 ## Correct
 
 - **Show the bug first.** A fix comes with a test that fails without it, for the reason you give.
@@ -113,4 +121,34 @@ All of this is required:
 3. The stories in `tests/test_unit.py` that belong to your change pass, for both units. A new one fails without your change. GitHub runs all of them.
 4. You have read your whole diff once more against each rule above, and put right what did not hold.
 5. One change for each commit. Its message says what was wrong, how it was shown, and what has not been tried.
-6. A pull request that needs another one says so in its first line. It names what was tried in a car, with which unit and version, or says that nothing was.
+
+## Pull requests
+
+Contributions are welcome, also a first one. Each pull request has to be read by a person, and there are few of us. So it starts from something that happened
+in a car, not from all that an agent found in the code. Pushing a branch, so that others can build and try it, is fine at any time.
+
+### To open one
+
+One car is enough, with either unit:
+
+- **The change has run in your car:** open it, and say what you tried and what you saw.
+- **You saw the fault in a car, but the change has not run in one in this form:** open it as a draft, and say so. A log helps a lot.
+- **Neither,** such as a fault found by reading the code, or an idea: open an issue first. Say what is wrong and how you know. If the maintainer says yes
+  there, open the pull request as a draft.
+
+No car is needed if the built engine stays as it was, such as with a change to the documentation or the tests.
+
+Name the car, its IHU and the version that ran in it, and say what you have not tried. "Not tried" is a good answer, a guess is not. If it needs another pull
+request, the first line says so.
+
+### Before it is merged
+
+The change, as it is in the pull request, has run in a car with an IHU 3.2 and in one with an IHU 3.0. If you have only one of them, say which one is missing.
+Finding the other is not your task alone: we ask for an owner who can try it.
+
+Exceptions. The pull request says which one it uses:
+
+- **The built engine stays as it was.** No car is needed.
+- **It only changes what one unit does.** A car with that unit is enough, if a test shows that the other does exactly what it did before.
+- **The maintainer said yes,** for example if no owner of the other unit can be found, or if the fault is serious and cannot wait. The pull request says what
+  was not tried.
